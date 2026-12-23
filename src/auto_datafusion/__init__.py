@@ -1,4 +1,47 @@
-"""Automated regression models for chemometrics and data fusion."""
+"""Automated regression models for chemometrics and data fusion.
+
+Purpose
+-------
+The package builds, optimizes and evaluates regression models for spectra and other multivariate
+measurements. Everything that is computed from the data, preprocessing included, is learned from
+calibration samples only, during cross-validation as well.
+
+Modules
+-------
+=====================  =====================================================================
+Module                 Content
+=====================  =====================================================================
+``preprocessing``      MeanCenter, AutoScaler, ParetoScaler, PoissonScaler, MSC and SNV
+``models``             PLSRegressor, SVMRegressor and RFRegressor
+``tuning``             Tuner, which optimizes hyperparameters
+``search``             RandomSearch, GridSearch and GeneticSearch
+``spaces``             notation of the search spaces
+``metrics``            figures of merit
+``results``            fit_report, ModelResult and load_result
+``datasets``           synthetic data with known ground truth
+``tasks``              rules of each type of problem, regression at present
+=====================  =====================================================================
+
+Typical workflow
+----------------
+1. Create or load the data and separate calibration from test samples.
+2. Choose a model and its preprocessing steps. **They are executed in the order of the list.**
+3. Optionally wrap the model in a :class:`Tuner`.
+4. Call :func:`fit_report` to obtain calibration, cross-validation and test results together.
+
+Examples
+--------
+>>> from auto_datafusion import MeanCenter, PLSRegressor, SNV, Tuner, fit_report
+>>> from auto_datafusion.datasets import load_recipe
+>>> data = load_recipe("reference_linear")
+>>> X, y = data.X["source_2"], data.y
+>>> tuner = Tuner(
+...     PLSRegressor(preprocessing=[SNV(), MeanCenter()]), random_state=0, verbose=0
+... )
+>>> result = fit_report(tuner, X[:90], y[:90], X[90:], y[90:])
+>>> result.metrics.shape
+(3, 10)
+"""
 
 from importlib.metadata import PackageNotFoundError, version
 
@@ -6,6 +49,7 @@ from .datasets import SourceSpec, list_recipes, load_recipe, make_multisource_re
 from .metrics import RegressionMetrics, compute_regression_metrics
 from .models import PLSRegressor, RFRegressor, SVMRegressor
 from .preprocessing import MSC, SNV, AutoScaler, MeanCenter, ParetoScaler, PoissonScaler
+from .results import ModelResult, fit_report, load_result
 from .search import GeneticSearch, GridSearch, RandomSearch
 from .tuning import Tuner
 
@@ -28,6 +72,9 @@ __all__ = [
     "RandomSearch",
     "GridSearch",
     "GeneticSearch",
+    "fit_report",
+    "ModelResult",
+    "load_result",
     "compute_regression_metrics",
     "RegressionMetrics",
     "make_multisource_regression",
