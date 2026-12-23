@@ -1,0 +1,48 @@
+{
+  "recipe_version": 1,
+  "name": "reference_linear",
+  "random_state": 42,
+  "n_samples": 120,
+  "response": "linear",
+  "r2_max": 0.95,
+  "n_shared": 1,
+  "n_unique": 2,
+  "sources": [
+    {
+      "name": "source_1",
+      "n_features": 700,
+      "kind": "counts",
+      "role": "complementary",
+      "redundant_of": null,
+      "n_interferents": 3,
+      "peak_width": 0.01,
+      "noise": null,
+      "intensity": 1000.0,
+      "scatter": 0.0
+    },
+    {
+      "name": "source_2",
+      "n_features": 31,
+      "kind": "spectral",
+      "role": "complementary",
+      "redundant_of": null,
+      "n_interferents": 3,
+      "peak_width": 0.05,
+      "noise": 0.1,
+      "intensity": null,
+      "scatter": 0.0
+    },
+    {
+      "name": "source_3",
+      "n_features": 300,
+      "kind": "spectral",
+      "role": "noise",
+      "redundant_of": null,
+      "n_interferents": 3,
+      "peak_width": 0.05,
+      "noise": 0.1,
+      "intensity": null,
+      "scatter": 0.0
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
+from .datasets import SourceSpec, list_recipes, load_recipe, make_multisource_regression
 from .metrics import RegressionMetrics, compute_regression_metrics
 from .preprocessing import MSC, SNV, AutoScaler, MeanCenter, ParetoScaler, PoissonScaler
 
@@ -19,5 +20,9 @@ __all__ = [
     "SNV",
     "compute_regression_metrics",
     "RegressionMetrics",
+    "make_multisource_regression",
+    "SourceSpec",
+    "load_recipe",
+    "list_recipes",
     "__version__",
 ]
