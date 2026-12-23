@@ -1,0 +1,25 @@
+# Documentation
+
+## For users
+
+| Page | Question it answers |
+|---|---|
+| [Getting started](getting_started.md) | How do I go from data to a validated model? |
+| [Concepts](concepts.md) | What do calibration, cross-validation, RMSECV and leakage mean here? |
+| [Preprocessing](preprocessing.md) | Which steps are available, and in which **order** should they be? |
+| [Models](models.md) | What do PLS, SVM and RF offer? |
+| [Tuning](tuning.md) | How are hyperparameters chosen and how do I define the search space? |
+| [Genetic search](genetic_search.md) | How do I control the genetic algorithm? |
+| [Metrics](metrics.md) | How is each figure of merit computed? |
+| [Results](results.md) | How do I read, export, save and load results? |
+| [Synthetic data](synthetic_data.md) | How are the artificial datasets generated? |
+
+## For developers
+
+| Page | Question it answers |
+|---|---|
+| [Architecture](architecture.md) | How is the code organized, and how do I extend it? |
+| [Testing](testing.md) | How do I run the tests, and what do they guarantee? |
+| [Decisions](decisions.md) | Why was each choice made, and on which evidence? |
+
+All examples in these pages are executed by the tests, so they correspond to the current version.

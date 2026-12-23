@@ -1,0 +1,151 @@
+"""Documentation: completeness of docstrings and execution of all examples."""
+
+import doctest
+import importlib
+import inspect
+import os
+import pkgutil
+import re
+from pathlib import Path
+
+import pytest
+
+import auto_datafusion
+
+ROOT = Path(__file__).parents[1]
+PACKAGE = auto_datafusion.__name__
+MODULES = [PACKAGE] + [
+    info.name for info in pkgutil.walk_packages(auto_datafusion.__path__, PACKAGE + ".")
+]
+PAGES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
+
+
+def _public_objects():
+    """Yield every public class, function and method defined in the package."""
+    for module_name in MODULES:
+        module = importlib.import_module(module_name)
+        for name, item in vars(module).items():
+            if name.startswith("_") or getattr(item, "__module__", None) != module_name:
+                continue
+            if inspect.isfunction(item):
+                yield f"{module_name}.{name}", item
+            elif inspect.isclass(item):
+                yield f"{module_name}.{name}", item
+                for method_name, method in vars(item).items():
+                    if isinstance(method, (classmethod, staticmethod)):
+                        method = method.__func__
+                    if method_name.startswith("_") or not inspect.isfunction(method):
+                        continue
+                    yield f"{module_name}.{name}.{method_name}", method
+
+
+OBJECTS = dict(_public_objects())
+INTERNAL = ("._logging.", "._validation.")
+
+
+def _section(docstring, title):
+    """Return the content of a section in the NumPy format, or None."""
+    pattern = rf"^{title}\n-{{{len(title)}}}\n(.*?)(?=^\S[^\n]*\n-{{3,}}\n|\Z)"
+    found = re.search(pattern, docstring, flags=re.DOTALL | re.MULTILINE)
+    return found and found.group(1)
+
+
+def _documented_names(section):
+    """Return the parameter names of a section."""
+    names = re.findall(r"^(\*{0,2}\w+(?:, \w+)*)(?: :.*)?$", section or "", flags=re.MULTILINE)
+    return [name.strip("*") for group in names for name in group.split(", ")]
+
+
+@pytest.mark.parametrize("name", MODULES)
+def test_modules_explain_themselves(name):
+    docstring = inspect.getdoc(importlib.import_module(name)) or ""
+    assert "Purpose\n-------" in docstring
+    if name.rsplit(".", 1)[-1].startswith("_"):
+        return  # Internal modules.
+    if name not in (PACKAGE, PACKAGE + ".models"):
+        assert "Position in the architecture\n" in docstring
+        assert "Examples\n--------" in docstring
+
+
+@pytest.mark.parametrize("name", OBJECTS)
+def test_docstrings_match_the_signatures(name):
+    item = OBJECTS[name]
+    docstring = inspect.getdoc(item) or ""
+    assert docstring, "missing docstring"
+    if any(part in name for part in INTERNAL):
+        return
+    if inspect.isclass(item):
+        signature = [] if item.__init__ is object.__init__ else inspect.signature(item).parameters
+    else:
+        signature = inspect.signature(item).parameters
+    if name.endswith((".BaseModel", ".SearchStrategy")):
+        signature = []  # Abstract classes without a constructor of their own.
+    expected = [parameter for parameter in signature if parameter not in ("self", "cls")]
+    assert _documented_names(_section(docstring, "Parameters")) == expected
+    if inspect.isfunction(item):
+        assert _section(docstring, "Returns") or _section(docstring, "Yields") or (
+            "preserved_random_state" in name
+        )
+    is_method = name.count(".") - PACKAGE.count(".") > (3 if ".models." in name else 2)
+    if not is_method and "preserved_random_state" not in name:
+        assert _section(docstring, "Examples"), "missing example"
+
+
+def test_every_function_has_a_docstring():
+    """Private functions included."""
+    import ast
+
+    missing = []
+    for path in (ROOT / "src").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            is_code = isinstance(node, (ast.FunctionDef, ast.ClassDef))
+            special = is_code and node.name.startswith("__") or getattr(node, "name", "") == "handler"
+            if is_code and not special and not ast.get_docstring(node):
+                missing.append(f"{path.name}:{node.lineno} {node.name}")
+    assert not missing
+
+
+def test_public_names_exist():
+    for name in auto_datafusion.__all__:
+        assert hasattr(auto_datafusion, name)
+
+
+@pytest.mark.parametrize("name", MODULES)
+def test_examples_of_the_docstrings(name):
+    module = importlib.import_module(name)
+    failures, _ = doctest.testmod(module, optionflags=doctest.NORMALIZE_WHITESPACE)
+    assert failures == 0
+
+
+def _code_blocks(page):
+    """Return the Python blocks of a page, which form a single program."""
+    text = page.read_text(encoding="utf-8")
+    return re.findall(r"^```python\n(.*?)^```", text, flags=re.DOTALL | re.MULTILINE)
+
+
+@pytest.mark.filterwarnings("ignore:Solver terminated early")
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.stem)
+def test_examples_of_the_pages(page, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    namespace = {"__name__": "example"}
+    for block in _code_blocks(page):
+        exec(compile(block, str(page), "exec"), namespace)
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.stem)
+def test_links_between_pages(page):
+    text = page.read_text(encoding="utf-8")
+    for target in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text):
+        if not target.startswith(("http://", "https://", "mailto:")):
+            assert (page.parent / target).exists(), target
+
+
+def test_all_pages_are_listed_in_the_index():
+    index = (ROOT / "docs" / "index.md").read_text(encoding="utf-8")
+    for page in PAGES[1:]:
+        if page.stem != "index":
+            assert f"({page.name})" in index
+
+
+def test_working_directory_is_not_polluted():
+    assert not [name for name in os.listdir(ROOT) if name.endswith((".joblib", ".json"))]
