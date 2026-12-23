@@ -1,0 +1,237 @@
+"""Models: agreement with scikit-learn, interpretation tools and use of preprocessing."""
+
+import numpy as np
+import pandas as pd
+import pytest
+from sklearn.base import clone
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.exceptions import ConvergenceWarning, NotFittedError
+from sklearn.metrics import r2_score
+from sklearn.svm import SVR
+from sklearn.utils.estimator_checks import parametrize_with_checks
+
+from auto_datafusion import (
+    MSC,
+    SNV,
+    AutoScaler,
+    MeanCenter,
+    PLSRegressor,
+    PoissonScaler,
+    RandomSearch,
+    RFRegressor,
+    SVMRegressor,
+    Tuner,
+)
+
+MODELS = [
+    PLSRegressor(3),
+    SVMRegressor(C=10),
+    RFRegressor(n_estimators=10, random_state=0),
+]
+
+
+def _expected_failures(estimator):
+    """Checks of scikit-learn that contradict deliberate choices, with the reasons."""
+    failures = {
+        "check_supervised_y_2d": "targets of shape (n, 1) are accepted silently on purpose",
+    }
+    if isinstance(estimator, Tuner):
+        failures["check_fit2d_1feature"] = (
+            "the target of this check is constant within a fold, which is an explained error"
+        )
+    return failures
+
+
+@pytest.mark.filterwarnings("ignore:Solver terminated early")
+@parametrize_with_checks(
+    [
+        PLSRegressor(1),
+        SVMRegressor(),
+        SVMRegressor(preprocessing=[AutoScaler()]),
+        RFRegressor(n_estimators=5),
+        Tuner(PLSRegressor(), cv=2, verbose=0, random_state=0),
+        Tuner(SVMRegressor(), search=RandomSearch(2), cv=2, verbose=0, random_state=0),
+    ],
+    expected_failed_checks=_expected_failures,
+)
+def test_scikit_learn_conventions(estimator, check):
+    check(estimator)
+
+
+# ------------------------------------------------------------------ agreement with sklearn
+def test_svm_and_forest_equal_the_original_estimators(small):
+    X, y = small
+    svm = SVMRegressor(C=5, epsilon=0.2).fit(X, y).predict(X)
+    np.testing.assert_allclose(svm, SVR(C=5, epsilon=0.2).fit(X, y).predict(X))
+    forest = RFRegressor(n_estimators=8, max_depth=3, random_state=1).fit(X, y).predict(X)
+    original = RandomForestRegressor(n_estimators=8, max_depth=3, random_state=1).fit(X, y)
+    np.testing.assert_allclose(forest, original.predict(X))
+
+
+@pytest.mark.parametrize("preprocessing", [None, AutoScaler(), [SNV(), MeanCenter()]])
+def test_pls_components_equal_separate_models(linear, preprocessing):
+    X, y = linear.X["source_2"].to_numpy(), linear.y.to_numpy()
+    path = PLSRegressor(12, preprocessing).fit(X[:80], y[:80]).predict_components(X[80:])
+    for a in range(1, 13):
+        single = PLSRegressor(a, preprocessing).fit(X[:80], y[:80]).predict(X[80:])
+        np.testing.assert_allclose(path[:, a - 1], single, rtol=1e-9)
+    if preprocessing is None:
+        original = PLSRegression(12, scale=False).fit(X[:80], y[:80]).predict(X[80:]).ravel()
+        np.testing.assert_allclose(path[:, -1], original)
+
+
+# --------------------------------------------------------------------------- interpretation
+def test_explained_variance_of_y_equals_r2(linear):
+    X, y = linear.X["source_1"], linear.y
+    model = PLSRegressor(4, PoissonScaler()).fit(X, y)
+    table = model.explained_variance()
+    assert table["y_cumulative"].iloc[-1] == pytest.approx(100 * r2_score(y, model.predict(X)))
+    np.testing.assert_allclose(table["y"].cumsum(), table["y_cumulative"])
+
+
+def test_explained_variance_of_x_equals_reconstruction(linear):
+    X, y = linear.X["source_2"].to_numpy(), linear.y.to_numpy()
+    model = PLSRegressor(5).fit(X, y)
+    inner, centered = model.estimator_, X - X.mean(axis=0)
+    residual = centered - inner.x_scores_ @ inner.x_loadings_.T
+    expected = 100 * (1 - np.sum(residual**2) / np.sum(centered**2))
+    assert model.explained_variance()["X_cumulative"].iloc[-1] == pytest.approx(expected)
+
+
+def test_explained_variance_ignores_the_mean_of_y(linear):
+    X, y = linear.X["source_2"], linear.y
+    near, far = (PLSRegressor(3).fit(X, y + shift).explained_variance() for shift in (0, 1e4))
+    pd.testing.assert_frame_equal(near, far, rtol=1e-6)
+
+
+def test_all_variables_explain_everything(small):
+    X, y = small
+    table = PLSRegressor(6).fit(X, y).explained_variance()
+    assert table["X_cumulative"].iloc[-1] == pytest.approx(100)
+
+
+def test_vip_scores_match_the_definition(small):
+    X, y = small
+    model = PLSRegressor(3, AutoScaler()).fit(X, y)
+    inner, target = model.estimator_, y - y.mean()
+    # The variance explained by each component is obtained from the regression on its scores.
+    explained = [(target @ t) ** 2 / (t @ t) for t in inner.x_scores_.T]
+    expected = [
+        np.sqrt(6 * sum(w**2 * ss for w, ss in zip(row, explained)) / sum(explained))
+        for row in inner.x_weights_
+    ]
+    np.testing.assert_allclose(model.vip_scores(), expected)
+    assert np.mean(model.vip_scores() ** 2) == pytest.approx(1)
+
+
+def test_vip_scores_rank_the_influential_variables():
+    rng = np.random.RandomState(0)
+    X = rng.normal(size=(2000, 6))
+    y = 3 * X[:, 0] - 2 * X[:, 1] + X[:, 2] + rng.normal(size=2000)
+    vip = PLSRegressor(3).fit(X, y).vip_scores()
+    assert vip[0] > vip[1] > vip[2] > vip[3:].max()
+
+
+def test_scores_of_pls(linear):
+    X, y = linear.X["source_2"], linear.y
+    model = PLSRegressor(4, AutoScaler()).fit(X, y)
+    np.testing.assert_allclose(model.transform(X), model.estimator_.x_scores_, atol=1e-9)
+
+
+# --------------------------------------------------------------------- shared behavior
+@pytest.mark.parametrize("model", MODELS, ids=lambda m: type(m).__name__)
+def test_containers_give_identical_predictions(model, small):
+    X, y = small
+    frame = pd.DataFrame(X, columns=list("abcdef"), index=[f"s{i}" for i in range(40)])
+    expected = clone(model).fit(X, y).predict(X)
+    assert expected.shape == (40,)
+    np.testing.assert_array_equal(
+        clone(model).fit(frame, pd.Series(y, index=frame.index)).predict(frame), expected
+    )
+    np.testing.assert_array_equal(clone(model).fit(X.tolist(), y[:, None]).predict(X), expected)
+
+
+@pytest.mark.parametrize("model", MODELS, ids=lambda m: type(m).__name__)
+def test_target_is_never_standardized(model, small):
+    X, y = small
+    fitted = clone(model).fit(X, y)
+    if not isinstance(model, RFRegressor):  # Forests do not use the magnitudes of the residuals.
+        inner = fitted.estimator_.predict(X)
+        np.testing.assert_allclose(np.ravel(inner), fitted.predict(X))
+    assert fitted.predict(X).mean() == pytest.approx(y.mean(), rel=0.05)
+
+
+@pytest.mark.parametrize("model", MODELS, ids=lambda m: type(m).__name__)
+def test_preprocessing_equals_manual_preprocessing(model, linear):
+    X, y = linear.X["source_2"].to_numpy(), linear.y.to_numpy()
+    model = clone(model).set_params(preprocessing=[SNV(), AutoScaler()])
+    automatic = model.fit(X[:80], y[:80]).predict(X[80:])
+    snv, scaler = SNV(), AutoScaler()
+    calibration = scaler.fit_transform(snv.fit_transform(X[:80]))
+    plain = clone(model).set_params(preprocessing=None).fit(calibration, y[:80])
+    manual = plain.predict(scaler.transform(snv.transform(X[80:])))
+    np.testing.assert_allclose(automatic, manual)
+    assert model.preprocessing_steps_ == ["SNV", "AutoScaler"]
+
+
+def test_reversed_order_changes_the_model(linear):
+    X, y = linear.X["source_1"], linear.y
+    one = SVMRegressor(preprocessing=[SNV(), AutoScaler()]).fit(X, y).predict(X)
+    other = SVMRegressor(preprocessing=[AutoScaler(), SNV()]).fit(X, y).predict(X)
+    assert np.abs(one - other).max() > 1e-3
+
+
+@pytest.mark.parametrize("preprocessing", [AutoScaler(), PoissonScaler(), MSC()])
+def test_prediction_of_a_sample_is_independent_of_the_others(preprocessing, linear):
+    X, y = linear.X["source_1"].to_numpy(), linear.y.to_numpy()
+    model = PLSRegressor(3, preprocessing).fit(X[:80], y[:80])
+    together = model.predict(X[80:])
+    alone = [model.predict(row[None, :])[0] for row in X[80:]]
+    np.testing.assert_allclose(together, alone)
+
+
+def test_transformers_given_by_the_user_are_not_modified(small):
+    X, y = small
+    scaler = AutoScaler()
+    PLSRegressor(2, [scaler]).fit(X, y)
+    assert not hasattr(scaler, "scale_")
+    assert hasattr(AutoScaler().fit(X), "scale_")  # The name verified above is the right one.
+
+
+def test_evaluate(small):
+    X, y = small
+    model = PLSRegressor(3).fit(X, y)
+    metrics = model.evaluate(X, y)
+    assert metrics.R2 == pytest.approx(r2_score(y, model.predict(X)))
+    ratio = model.evaluate(X, y, ddof=0).RPD / metrics.RPD
+    assert ratio == pytest.approx(np.sqrt(39 / 40))
+
+
+# ---------------------------------------------------------------------------------- errors
+@pytest.mark.parametrize("model", MODELS, ids=lambda m: type(m).__name__)
+def test_mistakes_are_explained(model, small):
+    X, y = small
+    with pytest.raises(NotFittedError):
+        clone(model).predict(X)
+    with pytest.raises(NotFittedError):
+        clone(model).evaluate(X, y)
+    frame, target = pd.DataFrame(X), pd.Series(y)
+    with pytest.raises(ValueError, match="index"):
+        clone(model).fit(frame, target.iloc[::-1])
+    fitted = clone(model).fit(frame, target)
+    with pytest.raises(ValueError, match="index"):
+        fitted.evaluate(frame, target.iloc[::-1])
+    with pytest.raises(ValueError, match="(?i)feature names"):
+        fitted.predict(frame[frame.columns[::-1]])
+
+
+def test_invalid_order_is_reported_by_the_model(small):
+    with pytest.raises(ValueError, match=r"PoissonScaler \(step 2 of 2\)"):
+        PLSRegressor(2, [MeanCenter(), PoissonScaler()]).fit(*small)
+
+
+def test_limit_of_iterations_prevents_endless_fits(small):
+    X, y = small
+    with pytest.warns(ConvergenceWarning):
+        SVMRegressor(kernel="linear", C=1e6, max_iter=50).fit(X, y)
