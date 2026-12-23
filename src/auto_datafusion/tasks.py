@@ -1,0 +1,324 @@
+"""Rules that depend on the type of problem being solved.
+
+Purpose
+-------
+The :class:`~auto_datafusion.tuning.Tuner` and
+:func:`~auto_datafusion.results.fit_report` do not know whether they are dealing with
+regression or classification. Everything that depends on it is gathered in a
+:class:`TaskProfile`: how folds are built, which criteria may be optimized and which figures
+of merit are reported.
+
+Position in the architecture
+----------------------------
+:func:`get_task_profile` inspects the model and returns the corresponding profile. Regression
+is the only task available at present. Classification will be supported by adding another
+profile, without modifying the tuner.
+
+Criteria
+--------
+A :class:`Criterion` is defined by the loss of each sample. Losses are added over **all** the
+held-out samples and only then averaged:
+
+* ``rmsecv = sqrt(sum_i (y_i - y_hat_i)**2 / n)``
+* ``maecv = sum_i |y_i - y_hat_i| / n``
+
+This is not the same as averaging the error of each fold. When folds have different sizes the
+average of folds gives more weight to the samples of small folds and may select another
+candidate. With the definition adopted here, the value that is optimized is exactly the
+cross-validation error that is reported.
+
+``R2``, ``RPD`` and ``RPIQ`` are not offered as criteria because, for a given target, they are
+monotonic functions of the RMSECV and would select the same model.
+
+Examples
+--------
+>>> from auto_datafusion import SVMRegressor
+>>> from auto_datafusion.tasks import get_task_profile
+>>> profile = get_task_profile(SVMRegressor())
+>>> profile.name, sorted(profile.criteria)
+('regression', ['maecv', 'rmsecv'])
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+from sklearn.base import is_classifier, is_regressor
+from sklearn.model_selection import KFold
+
+from .metrics import compute_regression_metrics
+
+__all__ = ["Criterion", "TaskProfile", "get_task_profile", "make_folds", "resolve_seed"]
+
+Folds = list[tuple[np.ndarray, np.ndarray]]
+
+
+@dataclass(frozen=True)
+class Criterion:
+    """Quantity minimized during the search for hyperparameters.
+
+    Parameters
+    ----------
+    name : str
+        Identifier used in the ``criterion`` argument.
+    label : str
+        Name displayed in messages.
+    sample_loss : callable
+        Function of the reference and predicted values that returns the loss of each sample.
+    finalize : callable
+        Function that converts the mean loss into the reported value.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from auto_datafusion.tasks import CRITERIA_REGRESSION
+    >>> float(CRITERIA_REGRESSION["rmsecv"].evaluate(np.array([1.0, 2.0]), np.array([1.0, 4.0])))
+    1.4142135623730951
+    """
+
+    name: str
+    label: str
+    sample_loss: Callable[[np.ndarray, np.ndarray], np.ndarray]
+    finalize: Callable[[Any], Any]
+
+    def evaluate(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
+        """Compute the criterion from the held-out predictions of all samples.
+
+        Parameters
+        ----------
+        y_true : numpy.ndarray of shape (n_samples,)
+            Reference values.
+        y_pred : numpy.ndarray of shape (n_samples,)
+            Held-out predictions.
+
+        Returns
+        -------
+        float
+            Value of the criterion.
+        """
+        return self.finalize(np.mean(self.sample_loss(y_true, y_pred)))
+
+
+@dataclass(frozen=True)
+class TaskProfile:
+    """Set of rules of one type of problem.
+
+    Parameters
+    ----------
+    name : str
+        Name of the task.
+    criteria : dict of str to Criterion
+        Criteria that may be optimized. The first one is the default.
+    splitter : callable
+        Function of the number of folds and of the seed that returns a scikit-learn splitter.
+    compute_metrics : callable
+        Function of ``(y_true, y_pred, ddof)`` that returns the figures of merit.
+
+    Examples
+    --------
+    >>> from auto_datafusion.tasks import REGRESSION
+    >>> REGRESSION.get_criterion("rmsecv").label
+    'RMSECV'
+    """
+
+    name: str
+    criteria: dict[str, Criterion]
+    splitter: Callable[[int, int | None], Any]
+    compute_metrics: Callable[..., Any]
+
+    def get_criterion(self, name: str) -> Criterion:
+        """Return a criterion by name.
+
+        Parameters
+        ----------
+        name : str
+            Identifier of the criterion.
+
+        Returns
+        -------
+        Criterion
+            The criterion requested.
+
+        Raises
+        ------
+        ValueError
+            If the criterion does not exist for this task.
+        """
+        if name not in self.criteria:
+            raise ValueError(
+                f"Unknown criterion {name!r} for {self.name}. Valid criteria: "
+                f"{', '.join(self.criteria)}."
+            )
+        return self.criteria[name]
+
+
+# Named functions, instead of lambdas, allow fitted searches to be saved to disk.
+def _squared_error(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
+    """Return the squared error of each sample."""
+    return (y_true - y_pred) ** 2
+
+
+def _absolute_error(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
+    """Return the absolute error of each sample."""
+    return np.abs(y_true - y_pred)
+
+
+def _identity(value: Any) -> Any:
+    """Return the value unchanged."""
+    return value
+
+
+def _shuffled_kfold(n_splits: int, seed: int | None) -> KFold:
+    """Return K-fold cross-validation with shuffled samples."""
+    return KFold(n_splits, shuffle=True, random_state=seed)
+
+
+CRITERIA_REGRESSION = {
+    "rmsecv": Criterion("rmsecv", "RMSECV", _squared_error, np.sqrt),
+    "maecv": Criterion("maecv", "MAECV", _absolute_error, _identity),
+}
+
+REGRESSION = TaskProfile(
+    name="regression",
+    criteria=CRITERIA_REGRESSION,
+    splitter=_shuffled_kfold,
+    compute_metrics=compute_regression_metrics,
+)
+
+
+def get_task_profile(model: Any) -> TaskProfile:
+    """Identify the task of a model and return its profile.
+
+    Parameters
+    ----------
+    model : estimator
+        Any estimator that follows the scikit-learn conventions.
+
+    Returns
+    -------
+    TaskProfile
+        Rules of the task.
+
+    Raises
+    ------
+    NotImplementedError
+        If the model is a classifier; this task is not available yet.
+    TypeError
+        If the object is not a supervised estimator.
+
+    Examples
+    --------
+    >>> from auto_datafusion import PLSRegressor
+    >>> from auto_datafusion.tasks import get_task_profile
+    >>> get_task_profile(PLSRegressor()).name
+    'regression'
+    """
+    if not hasattr(model, "fit") or isinstance(model, type):
+        raise TypeError(
+            f"Expected a model instance such as SVMRegressor(), got {model!r}."
+        )
+    if is_regressor(model):
+        return REGRESSION
+    if is_classifier(model):
+        raise NotImplementedError(
+            f"{type(model).__name__} is a classifier. Only regression is available in this "
+            "version of the package."
+        )
+    raise TypeError(f"{type(model).__name__} is neither a regressor nor a classifier.")
+
+
+def make_folds(
+    cv: Any, X: np.ndarray, y: np.ndarray, profile: TaskProfile, random_state: int | None
+) -> Folds:
+    """Build the list of training and held-out positions.
+
+    The folds are generated once and reused for all candidates, so that candidates are always
+    compared on the same samples.
+
+    Parameters
+    ----------
+    cv : int or splitter
+        Number of folds or a scikit-learn splitter. The splitter must hold out each sample
+        exactly once, which is necessary to obtain one cross-validated prediction per sample.
+    X : numpy.ndarray of shape (n_samples, n_features)
+        Features.
+    y : numpy.ndarray of shape (n_samples,)
+        Target.
+    profile : TaskProfile
+        Rules of the task.
+    random_state : int or None
+        Seed used to shuffle the samples when ``cv`` is an integer.
+
+    Returns
+    -------
+    list of tuple of numpy.ndarray
+        Pairs of training and held-out positions.
+
+    Raises
+    ------
+    ValueError
+        If the number of folds is invalid or if the held-out sets do not form a partition.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from auto_datafusion.tasks import REGRESSION, make_folds
+    >>> folds = make_folds(5, np.zeros((12, 1)), np.arange(12.0), REGRESSION, random_state=0)
+    >>> [test.size for _, test in folds]
+    [3, 3, 2, 2, 2]
+    """
+    n_samples = X.shape[0]
+    if isinstance(cv, (int, np.integer)) and not isinstance(cv, bool):
+        if not 2 <= cv <= n_samples:
+            raise ValueError(
+                f"cv must be between 2 and the number of samples, got cv={cv} with "
+                f"n_samples = {n_samples}."
+            )
+        cv = profile.splitter(int(cv), random_state)
+    if isinstance(cv, str) or not hasattr(cv, "split"):
+        raise ValueError(f"cv must be an integer or a scikit-learn splitter, got {cv!r}.")
+    folds = [(np.asarray(train), np.asarray(test)) for train, test in cv.split(X, y)]
+    held_out = np.concatenate([test for _, test in folds])
+    if not np.array_equal(np.sort(held_out), np.arange(n_samples)):
+        raise ValueError(
+            f"{type(cv).__name__} does not hold out each sample exactly once. Use an integer, "
+            "KFold, PredefinedSplit or LeaveOneOut."
+        )
+    return folds
+
+
+def resolve_seed(random_state: Any) -> int:
+    """Return the seed given by the user, or draw one.
+
+    A concrete seed is always used, so that the folds, the search, the held-out predictions and the
+    final model are consistent with one another and may be reproduced later.
+
+    Parameters
+    ----------
+    random_state : int or None
+        Seed given by the user.
+
+    Returns
+    -------
+    int
+        Seed to be used.
+
+    Raises
+    ------
+    ValueError
+        If the value is neither an integer nor ``None``.
+
+    Examples
+    --------
+    >>> from auto_datafusion.tasks import resolve_seed
+    >>> resolve_seed(7)
+    7
+    """
+    if random_state is None:
+        return int(np.random.randint(2**31 - 1))
+    if isinstance(random_state, bool) or not isinstance(random_state, (int, np.integer)):
+        raise ValueError(f"random_state must be an integer or None, got {random_state!r}.")
+    return int(random_state)

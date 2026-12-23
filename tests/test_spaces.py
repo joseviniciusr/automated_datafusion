@@ -1,0 +1,156 @@
+"""Search spaces: notation, types, mistakes and default intervals."""
+
+import warnings
+
+import numpy as np
+import pytest
+from scipy.stats import loguniform, randint, uniform
+from sklearn_genetic import space as genetic
+
+from auto_datafusion import PLSRegressor, RFRegressor, SVMRegressor
+from auto_datafusion.spaces import Choice, External, Integer, Real, resolve_space
+
+FACTORS = {"y_std": 10.0, "x_gamma": 0.001}
+
+
+def resolve(space, model=None, factors=FACTORS):
+    """Resolve a space for SVM unless another model is given."""
+    return resolve_space(model or SVMRegressor(), space, factors)
+
+
+# -------------------------------------------------------------------------------- notation
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ((1, 100), Real(1.0, 100.0)),
+        ((0.1, 100, "log"), Real(0.1, 100.0, log=True)),
+        ([1, 10], Choice((1, 10))),
+        (np.array([1.0, 10.0]), Choice((1.0, 10.0))),
+    ],
+)
+def test_notation_of_a_continuous_parameter(value, expected):
+    assert resolve({"C": value}).dimensions["C"] == expected
+
+
+def test_type_comes_from_the_parameter():
+    forest = RFRegressor()
+    assert resolve({"min_samples_leaf": (1, 5)}, forest).dimensions["min_samples_leaf"] == Integer(1, 5)
+    assert resolve({"max_features": (0.1, 1)}, forest).dimensions["max_features"] == Real(0.1, 1.0)
+    drawn = resolve({"C": (1, 100)}).dimensions["C"].to_scipy().rvs(50, random_state=0)
+    assert not np.allclose(drawn, np.rint(drawn))
+
+
+@pytest.mark.parametrize("value", [5, "rbf", ["rbf"], None])
+def test_fixed_values_are_not_searched(value):
+    name = "kernel" if value in ("rbf", ["rbf"]) else "C"
+    space = resolve({name: value})
+    assert name not in space.dimensions
+    assert space.fixed[name] == ("rbf" if name == "kernel" else value)
+
+
+@pytest.mark.parametrize("log", [False, True])
+def test_all_conversions_respect_the_limits(log):
+    real, integer = Real(0.5, 8, log=log), Integer(2, 4)
+    values = real.to_scipy().rvs(2000, random_state=0)
+    assert 0.5 <= values.min() < 0.6 and 7.5 < values.max() <= 8
+    if log:  # Half of the values lie below the geometric mean.
+        assert np.mean(values < 2) == pytest.approx(0.5, abs=0.05)
+    assert set(integer.to_scipy().rvs(200, random_state=0)) == {2, 3, 4} == set(integer.to_list())
+    assert {integer.to_genetic().sample() for _ in range(200)} == {2, 3, 4}
+    drawn = [real.to_genetic().sample() for _ in range(200)]
+    assert 0.5 <= min(drawn) and max(drawn) <= 8
+
+
+# --------------------------------------------------------------------------------- mistakes
+@pytest.mark.parametrize(
+    ("space", "message"),
+    [
+        ({"c": (1, 2)}, "Did you mean 'C'"),
+        ({"gama": (1, 2)}, "Did you mean 'gamma'"),
+        ({"xyz": 1}, "Valid parameters"),
+        ({"preprocessing": [None]}, "preprocessing"),
+        ({"C": (10, 1)}, "'C'.*lower limit"),
+        ({"C": (0, 1, "log")}, "positive"),
+        ({"C": (1, 2, 3)}, "square brackets"),
+        ({"C": (1, 2, "ln")}, "interval"),
+        ({"C": []}, "empty"),
+        ({"C": {1, 2}}, "unsupported"),
+        ({"kernel": ("rbf", "linear")}, "list of options"),
+        ({"degree": (1.5, 3)}, "integer limits"),
+        ({"degree": (1, 3, "log")}, "log"),
+        ({"C": 1, "epsilon": 1, "gamma": 1, "kernel": "rbf"}, "fixed"),
+    ],
+)
+def test_mistakes_are_explained(space, message):
+    with pytest.raises(ValueError, match=message):
+        resolve(space)
+
+
+def test_space_must_be_a_dictionary():
+    with pytest.raises(TypeError, match="dictionary"):
+        resolve([("C", 1)])
+
+
+def test_value_of_the_constructor_that_would_be_ignored_generates_a_warning():
+    with pytest.warns(UserWarning, match=r"space=\{'C': 5\}"):
+        resolve(None, SVMRegressor(C=5))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        resolve({"C": 5}, SVMRegressor(C=5))
+        resolve({"C": (1, 10)}, SVMRegressor(C=5))
+        resolve(None, SVMRegressor(degree=2))
+
+
+# -------------------------------------------------------------------------------- defaults
+def test_scaling_multiplies_only_the_default_limits():
+    space = resolve({"epsilon": (0.01, 0.5, "log")}).dimensions
+    assert (space["C"].low, space["C"].high) == (1, 1000)
+    assert (space["gamma"].low, space["gamma"].high) == pytest.approx((1e-5, 1e-2))
+    assert (space["epsilon"].low, space["epsilon"].high) == (0.01, 0.5)
+
+
+def test_scaling_may_be_disabled():
+    space = resolve(None, factors=None).dimensions
+    assert (space["C"].low, space["C"].high) == (0.1, 100)
+    assert (space["gamma"].low, space["gamma"].high) == (1e-5, 1)
+
+
+def test_defaults_agreed_for_each_model():
+    assert resolve(None, PLSRegressor()).dimensions == {"n_components": Integer(1, 15)}
+    assert set(resolve(None).dimensions) == {"kernel", "C", "epsilon", "gamma"}
+    forest = resolve(None, RFRegressor()).dimensions
+    assert set(forest) == {"max_features", "min_samples_leaf", "max_depth"}
+
+
+@pytest.mark.parametrize("model", [PLSRegressor(), SVMRegressor(), RFRegressor()])
+def test_every_declared_parameter_exists(model):
+    hyperparameters = set(model.get_params()) - {"preprocessing", "random_state"}
+    assert set(model.parameter_kinds) == hyperparameters
+    assert set(model.default_space()) <= set(model.parameter_kinds)
+
+
+# ------------------------------------------------------------------------ external objects
+def test_external_objects_serve_the_corresponding_strategy():
+    scipy_space = resolve({"C": loguniform(1, 10), "kernel": "rbf", "epsilon": 0.1, "gamma": 1.0})
+    genetic_dimension = genetic.Continuous(1, 10)
+    genetic_space = resolve({"C": genetic_dimension, "kernel": "rbf", "epsilon": 0.1, "gamma": 1.0})
+    assert "C" in scipy_space.convert("to_scipy", "RandomSearch")
+    assert genetic_space.convert("to_genetic", "GeneticSearch")["C"] is genetic_dimension
+    with pytest.raises(ValueError, match="GeneticSearch cannot search 'C'.*RandomSearch"):
+        scipy_space.convert("to_genetic", "GeneticSearch")
+    with pytest.raises(ValueError, match="RandomSearch cannot search 'C'.*GeneticSearch"):
+        genetic_space.convert("to_scipy", "RandomSearch")
+    with pytest.raises(ValueError, match="list of values"):
+        scipy_space.convert("to_list", "GridSearch")
+
+
+def test_external_integers_can_be_enumerated():
+    assert External(randint(2, 5)).to_list() == [2, 3, 4]
+    assert External(genetic.Integer(2, 4)).to_list() == [2, 3, 4]
+    with pytest.raises(ValueError, match="distribution"):
+        External(uniform(0, 1)).to_list()
+
+
+def test_continuous_interval_cannot_be_enumerated():
+    with pytest.raises(ValueError, match="GridSearch cannot search 'C'.*list of values"):
+        resolve(None).convert("to_list", "GridSearch")

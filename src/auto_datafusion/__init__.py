@@ -4,6 +4,7 @@ from importlib.metadata import PackageNotFoundError, version
 
 from .datasets import SourceSpec, list_recipes, load_recipe, make_multisource_regression
 from .metrics import RegressionMetrics, compute_regression_metrics
+from .models import PLSRegressor, RFRegressor, SVMRegressor
 from .preprocessing import MSC, SNV, AutoScaler, MeanCenter, ParetoScaler, PoissonScaler
 
 try:
@@ -18,6 +19,9 @@ __all__ = [
     "PoissonScaler",
     "MSC",
     "SNV",
+    "PLSRegressor",
+    "SVMRegressor",
+    "RFRegressor",
     "compute_regression_metrics",
     "RegressionMetrics",
     "make_multisource_regression",
