@@ -1,0 +1,24 @@
+# Previous code, notebooks and reference material (local only).
+legacy/
+
+# Internal planning notes (local only).
+plans/
+
+# Python environments and caches.
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Build artefacts.
+build/
+dist/
+*.egg-info/
+
+# Editors and operating systems.
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
