@@ -178,7 +178,9 @@ def filter_genetic_output() -> Iterator[None]:
 
 def format_params(params: dict[str, Any]) -> str:
     """Write hyperparameters compactly, e.g. ``C=18.1, kernel=rbf``."""
-    return ", ".join(
-        f"{name}={value:.4g}" if isinstance(value, float) else f"{name}={value}"
-        for name, value in params.items()
-    )
+    return ", ".join(f"{name}={format_value(value)}" for name, value in params.items())
+
+
+def format_value(value: Any) -> str:
+    """Write a value with at most four significant digits if it is a real number."""
+    return f"{value:.4g}" if isinstance(value, float) else str(value)

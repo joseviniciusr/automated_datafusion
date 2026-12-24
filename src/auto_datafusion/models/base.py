@@ -22,7 +22,8 @@ Adding another model
 1. Create a subclass whose constructor only stores its arguments, ``preprocessing`` included.
 2. Declare ``parameter_kinds``, i.e. whether each hyperparameter is ``"real"``, ``"integer"`` or
    ``"categorical"``.
-3. Implement ``default_space`` and ``_make_estimator``.
+3. Implement ``default_space`` and ``_make_estimator``. Continuous intervals must state the number
+   of ``points`` that represent them in an exhaustive search.
 4. Export the class in ``models/__init__.py`` and add it to the list of models of the tests.
 
 The tuner, the reports and the common tests then work without modification.
@@ -176,6 +177,11 @@ class BaseModel(BaseEstimator):
     def _space_limits(self, n_samples: int, n_features: int) -> dict[str, int]:
         """Return the largest admissible value of integers limited by the size of the data."""
         return {}
+
+    @staticmethod
+    def _inactive_parameters(params: dict[str, Any]) -> tuple[str, ...]:
+        """Name the hyperparameters that have no effect when combined with the others."""
+        return ()
 
     def _process(self, X: Any) -> np.ndarray:
         """Validate and preprocess new data."""

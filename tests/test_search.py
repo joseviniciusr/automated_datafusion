@@ -102,9 +102,58 @@ def test_one_standard_error_prefers_fewer_components(small):
         tune(small, GridSearch(True), space={**SPACE, "C": [1], "epsilon": [0.1, 1]})
 
 
-def test_grid_search_refuses_continuous_intervals(small):
-    with pytest.raises(ValueError, match="'C'.*list of values"):
-        tune(small, GridSearch())
+@pytest.mark.filterwarnings("ignore:Solver terminated early")
+def test_default_grid_of_the_svm_equals_scikit_learn(small):
+    """The complete grid of 96 combinations has the same winner as the 60 distinct candidates."""
+    X, y = small
+    scale, inverse = y.std(ddof=1), 1 / (6 * X.var())
+    values = {
+        "kernel": ["rbf", "linear"],
+        "C": scale * np.array([0.1, 1, 10, 100]),
+        "epsilon": scale * np.array([0.01, np.sqrt(0.01 * 0.5), 0.5]),
+        "gamma": inverse * np.array([0.01, 0.1, 1, 10]),
+    }
+    folds = KFold(5, shuffle=True, random_state=0)
+    reference = GridSearchCV(
+        SVR(max_iter=100_000), values, cv=folds, scoring="neg_mean_squared_error"
+    ).fit(X, y)
+    tuner = tune(small, GridSearch(), space=None)
+    history = tuner.search_history_
+    assert len(reference.cv_results_["params"]) == 96
+    assert history["kernel"].value_counts().to_dict() == {"rbf": 48, "linear": 12}
+    assert tuner.best_score_ == pytest.approx(np.sqrt(-reference.best_score_))
+    for name in ("C", "epsilon"):
+        assert tuner.best_params_[name] == pytest.approx(reference.best_params_[name])
+    # No distinct model was lost: every score of the complete grid is present.
+    complete = np.sqrt(-reference.cv_results_["mean_test_score"])
+    distance = np.abs(complete[:, None] - history["rmsecv"].to_numpy()).min(axis=1)
+    assert (distance < 2e-4 * complete).all()  # The solver has a tolerance of 1e-3.
+
+
+def test_default_grid_of_the_forest(small):
+    tuner = tune(small, GridSearch(), RFRegressor(n_estimators=3), space=None)
+    history = tuner.search_history_
+    assert len(history) == 16 == len(history.drop_duplicates(["max_features", "min_samples_leaf"]))
+    assert tuner.best_score_ == pytest.approx(history["rmsecv"].min())
+
+
+def test_repeated_models_depend_on_the_kernel(small):
+    space = {"C": 1, "epsilon": 0.1, "gamma": [0.01, 0.1], "degree": [2, 3], "kernel": None}
+    expected = {"linear": 1, "rbf": 2, "sigmoid": 2, "poly": 4}
+    for kernel, count in expected.items():
+        history = tune(small, GridSearch(), space={**space, "kernel": kernel}).search_history_
+        assert len(history) == count, kernel
+
+
+@pytest.mark.filterwarnings("ignore:Solver terminated early")
+def test_default_grid_does_not_depend_on_the_unit_of_the_target(small):
+    X, y = small
+    one, other = (
+        tune((X, unit * y), GridSearch(), SVMRegressor(tol=1e-6 * unit), {"kernel": "rbf"})
+        for unit in (1, 1000)
+    )
+    assert other.best_score_ == pytest.approx(1000 * one.best_score_, rel=1e-4)
+    np.testing.assert_allclose(other.predict(X), 1000 * one.predict(X), rtol=1e-4)
 
 
 # ------------------------------------------------------------------------------- criterion

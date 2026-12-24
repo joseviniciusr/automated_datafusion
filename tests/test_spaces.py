@@ -8,7 +8,13 @@ from scipy.stats import loguniform, randint, uniform
 from sklearn_genetic import space as genetic
 
 from auto_datafusion import PLSRegressor, RFRegressor, SVMRegressor
-from auto_datafusion.spaces import Choice, External, Integer, Real, resolve_space
+from auto_datafusion.spaces import (
+    Choice,
+    External,
+    Integer,
+    Real,
+    resolve_space,
+)
 
 FACTORS = {"y_std": 10.0, "x_gamma": 0.001}
 
@@ -151,6 +157,52 @@ def test_external_integers_can_be_enumerated():
         External(uniform(0, 1)).to_list()
 
 
-def test_continuous_interval_cannot_be_enumerated():
-    with pytest.raises(ValueError, match="GridSearch cannot search 'C'.*list of values"):
-        resolve(None).convert("to_list", "GridSearch")
+# -------------------------------------------------------------------- points of the grid
+def grid(space, model=None, factors=FACTORS):
+    """Values that an exhaustive search would try."""
+    return resolve(space, model, factors).convert("to_list", "GridSearch")
+
+
+def test_default_grid_agreed_for_each_model():
+    """The expected values were written by hand; y_std is 10 and x_gamma is 0.001."""
+    svm = grid(None)
+    assert svm["kernel"] == ["rbf", "linear"]
+    assert svm["C"] == pytest.approx([1, 10, 100, 1000])
+    assert svm["epsilon"] == pytest.approx([0.1, 0.70711, 5], rel=1e-4)
+    assert svm["gamma"] == pytest.approx([1e-5, 1e-4, 1e-3, 1e-2])
+    forest = grid(None, RFRegressor())
+    assert forest["max_features"] == pytest.approx([0.05, 0.10772, 0.23208, 0.5], rel=1e-4)
+    assert forest["min_samples_leaf"] == [1, 2, 5, 10]
+    assert forest["max_depth"] == [None]
+    assert grid(None, PLSRegressor()) == {"n_components": list(range(1, 11))}
+
+
+def test_default_grid_without_scaling():
+    assert grid(None, factors=None)["C"] == pytest.approx([0.1, 1, 10, 100])
+    unscaled = grid(None, factors=None)["gamma"]
+    assert (unscaled[0], unscaled[-1], len(unscaled)) == (1e-5, 1.0, 4)
+
+
+@pytest.mark.parametrize("model", [PLSRegressor(), SVMRegressor(), RFRegressor()])
+def test_grid_lies_inside_the_default_intervals(model):
+    space = resolve(None, model)
+    for name, values in space.convert("to_list", "GridSearch").items():
+        dimension = space.dimensions[name]
+        if isinstance(dimension, Choice):
+            assert set(values) <= set(dimension.options)
+        else:  # Both limits are included exactly.
+            assert (min(values), max(values)) == (dimension.low, dimension.high)
+            assert len(set(values)) == len(values)
+
+
+def test_grid_of_the_values_given_by_the_user():
+    assert grid({"C": [1, 7]})["C"] == [1, 7]
+    assert grid({"C": (1, 1000, "log")})["C"] == pytest.approx([1, 10, 100, 1000])
+    assert grid({"C": (1, 4)})["C"] == pytest.approx([1, 2, 3, 4])  # Not logarithmic.
+    assert grid({"min_samples_leaf": (1, 6)}, RFRegressor())["min_samples_leaf"] == [1, 2, 3, 4, 5, 6]
+    assert grid({"n_components": (1, 20)}, PLSRegressor())["n_components"] == list(range(1, 21))
+
+
+def test_interval_without_a_default_number_of_points_cannot_be_enumerated():
+    with pytest.raises(ValueError, match="GridSearch cannot search 'tol'.*list of values"):
+        grid({"tol": (1e-4, 1e-2, "log")})

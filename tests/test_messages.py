@@ -16,6 +16,7 @@ from auto_datafusion import (
     SNV,
     AutoScaler,
     GeneticSearch,
+    GridSearch,
     PLSRegressor,
     RandomSearch,
     SVMRegressor,
@@ -90,6 +91,15 @@ def test_genetic_messages_exclude_the_text_of_the_library(small, capfd):
     assert "INFO:" not in text
     assert "generation 1/3" in text and "Search ended early: plateau" in text
     assert text.count("message of the user") == 2
+
+
+def test_message_of_the_grid_lists_the_values(small, capfd):
+    space = {"C": [1, 10], "epsilon": 0.1, "gamma": 0.01, "kernel": ["rbf", "linear"]}
+    with bare_logging():
+        Tuner(SVMRegressor(), GridSearch(), space, random_state=0).fit(*small)
+    text = capfd.readouterr().out
+    assert "4 candidates x 5 folds = 20 fits" in text
+    assert "kernel: rbf, linear; C: 1, 10" in text
 
 
 @pytest.mark.parametrize("search", [RandomSearch(4), GENETIC], ids=["random", "genetic"])

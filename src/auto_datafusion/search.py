@@ -8,7 +8,7 @@ A strategy decides **which candidates are evaluated**. Three are available:
 Strategy                  Principle                                  Recommended for
 ========================  =========================================  ==========================
 :class:`RandomSearch`     draws candidates independently             SVM and RF (default)
-:class:`GridSearch`       evaluates every combination                PLS (default), short lists
+:class:`GridSearch`       evaluates every combination                PLS (default), chosen values
 :class:`GeneticSearch`    evolves a population of candidates         large or rugged spaces
 ========================  =========================================  ==========================
 
@@ -65,7 +65,7 @@ from sklearn_genetic import GASearchCV
 from sklearn_genetic.callbacks.base import BaseCallback
 from sklearn_genetic.schedules.base import BaseAdapter
 
-from ._logging import Reporter, filter_genetic_output, format_params
+from ._logging import Reporter, filter_genetic_output, format_params, format_value
 from .spaces import ResolvedSpace
 from .tasks import Criterion, Folds
 
@@ -301,7 +301,8 @@ class RandomSearch(SearchStrategy):
 class GridSearch(SearchStrategy):
     """Exhaustive search.
 
-    Every combination of the listed values is evaluated.
+    Every combination of the values is evaluated. They come from ``space``, when given, or from the
+    default grid of the model.
 
     Parameters
     ----------
@@ -312,8 +313,27 @@ class GridSearch(SearchStrategy):
 
     Notes
     -----
-    Continuous intervals cannot be enumerated: give lists for SVM and RF, e.g.
-    ``space={"C": [1, 10, 100], "epsilon": [0.1], "gamma": [0.01, 0.1], "kernel": ["rbf"]}``.
+    The default grid takes equally spaced points, on a logarithmic scale, from the default
+    intervals, which are also those of the other strategies:
+
+    ================  ====================================================  ==========
+    Model             Values                                                Candidates
+    ================  ====================================================  ==========
+    PLSRegressor      1 to 10 latent variables                              10
+    SVMRegressor      ``kernel`` rbf and linear; ``C`` 0.1, 1, 10 and 100   60
+                      and ``epsilon`` 0.01, 0.07 and 0.5, times the
+                      standard deviation of ``y``; ``gamma`` 0.01, 0.1, 1
+                      and 10, times ``1 / (p Var(X))``
+    RFRegressor       ``max_features`` 0.05, 0.11, 0.23 and 0.5;            16
+                      ``min_samples_leaf`` 1, 2, 5 and 10; unlimited depth
+    ================  ====================================================  ==========
+
+    Values of your own are given as lists, e.g. ``space={"C": [1, 10, 100], "kernel": "rbf"}``. An
+    interval such as ``"C": (1, 50, "log")`` is represented by as many points as the default
+    interval of the same hyperparameter.
+
+    Combinations that define the same model are evaluated once. The linear kernel, for instance,
+    does not use ``gamma``, so that only the first value of ``gamma`` is combined with it.
 
     For PLS, one fit per fold with the largest number of latent variables provides the predictions
     of all the others. The result is the same as that of independent fits.
@@ -323,9 +343,15 @@ class GridSearch(SearchStrategy):
 
     Examples
     --------
-    >>> from auto_datafusion import GridSearch
-    >>> GridSearch(one_standard_error=True)
-    GridSearch(one_standard_error=True)
+    >>> from auto_datafusion import GridSearch, SVMRegressor, Tuner
+    >>> from auto_datafusion.datasets import load_recipe
+    >>> data = load_recipe("small_sample")
+    >>> tuner = Tuner(
+    ...     SVMRegressor(), search=GridSearch(), space={"kernel": "rbf", "epsilon": 0.1},
+    ...     random_state=0, verbose=0,
+    ... )
+    >>> len(tuner.fit(data.X["source_1"], data.y).search_history_)  # 4 of C x 4 of gamma
+    16
     """
 
     def __init__(self, one_standard_error: bool = False):
@@ -344,13 +370,18 @@ class GridSearch(SearchStrategy):
         str
             One line of text.
         """
-        grid = ParameterGrid(_as_grid(problem.space.convert("to_list", "GridSearch")))
+        values = _as_grid(problem.space.convert("to_list", "GridSearch"))
         if problem.model.exhaustive_search_only:
+            (options,) = values.values()
             return (
-                f"GridSearch: {len(grid)} candidates, obtained from {len(problem.folds)} fits | "
+                f"GridSearch: {len(options)} candidates, obtained from {len(problem.folds)} fits | "
                 f"criterion: {problem.criterion.name}"
             )
-        return _describe_list(self, len(grid), problem)
+        listed = "; ".join(
+            f"{name}: {', '.join(format_value(option) for option in options)}"
+            for name, options in values.items()
+        )
+        return f"{_describe_list(self, len(_grid_candidates(problem)), problem)} | {listed}"
 
     def run(self, problem: SearchProblem) -> SearchOutcome:
         """Evaluate all combinations.
@@ -365,7 +396,6 @@ class GridSearch(SearchStrategy):
         SearchOutcome
             Winner and history.
         """
-        values = problem.space.convert("to_list", "GridSearch")
         if not problem.model.exhaustive_search_only:
             if self.one_standard_error:
                 raise ValueError(
@@ -373,10 +403,9 @@ class GridSearch(SearchStrategy):
                     f"such as PLSRegressor. {type(problem.model).__name__} has no unique order "
                     "of complexity."
                 )
-            grid = ParameterGrid(_as_grid(values))
-            return self._run_list(problem, [_to_python(params) for params in grid])
+            return self._run_list(problem, _grid_candidates(problem))
 
-        (name, options), = values.items()
+        (name, options), = problem.space.convert("to_list", "GridSearch").items()
         candidates = [{name: value} for value in sorted(set(options))]
         try:
             losses = _evaluate_nested(problem, name, candidates)
@@ -595,6 +624,19 @@ def _refuse_reserved(name: str, accepted: list[str]) -> None:
     else:
         return
     raise ValueError(f"{name!r} cannot be used in ga_options: {hint}".rstrip(".") + ".")
+
+
+def _grid_candidates(problem: SearchProblem) -> list[dict[str, Any]]:
+    """List the combinations of the grid, without those that define the same model."""
+    fixed = problem.model.get_params(deep=False)
+    candidates, known = [], set()
+    for params in ParameterGrid(_as_grid(problem.space.convert("to_list", "GridSearch"))):
+        inactive = problem.model._inactive_parameters({**fixed, **params})
+        active = tuple((name, repr(params[name])) for name in params if name not in inactive)
+        if active not in known:
+            known.add(active)
+            candidates.append(_to_python(params))
+    return candidates
 
 
 def evaluate_candidates(

@@ -45,6 +45,28 @@ The data themselves are not modified: only the limits are. The effect on the mod
 as that of standardizing the target. Limits given by the user are never multiplied, and
 ``scale_space_to_data=False`` disables the mechanism.
 
+Points of the exhaustive search
+-------------------------------
+A continuous interval has infinitely many values, hence :class:`~auto_datafusion.search.GridSearch`
+needs a rule to select some of them. Every default dimension states how many **points** represent
+it. They are equally spaced, on a logarithmic scale for logarithmic intervals, and include both
+limits. As they are taken from the same intervals that the other strategies explore, the three
+strategies search the same region.
+
+==============================  ==========================================================
+Value given in ``space``        Values tried by ``GridSearch``
+==============================  ==========================================================
+nothing                         points of the default interval
+list                            exactly the values listed
+interval of a continuous        points inside the interval given, as many as in the
+parameter                       default interval of that parameter
+interval of an integer          all integers of the interval
+parameter
+==============================  ==========================================================
+
+A continuous parameter without a default interval, such as ``tol``, has no number of points. Its
+values must be listed.
+
 Examples
 --------
 >>> from auto_datafusion import SVMRegressor
@@ -65,14 +87,21 @@ from __future__ import annotations
 import difflib
 import warnings
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 from scipy import stats
 from sklearn_genetic import space as genetic_space
 
-__all__ = ["Real", "Integer", "Choice", "External", "ResolvedSpace", "resolve_space"]
+__all__ = [
+    "Real",
+    "Integer",
+    "Choice",
+    "External",
+    "ResolvedSpace",
+    "resolve_space",
+]
 
 # Parameters of the models that are not hyperparameters.
 _NOT_SEARCHABLE = {
@@ -95,12 +124,18 @@ class Real:
         Factor computed from the calibration data by which the limits are multiplied.
     unscaled : tuple of float, optional
         Limits used when scaling is disabled. By default, ``(low, high)``.
+    points : int, optional
+        Number of values, both limits included, that represent the interval in an exhaustive
+        search. Without it, the interval cannot be enumerated.
 
     Examples
     --------
     >>> from auto_datafusion.spaces import Real
-    >>> Real(0.1, 100, log=True, scale="y_std").resolve({"y_std": 10.0})
+    >>> interval = Real(0.1, 100, log=True, scale="y_std", points=4).resolve({"y_std": 10.0})
+    >>> interval
     Real(low=1.0, high=1000.0, log=True)
+    >>> interval.to_list()
+    [1.0, 10.0, 100.0, 1000.0]
     """
 
     low: float
@@ -108,6 +143,7 @@ class Real:
     log: bool = False
     scale: str | None = field(default=None, repr=False)
     unscaled: tuple[float, float] | None = field(default=None, repr=False)
+    points: int | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Validate the limits."""
@@ -135,9 +171,9 @@ class Real:
             return self
         if factors is None:
             low, high = self.unscaled or (self.low, self.high)
-            return Real(low, high, self.log)
+            return Real(low, high, self.log, points=self.points)
         factor = factors[self.scale]
-        return Real(self.low * factor, self.high * factor, self.log)
+        return Real(self.low * factor, self.high * factor, self.log, points=self.points)
 
     def to_scipy(self) -> Any:
         """Return the equivalent SciPy distribution.
@@ -163,22 +199,27 @@ class Real:
         return genetic_space.Continuous(self.low, self.high, distribution=distribution)
 
     def to_list(self) -> list[Any]:
-        """Refuse the enumeration of a continuous interval.
+        """Return the points that represent the interval in an exhaustive search.
 
         Returns
         -------
-        list
-            Never returned.
+        list of float
+            Equally spaced values, on a logarithmic scale if ``log`` is true, both limits
+            included.
 
         Raises
         ------
         ValueError
-            Always, since a continuous interval has infinitely many values.
+            If the number of points is unknown, since a continuous interval has infinitely many
+            values.
         """
-        raise ValueError(
-            "it is a continuous interval, which GridSearch cannot enumerate. Give a list of "
-            "values, e.g. [0.1, 1, 10], or use RandomSearch or GeneticSearch"
-        )
+        if self.points is None:
+            raise ValueError(
+                "it is a continuous interval without a default number of points, which GridSearch "
+                "cannot enumerate. Give a list of values, e.g. [0.1, 1, 10], or use RandomSearch "
+                "or GeneticSearch"
+            )
+        return _spaced(self.low, self.high, self.points, self.log)
 
 
 @dataclass(frozen=True)
@@ -189,16 +230,23 @@ class Integer:
     ----------
     low, high : int
         Limits of the interval.
+    points : int, optional
+        Number of values, both limits included, that represent the interval in an exhaustive
+        search. They are spaced on a logarithmic scale and rounded. By default, all integers are
+        tried.
 
     Examples
     --------
     >>> from auto_datafusion.spaces import Integer
     >>> Integer(1, 4).to_list()
     [1, 2, 3, 4]
+    >>> Integer(1, 10, points=4).to_list()
+    [1, 2, 5, 10]
     """
 
     low: int
     high: int
+    points: int | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Validate the limits."""
@@ -244,14 +292,17 @@ class Integer:
         return genetic_space.Integer(self.low, self.high)
 
     def to_list(self) -> list[int]:
-        """Enumerate the interval.
+        """Enumerate the interval, or the points that represent it.
 
         Returns
         -------
         list of int
-            All values.
+            All values, or the rounded points when ``points`` was given.
         """
-        return list(range(self.low, self.high + 1))
+        if self.points is None:
+            return list(range(self.low, self.high + 1))
+        values = _spaced(self.low, self.high, self.points, self.low > 0)
+        return sorted({round(value) for value in values})
 
 
 @dataclass(frozen=True)
@@ -262,6 +313,8 @@ class Choice:
     ----------
     options : tuple
         Values that may be tried.
+    grid : tuple, optional
+        Subset of the options tried by an exhaustive search. By default, all of them.
 
     Examples
     --------
@@ -271,6 +324,7 @@ class Choice:
     """
 
     options: tuple[Any, ...]
+    grid: tuple[Any, ...] | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Refuse an empty set."""
@@ -313,14 +367,14 @@ class Choice:
         return genetic_space.Categorical(list(self.options))
 
     def to_list(self) -> list[Any]:
-        """Enumerate the options.
+        """Enumerate the options of an exhaustive search.
 
         Returns
         -------
         list
-            The options.
+            All options, or the subset given in ``grid``.
         """
-        return list(self.options)
+        return list(self.options if self.grid is None else self.grid)
 
 
 @dataclass(frozen=True)
@@ -519,6 +573,9 @@ def resolve_space(
             parsed = _parse(value, kind)
         except ValueError as error:
             raise ValueError(f"Invalid space for {name!r}: {error}") from error
+        if isinstance(parsed, Real) and parsed.points is None:
+            # An interval of the user is represented by as many points as the default one.
+            parsed = replace(parsed, points=getattr(defaults.get(name), "points", None))
         if isinstance(parsed, (Real, Integer, Choice, External)):
             dimensions[name] = parsed
         else:
@@ -530,6 +587,12 @@ def resolve_space(
         )
     order = list(model.parameter_kinds)
     return ResolvedSpace(_sorted_by(order, dimensions), _sorted_by(order, fixed))
+
+
+def _spaced(low: float, high: float, points: int, log: bool) -> list[float]:
+    """Return equally spaced values that include both limits exactly."""
+    inner = (np.geomspace if log else np.linspace)(low, high, points)[1:-1]
+    return [float(low), *(float(value) for value in inner), float(high)]
 
 
 def _sorted_by(order: list[str], values: dict[str, Any]) -> dict[str, Any]:

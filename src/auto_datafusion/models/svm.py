@@ -49,6 +49,13 @@ from .base import BaseModel
 
 __all__ = ["SVMRegressor"]
 
+# Hyperparameters without effect for each kernel.
+_UNUSED_BY_KERNEL = {
+    "linear": ("gamma", "degree", "coef0"),
+    "rbf": ("degree", "coef0"),
+    "sigmoid": ("degree",),
+}
+
 
 class SVMRegressor(RegressorMixin, BaseModel):
     """Epsilon-support vector regression with preprocessing.
@@ -144,14 +151,21 @@ class SVMRegressor(RegressorMixin, BaseModel):
             Kernels ``rbf`` and ``linear``; ``C`` from 0.1 to 100 and ``epsilon`` from 0.01 to 0.5
             times the standard deviation of ``y``; ``gamma`` from 0.01 to 10 times
             ``1 / (p Var(X))``. All intervals are logarithmic. Without scaling, ``gamma`` ranges
-            from 1e-5 to 1.
+            from 1e-5 to 1. An exhaustive search represents them by 4 values of ``C``, 3 of
+            ``epsilon`` and 4 of ``gamma``, that is, 48 candidates with the ``rbf`` kernel and 12
+            with the ``linear`` one, which does not use ``gamma``.
         """
         return {
             "kernel": Choice(("rbf", "linear")),
-            "C": Real(0.1, 100, log=True, scale="y_std"),
-            "epsilon": Real(0.01, 0.5, log=True, scale="y_std"),
-            "gamma": Real(0.01, 10, log=True, scale="x_gamma", unscaled=(1e-5, 1.0)),
+            "C": Real(0.1, 100, log=True, scale="y_std", points=4),
+            "epsilon": Real(0.01, 0.5, log=True, scale="y_std", points=3),
+            "gamma": Real(0.01, 10, log=True, scale="x_gamma", unscaled=(1e-5, 1.0), points=4),
         }
+
+    @staticmethod
+    def _inactive_parameters(params: dict[str, Any]) -> tuple[str, ...]:
+        """Name the hyperparameters that the kernel does not use."""
+        return _UNUSED_BY_KERNEL.get(params["kernel"], ())
 
     def _make_estimator(self) -> SVR:
         """Create the estimator."""

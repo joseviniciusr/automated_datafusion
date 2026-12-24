@@ -128,12 +128,15 @@ class RFRegressor(RegressorMixin, BaseModel):
         -------
         dict
             ``max_features`` from 0.05 to 0.5 (logarithmic), ``min_samples_leaf`` from 1 to 10 and
-            ``max_depth`` among unlimited, 4, 8 and 12.
+            ``max_depth`` among unlimited, 4, 8 and 12. An exhaustive search tries 16 candidates:
+            4 values of ``max_features`` (0.05, 0.11, 0.23 and 0.5) and 4 of ``min_samples_leaf``
+            (1, 2, 5 and 10), with unlimited depth, because the size of the leaves already limits
+            the trees.
         """
         return {
-            "max_features": Real(0.05, 0.5, log=True),
-            "min_samples_leaf": Integer(1, 10),
-            "max_depth": Choice((None, 4, 8, 12)),
+            "max_features": Real(0.05, 0.5, log=True, points=4),
+            "min_samples_leaf": Integer(1, 10, points=4),
+            "max_depth": Choice((None, 4, 8, 12), grid=(None,)),
         }
 
     def _make_estimator(self) -> RandomForestRegressor:
