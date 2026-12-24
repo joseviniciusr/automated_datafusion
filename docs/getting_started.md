@@ -128,6 +128,22 @@ print(fusion)                         # ranking of all sources and combinations
 fusion.predict(X_new)                 # best combination
 ```
 
+## 7. Tables for a paper
+
+`gather_results` joins any number of results, which receive names in a dictionary. `to_csv` writes one file with all models
+and another with all predictions:
+
+```python
+from auto_datafusion import gather_results
+
+tables = gather_results({"high level": fusion, "svm": result})
+print(tables.ranking[["run", "combination", "model", "hyperparameters", "RMSE_cv"]])
+tables.to_csv("results")              # ranking.csv and predictions.csv
+```
+
+If `y` is a named Series, such as `pd.Series(values, name="clay")`, all rows state the target. See
+[Results](results.md#tables-for-a-paper).
+
 ## Next steps
 
 - Read about the [three levels of data fusion](fusion.md).

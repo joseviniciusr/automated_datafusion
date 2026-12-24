@@ -23,6 +23,7 @@ src/auto_datafusion/
     _optimization.py  one tuner for all models
     _stages.py        calculations that precede the final model
     _run.py           state of one execution
+  export.py           gather_results: tables of several results and CSV files
   datasets.py         synthetic data
   recipes/            bundled recipes
 ```
@@ -42,9 +43,10 @@ search
 tuning
 results
 fusion
+export
 ```
 
-No module depends on `fusion`, so the individual models can be used and tested without it.
+Only `export` depends on `fusion`, so the individual models can be used and tested without it.
 
 ## Responsibilities
 
@@ -56,6 +58,7 @@ No module depends on `fusion`, so the individual models can be used and tested w
 | `TaskProfile` | folds, criteria and metrics of the task | which model is used |
 | `BaseFusion` | combinations, folds, order of the stages, failures | how each level describes a source |
 | `SourceStage` | what each source delivers in each fold | the final model |
+| `gather_results` | how rows are identified and written | how anything was calculated |
 
 ## How a fusion is executed
 

@@ -283,4 +283,4 @@ def test_numerical_tables_are_up_to_date(name):
 
 
 def test_working_directory_is_not_polluted():
-    assert not [name for name in os.listdir(ROOT) if name.endswith((".joblib", ".json"))]
+    assert not [name for name in os.listdir(ROOT) if name.endswith((".joblib", ".json", ".csv"))]

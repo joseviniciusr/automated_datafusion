@@ -622,7 +622,8 @@ Every row can be understood on its own, even after the table is joined to others
 | `n_cal`, `n_pred`, `n_folds`, `random_state` | samples of calibration and test, folds and seed |
 | `improvement_pct`, `reference_source` | comparison with the best single source |
 
-The target is identified if `y` has a name, e.g. `y_cal = pd.Series(values, name="clay")`.
+The target is identified if `y` has a name, e.g. `y_cal = pd.Series(values, name="clay")`. To join the rankings of several
+targets and levels and export them, use [`gather_results`](results.md#tables-for-a-paper).
 
 ### Methods
 

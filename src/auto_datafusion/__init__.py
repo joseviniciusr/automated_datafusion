@@ -20,6 +20,7 @@ Module                 Content
 ``metrics``            figures of merit
 ``results``            fit_report, ModelResult and load_result
 ``fusion``             LowLevelFusion, MidLevelFusion, HighLevelFusion and compare_levels
+``export``             gather_results, which joins results and writes them to CSV files
 ``datasets``           synthetic data with known ground truth
 ``tasks``              rules of each type of problem, regression at present
 =====================  =====================================================================
@@ -31,6 +32,7 @@ Typical workflow
 3. Optionally wrap the model in a :class:`Tuner`.
 4. Call :func:`fit_report` to obtain calibration, cross-validation and test results together.
 5. With several sources, use one of the fusion classes, which evaluate all combinations.
+6. Join everything with :func:`gather_results` and write the tables with ``to_csv``.
 
 Examples
 --------
@@ -49,6 +51,7 @@ Examples
 from importlib.metadata import PackageNotFoundError, version
 
 from .datasets import SourceSpec, list_recipes, load_recipe, make_multisource_regression
+from .export import GatheredResults, gather_results
 from .fusion import (
     FusedModel,
     FusionResult,
@@ -104,6 +107,8 @@ __all__ = [
     "FusionResult",
     "FusedModel",
     "compare_levels",
+    "gather_results",
+    "GatheredResults",
     "compute_regression_metrics",
     "RegressionMetrics",
     "make_multisource_regression",

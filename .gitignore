@@ -17,6 +17,10 @@ build/
 dist/
 *.egg-info/
 
+# Tables exported by the examples and by the user, which may contain measured values.
+/results/
+/resultados/
+
 # Editors and operating systems.
 .vscode/
 .idea/

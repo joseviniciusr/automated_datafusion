@@ -82,6 +82,17 @@ fusion = HighLevelFusion(
 print(fusion.run(X_cal, y_cal).best_combination)
 ```
 
+Every table states the target, the sources, the level and the model of each row. The results of several fusions, targets and
+individual models are joined and exported for a paper with `gather_results`:
+
+```python
+from auto_datafusion import LowLevelFusion, gather_results
+
+low = LowLevelFusion(random_state=42, verbose=0).run(X_cal, y_cal, X_test, y_test)
+tables = gather_results(low, result)
+tables.to_csv("results")         # ranking.csv, one row per model, and predictions.csv, one row per sample
+```
+
 ## Example: individual model
 
 ```python

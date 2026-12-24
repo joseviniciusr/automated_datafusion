@@ -11,7 +11,7 @@
 | [Tuning](tuning.md) | How are hyperparameters chosen and how do I define what is optimized? |
 | [Genetic search](genetic_search.md) | How do I control the genetic algorithm? |
 | [Metrics](metrics.md) | How is each figure of merit computed? |
-| [Results](results.md) | How do I read, export, save and load results? |
+| [Results](results.md) | How do I read results, join them in tables for a paper, save and load them? |
 | [Data fusion](fusion.md) | How do I combine several sources, and what does each argument do? |
 | [Low-level fusion](low_level_fusion.md) | How are the variables of the sources joined, and how should they be scaled? |
 | [Mid-level fusion](mid_level_fusion.md) | How are the scores of the sources obtained and validated? |

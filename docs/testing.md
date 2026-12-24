@@ -28,6 +28,7 @@ Tests use synthetic data only.
 | `test_fusion_checks.py` | mistakes in a fusion are reported together, before the first fit; valid settings are accepted |
 | `test_fusion_tuner.py` | reach of each setting, number of optimizations, treatment of PLS, defaults |
 | `test_fusion_results.py` | tables, identification of the model of each row, new data, saving, interpretation, failures, comparison of levels |
+| `test_export.py` | identification of every joined row, comparable samples, files read back without differences |
 | `test_workflow.py` | complete workflows and recorded results |
 | `test_documentation.py` | complete docstrings; every example is executed; tables of defaults are equal to the code |
 

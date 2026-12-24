@@ -143,6 +143,12 @@ without depending on the name of the file or on the order of the rows.
 **Optimized and fixed values are separated.** `best_params` contains only what a search selected, `metadata["parameters"]` all values, and
 `metadata["space"]` the intervals. A value that was chosen by the user is thus never reported as the outcome of an optimization.
 
+**Joining is not comparing.** `gather_results` joins results of any origin, because a paper usually contains several targets, and shows
+in `sample_set` which rows have the same samples. `compare_levels` ranks results together, and therefore refuses different targets.
+
+**Only two files are exported.** `ranking.csv` and `predictions.csv` contain what tables and figures need. Everything else remains in the
+saved result, from which it can be recovered without loss.
+
 **Tables distinguish `R2` and `r2_pearson`.** They answer different questions, and names that differ only by a
 capital letter, such as `R2` and `r2`, are easily confused.
 

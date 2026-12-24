@@ -8,6 +8,8 @@ First version of the package. It covers regression with individual models and wi
 
 - Data fusion at three levels: `LowLevelFusion`, `MidLevelFusion` and `HighLevelFusion`, with `FusionResult`, `FusedModel`
   and `compare_levels`.
+- `gather_results`, which joins results of several levels, targets and individual models, identifies each row and writes
+  `ranking.csv` and `predictions.csv`.
 - Models `PLSRegressor`, `SVMRegressor`, `RFRegressor` and `MLRRegressor`, usable with or without optimization.
 - `Tuner`, with the strategies `RandomSearch`, `GridSearch` (default grid for all models) and `GeneticSearch`.
 - One rule for what is optimized: the tuner decides whether, and `space` decides what. Values that are not optimized come from

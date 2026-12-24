@@ -14,7 +14,8 @@ Class                       What each source delivers      Default final model
 ==========================  =============================  ===========================
 
 All of them receive a dictionary with one matrix per source and return a :class:`FusionResult`.
-:func:`compare_levels` joins the results of several fusions.
+:func:`compare_levels` compares several fusions, and
+:func:`~auto_datafusion.export.gather_results` joins their tables and writes them to files.
 
 Position in the architecture
 ----------------------------

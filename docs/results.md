@@ -57,7 +57,6 @@ The keys of `metadata` are always the same. Those that do not apply are `None`.
 ```python
 rmsep = result.metrics.loc["pred", "RMSE"]
 test_rows = result.predictions.query("set == 'pred'")
-result.metrics.to_csv("metrics.csv")
 ```
 
 - **Without a test set:** omit `X_test` and `y_test`; the row `pred` does not appear.
@@ -83,6 +82,57 @@ fusion.ranking                                # all models, ordered by the RMSEC
 ```
 
 All its attributes are described in [Data fusion](fusion.md#results).
+
+## Tables for a paper
+
+`gather_results` joins any number of results in two tables. Levels, targets and individual models may be mixed:
+
+```python
+from auto_datafusion import LowLevelFusion, gather_results
+
+low = LowLevelFusion(random_state=0, verbose=0).run(cal, y[:90])
+high_ph = HighLevelFusion(random_state=0, verbose=0).run(cal, (y[:90] / 10).rename("pH"))
+
+tables = gather_results({"low": low, "high": fusion, "high, pH": high_ph, "pls": result})
+print(tables)                                 # best model of each result
+tables.ranking                                # one row per model
+tables.predictions                            # one row per sample, model and set
+tables.to_csv("results")
+```
+
+| File | One row per | Use |
+|---|---|---|
+| `ranking.csv` | model | tables of results |
+| `predictions.csv` | sample, model and set | plots of predicted against measured values and of residuals |
+
+The keys of the dictionary become the column `run`. Without a dictionary, `gather_results(low, fusion)` uses the level of each
+fusion, or `individual` for `fit_report`. If two results could not be distinguished in this way, an error requests names.
+
+The columns of `ranking` are those of the [ranking of a fusion](fusion.md#columns-of-the-ranking), with three additional ones:
+
+| Column | Content |
+|---|---|
+| `run` | name of the result |
+| `rank` | position of the model in its own execution; empty for individual results |
+| `sample_set` | the same number for models of the same target with the same calibration and test samples |
+
+**Joining is not comparing.** The function accepts different targets, samples and folds. Errors may be compared only between rows
+with the same `target` and `sample_set`. To rank several fusions together, use [`compare_levels`](fusion.md#comparing-levels).
+
+```python
+clay = tables.ranking.query("target == 'clay'")
+print(clay.pivot_table(index="combination", columns="run", values="RMSE_cv"))
+```
+
+### Options of `to_csv`
+
+- **Excel in Portuguese** and other languages with a decimal comma: `tables.to_csv("results", sep=";", decimal=",")`.
+- **Existing files are not replaced**, unless `overwrite=True` is given.
+- The values are not rounded, and accents are recognized by Excel.
+- `predictions.csv` contains the measured values of `y`. Consider this before sharing the file.
+
+Weights, candidates, search histories and failures are not exported. To keep them, [save the result](#saving-and-loading)
+itself.
 
 ## Saving and loading
 
