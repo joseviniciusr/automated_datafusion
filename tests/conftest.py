@@ -2,6 +2,10 @@
 
 import numpy as np
 import pytest
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import LinearRegression
+from sklearn.svm import SVR
 
 from auto_datafusion import load_recipe
 
@@ -24,3 +28,20 @@ def small():
     X = rng.normal(size=(40, 6)) + 5
     y = 3 * X[:, 0] - 2 * X[:, 1] + X[:, 2] + 0.3 * rng.normal(size=40) + 20
     return X, y
+
+
+@pytest.fixture
+def fits(monkeypatch):
+    """List that receives the name of every scikit-learn estimator fitted during the test."""
+    names = []
+
+    def counted(original):
+        def fit(self, *args, **options):
+            names.append(type(self).__name__)
+            return original(self, *args, **options)
+
+        return fit
+
+    for estimator in (PLSRegression, SVR, RandomForestRegressor, LinearRegression):
+        monkeypatch.setattr(estimator, "fit", counted(estimator.fit))
+    return names

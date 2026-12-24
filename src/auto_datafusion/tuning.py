@@ -109,7 +109,8 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         Quantity to be minimized. ``"maecv"`` is less sensitive to samples with large errors.
     cv : int or splitter, default=5
         Number of folds, with shuffled samples, or a scikit-learn splitter that holds out each
-        sample exactly once.
+        sample exactly once. If the samples have replicates, keep them in the same fold with
+        ``PredefinedSplit(numbers)``, which receives the number of the fold of each row.
     scale_space_to_data : bool, default=True
         Whether the **default** intervals of ``C`` and ``epsilon`` follow the standard deviation of
         ``y`` and that of ``gamma`` follows the variance of the preprocessed ``X``. Intervals given

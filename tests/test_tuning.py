@@ -7,7 +7,14 @@ import pandas as pd
 import pytest
 from sklearn.base import clone, is_regressor
 from sklearn.exceptions import NotFittedError
-from sklearn.model_selection import KFold, LeaveOneOut, PredefinedSplit, ShuffleSplit
+from sklearn.model_selection import (
+    GroupKFold,
+    KFold,
+    LeaveOneOut,
+    PredefinedSplit,
+    ShuffleSplit,
+    StratifiedKFold,
+)
 from sklearn.preprocessing import FunctionTransformer
 from sklearn.svm import SVC, SVR
 
@@ -251,10 +258,30 @@ def test_accepted_folds(cv, small):
     assert np.isfinite(fitted.cv_predictions_).all()
 
 
-@pytest.mark.parametrize("cv", [1, 41, True, "five", ShuffleSplit(3)])
-def test_refused_folds(cv, small):
-    with pytest.raises(ValueError, match="cv must|exactly once"):
+NUMBERS = np.arange(40) % 3
+REFUSED_FOLDS = {
+    "one": (1, "cv must be between 2 and the number of samples, got cv=1"),
+    "too-many": (41, "cv=41 with n_samples = 40"),
+    "true": (True, "cv must be an integer or a scikit-learn splitter, got True"),
+    "text": ("five", "splitter, got 'five'"),
+    "real": (5.0, "splitter, got 5.0"),
+    "class": (KFold, r"cv received the class KFold; create an instance.*KFold\(5\)"),
+    "numbers": (NUMBERS, r"got an object of the type ndarray\. To define.*PredefinedSplit\(numbers\)"),
+    "pairs": (list(KFold(4).split(NUMBERS)), r"of the type list\. .*PredefinedSplit\(numbers\)"),
+    "groups": (GroupKFold(4), r"GroupKFold cannot be used.*'groups'.*replicates.*PredefinedSplit"),
+    "classes": (StratifiedKFold(4), "StratifiedKFold cannot be used here.*'continuous'.*To define"),
+    "repeated": (ShuffleSplit(3), "ShuffleSplit does not hold out each sample exactly once.*Use"),
+    "single": (PredefinedSplit(0 * NUMBERS), "at least 2 folds, got PredefinedSplit with 1"),
+    "none": (PredefinedSplit(0 * NUMBERS - 1), "at least 2 folds, got PredefinedSplit with 0"),
+}
+
+
+@pytest.mark.parametrize("case", REFUSED_FOLDS)
+def test_refused_folds(case, small, fits):
+    cv, expected = REFUSED_FOLDS[case]
+    with pytest.raises((ValueError, TypeError), match=expected) as caught:
         tuner(PLSRegressor(), cv=cv).fit(*small)
+    assert not fits and "array(" not in str(caught.value)
 
 
 def test_external_transformers_are_accepted(linear):

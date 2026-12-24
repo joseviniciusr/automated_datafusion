@@ -41,6 +41,7 @@ Examples
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -216,10 +217,14 @@ def get_task_profile(model: Any) -> TaskProfile:
     >>> get_task_profile(PLSRegressor()).name
     'regression'
     """
-    if not hasattr(model, "fit") or isinstance(model, type):
+    if isinstance(model, type):
         raise TypeError(
-            f"Expected a model instance such as SVMRegressor(), got {model!r}."
+            f"Expected a model, got the class {model.__name__}. Create an instance: {model.__name__}()."
         )
+    if not hasattr(model, "fit"):
+        short = model is None or isinstance(model, str)
+        given = repr(model) if short else f"an object of the type {type(model).__name__}"
+        raise TypeError(f"Expected a model, such as SVMRegressor(), got {given}.")
     if is_regressor(model):
         return REGRESSION
     if is_classifier(model):
@@ -260,7 +265,10 @@ def make_folds(
     Raises
     ------
     ValueError
-        If the number of folds is invalid or if the held-out sets do not form a partition.
+        If the number of folds is invalid, if the splitter cannot be used with these data or if the
+        held-out sets do not form a partition.
+    TypeError
+        If a class was given instead of an instance.
 
     Examples
     --------
@@ -271,6 +279,14 @@ def make_folds(
     [3, 3, 2, 2, 2]
     """
     n_samples = X.shape[0]
+    own_folds = (
+        "To define the folds yourself, e.g. to keep the replicates of a sample together, use "
+        "PredefinedSplit(numbers), with the number of the fold of each row."
+    )
+    if inspect.isclass(cv):
+        raise TypeError(
+            f"cv received the class {cv.__name__}; create an instance of it, e.g. KFold(5)."
+        )
     if isinstance(cv, (int, np.integer)) and not isinstance(cv, bool):
         if not 2 <= cv <= n_samples:
             raise ValueError(
@@ -278,9 +294,19 @@ def make_folds(
                 f"n_samples = {n_samples}."
             )
         cv = profile.splitter(int(cv), random_state)
-    if isinstance(cv, str) or not hasattr(cv, "split"):
-        raise ValueError(f"cv must be an integer or a scikit-learn splitter, got {cv!r}.")
-    folds = [(np.asarray(train), np.asarray(test)) for train, test in cv.split(X, y)]
+    message = "cv must be an integer or a scikit-learn splitter, got"
+    if cv is None or isinstance(cv, (str, bool, float)):
+        raise ValueError(f"{message} {cv!r}.")
+    if not hasattr(cv, "split"):
+        raise ValueError(f"{message} an object of the type {type(cv).__name__}. {own_folds}")
+    try:
+        folds = [(np.asarray(train), np.asarray(test)) for train, test in cv.split(X, y)]
+    except (ValueError, TypeError) as error:  # E.g. splitters that require groups or classes.
+        raise ValueError(f"{type(cv).__name__} cannot be used here: {error} {own_folds}") from error
+    if len(folds) < 2:
+        raise ValueError(
+            f"cv must create at least 2 folds, got {type(cv).__name__} with {len(folds)}."
+        )
     held_out = np.concatenate([test for _, test in folds])
     if not np.array_equal(np.sort(held_out), np.arange(n_samples)):
         raise ValueError(
