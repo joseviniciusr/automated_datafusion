@@ -38,9 +38,17 @@ folds have different sizes, and selected another candidate in about 4 % of the s
 **Random search by default.** It covers continuous intervals well with few candidates. The genetic algorithm
 remains available for a finer search.
 
-**PLS always uses the exhaustive search.** With latent variables from 1 to 15, a random search of 20 candidates
-tested only 13 values, and the genetic search evaluated 30 candidates without any gain. The replacement
+**PLS always uses the exhaustive search.** In a test with 1 to 15 latent variables, a random search of 20 candidates
+tried only 13 values, and the genetic search evaluated 30 candidates without any gain. The replacement
 issues a warning, not an error, so that one strategy can be given to several models.
+
+**From 1 to 10 latent variables by default.** More than 10 were selected in only 2 of 72 synthetic datasets. The interval may be
+extended in `space`.
+
+**Every model has a default grid.** An exhaustive search without a default would force the user to know good values
+beforehand. For SVM, the grid of 60 candidates gave the same error as the random search (0.869 and 0.868 of the standard
+deviation of `y`, 12 datasets). A wider grid with 90 candidates (0.875) and a smaller one with 24 (0.881) were not better.
+The values are discussed in [Tuning](tuning.md#default-grid).
 
 **Default intervals of SVM follow the data.** With derivative spectra, whose values are very small, the RMSECV
 divided by the standard deviation of `y` was 0.997 with a fixed interval of `gamma`, equivalent to no model, and
@@ -58,6 +66,9 @@ warnings can be counted.
 
 **The genetic search is open to the library, except for conflicting options.** Options that change the criterion,
 the folds or the selection rule would make the reported result inconsistent.
+
+**Everything is verified before the first fit.** With 20 candidates and 5 folds, a mistake in the test set would otherwise
+appear only after more than 100 fits. Hyperparameters are verified with the rules of scikit-learn itself, without training.
 
 ## Results
 

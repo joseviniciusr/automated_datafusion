@@ -22,6 +22,12 @@ Tests use synthetic data only.
 | `test_messages.py` | silence, content of the messages, logging |
 | `test_datasets.py` | statistical properties of the synthetic data, recipes |
 | `test_known_bugs.py` | errors that are common in this type of analysis do not occur |
+| `test_early_checks.py` | mistakes in individual models are reported before the first fit, with an explanation |
+| `test_fusion_exact.py` | the three levels are equal to calculations made directly with scikit-learn |
+| `test_fusion_leakage.py` | held-out samples and the test set never influence the models |
+| `test_fusion_checks.py` | mistakes in a fusion are reported together, before the first fit; valid settings are accepted |
+| `test_fusion_tuner.py` | reach of each setting, number of optimizations, treatment of PLS, defaults |
+| `test_fusion_results.py` | tables, new data, saving, interpretation, failures, comparison of levels |
 | `test_workflow.py` | complete workflows and recorded results |
 | `test_documentation.py` | complete docstrings; every example is executed |
 
@@ -30,12 +36,15 @@ Tests use synthetic data only.
 - The expected value comes from an independent source: calculation by hand, another library or a mathematical
   property. It never comes from the function being tested.
 - Statistical behavior is verified with several seeds.
+- Error messages are part of the behavior. They state the place of the mistake and the correction, and do not contain names
+  that are unknown to the user, which is verified by the fixture `readable`.
 - Tests that take more than a few seconds have the marker `slow`.
 
 ## Recorded results
 
-`tests/golden/reference_metrics.json` contains the results of four complete cases. If they change without a
-reason, a defect was introduced. After a **deliberate** change, record them again and review the differences:
+`tests/golden/` contains the results of complete cases: four individual models in `reference_metrics.json` and five
+fusions in `reference_fusions.json`. If they change without a reason, a defect was introduced. After a **deliberate**
+change, record them again and review the differences:
 
 ```bash
 pytest tests/test_workflow.py --update-golden
@@ -46,4 +55,5 @@ git diff tests/golden
 
 `tools/check_bug_detection.py` copies the package to a temporary folder, introduces one defect at a time and
 verifies that the tests fail. A defect that survives reveals a gap in the tests. When a new defect is
-corrected, add it to the list of the tool.
+corrected, add it to the list of the tool. Each entry states the tests that must detect it, either a whole file
+(`"fusion_leakage"`) or a single test (`"fusion_exact::test_mid_level"`), which is faster.

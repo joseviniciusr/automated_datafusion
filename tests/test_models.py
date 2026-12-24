@@ -118,6 +118,26 @@ def test_linear_regression_cannot_be_tuned(small):
             Tuner(MLRRegressor(), space=space, verbose=0).fit(*small)
 
 
+def test_autoscaling_does_not_change_a_forest(linear):
+    """Each split compares one variable with a limit, which follows the scale of the variable."""
+    y = linear.y.to_numpy()
+
+    def predict(model, X, step=None):
+        """Predict the last samples with a model fitted to the first ones."""
+        return clone(model).set_params(preprocessing=step).fit(X[:80], y[:80]).predict(X[80:])
+
+    forest = RFRegressor(n_estimators=20, max_features=0.2, random_state=0)
+    spectra = linear.X["source_2"].to_numpy()
+    np.testing.assert_allclose(predict(forest, spectra, AutoScaler()), predict(forest, spectra))
+    # Counts are integers and may coincide with the limit of a split, in which case rounding decides
+    # the side. A factor that causes no rounding shows that the scale itself is irrelevant.
+    counts = linear.X["source_1"].to_numpy()
+    np.testing.assert_allclose(predict(forest, counts / 8), predict(forest, counts))
+
+    difference = predict(SVMRegressor(), spectra, AutoScaler()) - predict(SVMRegressor(), spectra)
+    assert np.abs(difference).max() > 0.1 * y.std()
+
+
 # --------------------------------------------------------------------------- interpretation
 def test_explained_variance_of_y_equals_r2(linear):
     X, y = linear.X["source_1"], linear.y

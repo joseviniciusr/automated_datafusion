@@ -15,9 +15,30 @@ data = load_recipe("reference_linear")
 X, y = data.X["source_1"], data.y     # 120 samples x 700 channels of counts
 ```
 
-To use your own data, read them with pandas. If both `X` and `y` are pandas objects, their indexes must
-be equal and in the same order, otherwise an error is raised. This prevents spectra from being paired
-with the reference values of other samples.
+### Your own files
+
+Read them with pandas. If one of the columns identifies the samples, use it as the index:
+
+```python
+import pandas as pd
+
+X.to_csv("spectra.csv", index_label="sample")               # only to have a file in this example
+table = pd.read_csv("spectra.csv", index_col="sample")      # 120 samples x 700 channels
+```
+
+| Mistake | What happens |
+|---|---|
+| the column that identifies the samples was left among the variables | an error states its name; use `index_col` |
+| the file has decimal commas | an error suggests `pd.read_csv(..., decimal=",")` |
+| missing or infinite values | an error states how many there are, and the sample and variable of the first one |
+| two columns have the same name | an error states which names are repeated |
+| the samples of `X` and `y` are in a different order | an error, if both have an index; without an index, rows are paired by position |
+
+The last verification prevents spectra from being paired with the reference values of other samples. It is only possible
+because the index identifies them, so that it is worth keeping it in all tables.
+
+If the same sample was measured more than once, read [Replicates](concepts.md#replicates) first: they require special
+care in the division of the data, and this mistake cannot be detected automatically.
 
 ## 2. Calibration and test sets
 

@@ -52,6 +52,46 @@ for each fold:
 For this reason, **always provide the original data**. Steps applied by you beforehand are harmless only if
 they treat each sample independently, as SNV and Savitzky-Golay filtering do.
 
+### Replicates
+
+Several measurements of the same sample are nearly equal. If they are in different folds, each one is predicted by a
+model that has already seen the others. The RMSECV is then much too optimistic. **The library cannot detect this by
+itself.**
+
+The table contains the average of six synthetic datasets, with 40 calibration samples and 200 new samples, all of them
+measured three times. The errors are divided by the standard deviation of `y`:
+
+<!-- table: replicates -->
+
+| Model | Folds | Latent variables | RMSECV | RMSEP |
+| --- | --- | --- | --- | --- |
+| PLS | replicates in different folds | 10.0 | 0.193 | 0.596 |
+| PLS | replicates together | 4.3 | 0.501 | 0.491 |
+| RF | replicates in different folds |  | 0.341 | 0.698 |
+| RF | replicates together |  | 0.742 | 0.698 |
+
+<!-- end of table -->
+
+With the replicates in different folds, the RMSECV was about one third of the actual error in PLS and one half in RF. The
+PLS models were also worse, because too many latent variables were selected: the more complex a model is, the better it
+recognizes a sample that it has already seen. With the replicates together, the RMSECV is close to the actual error.
+
+The simplest solution is to average the replicates before using the library. The other is to keep them together, both in
+the division into calibration and test sets and in the folds, which are then defined with `PredefinedSplit`:
+
+```python
+import numpy as np
+from sklearn.model_selection import PredefinedSplit
+
+from auto_datafusion import PLSRegressor, Tuner
+
+sample = np.repeat(np.arange(40), 3)      # number of the sample of each row: 0, 0, 0, 1, 1, 1, ...
+folds = PredefinedSplit(sample % 5)       # number of the fold of each row, the same for all rows of a sample
+tuner = Tuner(PLSRegressor(), cv=folds)
+```
+
+`fit_report` and the data fusion classes accept the same object in their argument `cv`.
+
 ## Target
 
 The target `y` is never standardized. Errors, `C` and `epsilon` are therefore expressed in its original unit.
@@ -59,4 +99,9 @@ The target `y` is never standardized. Errors, `C` and `epsilon` are therefore ex
 ## Reproducibility
 
 With the same data, seed and versions of the libraries, the result is identical, whatever the number of
-threads. When no seed is given, one is drawn and stored in `random_state_`.
+threads. When no seed is given, each execution draws another one and stores it (`random_state_` in a tuner,
+`metadata["random_state"]` in a result), so that any result can be reproduced later.
+
+Repeating an execution without a seed is hence a simple way to see how much the result depends on the division into folds.
+The seeds are drawn from the global generator of NumPy: `numpy.random.seed(0)` at the beginning of a program makes all of
+its executions reproducible, as in scikit-learn.

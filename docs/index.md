@@ -7,7 +7,7 @@
 | [Getting started](getting_started.md) | How do I go from data to a validated model? |
 | [Concepts](concepts.md) | What do calibration, cross-validation, RMSECV and leakage mean here? |
 | [Preprocessing](preprocessing.md) | Which steps are available, and in which **order** should they be? |
-| [Models](models.md) | What do PLS, SVM and RF offer? |
+| [Models](models.md) | What do PLS, SVM, RF and MLR offer? |
 | [Tuning](tuning.md) | How are hyperparameters chosen and how do I define the search space? |
 | [Genetic search](genetic_search.md) | How do I control the genetic algorithm? |
 | [Metrics](metrics.md) | How is each figure of merit computed? |

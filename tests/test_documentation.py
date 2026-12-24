@@ -1,11 +1,13 @@
 """Documentation: completeness of docstrings and execution of all examples."""
 
+import ast
 import doctest
 import importlib
 import inspect
 import os
 import pkgutil
 import re
+import warnings
 from pathlib import Path
 
 import pytest
@@ -97,10 +99,27 @@ def test_docstrings_match_the_signatures(name):
         assert _section(docstring, "Examples"), "missing example"
 
 
+def _evaluated(text):
+    """Return the value of a literal, such as 1e-3 or "all", or the text of any other expression."""
+    try:
+        return ast.literal_eval(text)
+    except (ValueError, SyntaxError):
+        return text
+
+
+@pytest.mark.parametrize("name", OBJECTS)
+def test_defaults_of_the_docstrings_equal_the_signatures(name):
+    documented = re.findall(
+        r"^(\w+) : .*\bdefault=(.+)$", _section(inspect.getdoc(OBJECTS[name]) or "", "Parameters") or "",
+        flags=re.MULTILINE,
+    )
+    signature = inspect.signature(OBJECTS[name]).parameters if documented else {}
+    for parameter, text in documented:
+        assert _evaluated(text) == _evaluated(repr(signature[parameter].default)), parameter
+
+
 def test_every_function_has_a_docstring():
     """Private functions included."""
-    import ast
-
     missing = []
     for path in (ROOT / "src").rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -134,8 +153,11 @@ def _code_blocks(page):
 def test_examples_of_the_pages(page, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     namespace = {"__name__": "example"}
-    for block in _code_blocks(page):
-        exec(compile(block, str(page), "exec"), namespace)
+    with warnings.catch_warnings():
+        if page.stem in ("README", "getting_started"):  # The first examples that a user executes.
+            warnings.simplefilter("error", UserWarning)
+        for block in _code_blocks(page):
+            exec(compile(block, str(page), "exec"), namespace)
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda p: p.stem)
@@ -144,6 +166,20 @@ def test_links_between_pages(page):
     for target in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text):
         if not target.startswith(("http://", "https://", "mailto:")):
             assert (page.parent / target).exists(), target
+
+
+def _headings(page):
+    """Return the anchors that GitHub creates for the headings of a page."""
+    text = re.sub(r"^```.*?^```", "", page.read_text(encoding="utf-8"), flags=re.DOTALL | re.MULTILINE)
+    titles = re.findall(r"^#+ (.+)$", text, flags=re.MULTILINE)
+    return {re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-") for title in titles}
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.stem)
+def test_links_to_sections(page):
+    text = page.read_text(encoding="utf-8")
+    for file, anchor in re.findall(r"\]\(([\w./]*)#([^)]+)\)", text):
+        assert anchor in _headings(page.parent / file if file else page), f"{file}#{anchor}"
 
 
 def test_all_pages_are_listed_in_the_index():

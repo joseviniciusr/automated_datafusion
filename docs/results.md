@@ -23,6 +23,8 @@ result = fit_report(tuner, X[:90], y[:90], X[90:], y[90:])
 
 `sample` contains the labels of the pandas index, or positions when arrays are used.
 
+The test set and all settings are [verified before the first fit](tuning.md#verifications-before-training).
+
 ## Frequent tasks
 
 ```python
@@ -50,5 +52,6 @@ print(restored)
 > **Security.** The file format is based on `pickle`, which can execute code when it is opened. Load only
 > files from sources that you trust.
 
-A warning is issued if the versions of the libraries differ from those used to save the file. For long-term
-storage, keep the original data and the settings in `metadata`, from which the model can be fitted again.
+`load_result` opens the files of both `ModelResult` and `FusionResult`. A warning is issued if the versions of the
+libraries differ from those used to save the file. For long-term storage, keep the original data and the settings in
+`metadata`, from which the model can be fitted again.

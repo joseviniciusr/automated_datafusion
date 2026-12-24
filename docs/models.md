@@ -4,13 +4,14 @@ All models share the same interface: `fit(X, y)`, `predict(X)` and `evaluate(X, 
 `preprocessing` argument accepts `None`, one step or a list [in the order of
 execution](preprocessing.md#order-of-the-steps).
 
-| | `PLSRegressor` | `SVMRegressor` | `RFRegressor` |
-|---|---|---|---|
-| Relationship | linear | linear or nonlinear | nonlinear |
-| Sensitive to the scale of `X` | yes | yes | no |
-| Main hyperparameters | `n_components` | `kernel`, `C`, `epsilon`, `gamma` | `max_features`, `min_samples_leaf`, `max_depth` |
-| Speed | very fast | fast | slower |
-| Interpretation | scores, VIP, explained variance | limited | through `estimator_` |
+| | `PLSRegressor` | `SVMRegressor` | `RFRegressor` | `MLRRegressor` |
+|---|---|---|---|---|
+| Relationship | linear | linear or nonlinear | nonlinear | linear |
+| [Affected by the scale of `X`](#effect-of-scaling) | yes | yes | practically no | no |
+| Main hyperparameters | `n_components` | `kernel`, `C`, `epsilon`, `gamma` | `max_features`, `min_samples_leaf`, `max_depth` | none |
+| Number of variables | any | any | any | fewer than samples |
+| Speed | very fast | fast | slower | immediate |
+| Interpretation | scores, VIP, explained variance | limited | through `estimator_` | coefficients |
 
 The fitted scikit-learn object is always available in `estimator_`.
 
@@ -46,6 +47,10 @@ print(svm.evaluate(X, y).RMSE)
 - `gamma` depends on the scale of the preprocessed `X`.
 - `max_iter` limits the iterations of the solver. If a `ConvergenceWarning` appears, the fit was interrupted,
   usually because `C` is very large or the data were not scaled.
+- **During an optimization**, this warning states how many fits were interrupted, for example `(issued 27 times during the
+  search)`. They are usually those of candidates with the linear kernel and a large `C`. Such candidates are compared by the
+  error that they reached, and the others are not affected. What matters is the selected model: `model.estimator_.fit_status_`
+  is 0 if its fit was completed. To avoid the warning, restrict the search, e.g. `space={"kernel": "rbf"}`.
 
 ## Random forest
 
@@ -59,3 +64,52 @@ importances = forest.estimator_.feature_importances_
 - More trees do not cause overfitting; they only take longer. For this reason, `n_estimators` is not part of
   the default search.
 - Set `random_state` to obtain the same forest again.
+
+## Multiple linear regression
+
+```python
+from auto_datafusion import MLRRegressor
+
+first_channels = X.iloc[:, :5]                    # 120 samples x 5 variables
+mlr = MLRRegressor().fit(first_channels, y)
+print(mlr.estimator_.intercept_, mlr.estimator_.coef_)
+```
+
+- It has an intercept and no restriction on the coefficients. There are no hyperparameters.
+- It needs fewer variables than samples. With more variables, infinitely many solutions fit the data exactly, and an error
+  suggests PLS.
+- Its main use is as the final model of data fusion: a few scores (mid level) or predictions (high level).
+
+## Effect of scaling
+
+Autoscaling is frequent before SVM and rare before RF. The reason lies in how each model uses the numbers:
+
+| Model | How it uses the data | Effect of autoscaling |
+|---|---|---|
+| SVM | compares samples by adding all channels, so that those with larger numbers dominate | important when the channels have different scales |
+| PLS | looks for the largest covariance with `y`, in which channels with larger variance have more influence | changes the model; it may help or not, and is a choice |
+| RF | examines one channel at a time, with questions such as "is channel 5 > 120?" | practically none |
+| MLR | the coefficients compensate for any scale | none |
+
+If channel 5 is divided by 10, the question of the forest becomes "is channel 5 > 12?" and separates **the same samples**.
+Only the order of the values within each channel matters, and autoscaling does not change it. Small differences may occur
+only from rounding, in samples that lie exactly on a division.
+
+The table shows the RMSEP divided by the standard deviation of `y`, as the average of four synthetic datasets. Each channel was
+multiplied by a random factor between 0.01 and 100.
+
+<!-- table: scaling -->
+
+| Model | Without autoscaling | With autoscaling |
+| --- | --- | --- |
+| SVM | 0.304 | 0.272 |
+| PLS | 0.303 | 0.265 |
+| RF | 0.501 | 0.501 |
+
+<!-- end of table -->
+
+- **Autoscaling a forest is allowed** and harmless. This is why the default `fused_preprocessing=AutoScaler()` of data fusion
+  is also kept with RF.
+- The above applies to steps that act **column by column**: autoscaling, Pareto, Poisson, min-max and centering. `SNV`, `MSC`
+  and derivatives combine channels of the same sample, change the order of the values and hence affect the forest as well,
+  for better or worse.

@@ -27,10 +27,12 @@ print(tuner.search_history_.sort_values("rmsecv").head())
 
 | Strategy | PLS | SVM | RF |
 |---|---|---|---|
-| `search=None` | exhaustive | random, 60 candidates | random, 30 candidates |
+| `search=None` | exhaustive, 10 candidates | random, 60 candidates | random, 30 candidates |
 | `RandomSearch` | replaced by the exhaustive search | recommended | recommended |
-| `GridSearch` | recommended | requires lists of values | requires lists of values |
+| `GridSearch` | recommended | [default grid](#default-grid), 60 candidates | [default grid](#default-grid), 16 candidates |
 | `GeneticSearch` | replaced by the exhaustive search | for a finer search | possible, but slow |
+
+`MLRRegressor` has no hyperparameters, so there is nothing to optimize: use it directly, without a tuner.
 
 **PLS has a single hyperparameter**, the number of latent variables. Trying all values is fast and cannot miss
 the best one, whereas a random or genetic search could only repeat or skip values. If one of them is
@@ -53,7 +55,7 @@ Hyperparameters that are not mentioned use the default interval:
 
 | Model | Default space |
 |---|---|
-| PLS | `n_components` from 1 to 15, limited by the size of the folds |
+| PLS | `n_components` from 1 to 10, limited by the number of variables and by the size of the folds |
 | SVM | `kernel` rbf or linear; `C` 0.1 to 100 × std(y); `epsilon` 0.01 to 0.5 × std(y); `gamma` 0.01 to 10 × 1/(p·Var(X)) |
 | RF | `max_features` 0.05 to 0.5; `min_samples_leaf` 1 to 10; `max_depth` None, 4, 8 or 12 |
 
@@ -79,17 +81,82 @@ With `scale_space_to_data=False`, the limits of `C` and `epsilon` are used witho
 
 ## Exhaustive search with SVM or RF
 
+### Default grid
+
+If no values are given, `GridSearch` uses the following ones. They are points at regular distances, on a logarithmic
+scale, **within the default intervals**. The three strategies therefore explore the same region.
+
+| Model | Hyperparameter | Values | Candidates |
+|---|---|---|---|
+| PLS | `n_components` | 1, 2, ..., 10 | 10 |
+| SVM | `kernel` | `rbf`, `linear` | |
+| | `C` | 0.1, 1, 10 and 100 × std(y) | |
+| | `epsilon` | 0.01, 0.07 and 0.5 × std(y) | |
+| | `gamma` | 0.01, 0.1, 1 and 10 × 1/(p·Var(X)) | 60 |
+| RF | `max_features` | 5 %, 11 %, 23 % and 50 % of the variables | |
+| | `min_samples_leaf` | 1, 2, 5 and 10 | |
+| | `max_depth` | unlimited | 16 |
+
+Reasons for these values:
+
+- **Multiplicative steps.** [Hsu, Chang and Lin](#references) found that sequences of `C` and `gamma` that grow
+  exponentially are a practical method to identify good values. Their example covers a wider range. Here it is narrower,
+  because the values are already proportional to the data.
+- **60 candidates for SVM, not 96.** The linear kernel does not use `gamma`, and candidates that would give the same model are
+  evaluated only once. This is also the number of candidates of the random search, which makes the two comparable.
+- **Forest without a limit of depth.** `min_samples_leaf` already controls the size of the trees. The value 5 is included for
+  being the usual default in regression, whereas the usual default of `max_features`, one third of the variables, lies within
+  the interval ([Probst et al., 2019](#references)).
+- **`n_estimators` is not in the grid.** The number of trees is not a parameter to be tuned: it should only be sufficiently
+  high (same reference).
+
 ```python
 from auto_datafusion import GridSearch
 
+svm = SVMRegressor(preprocessing=AutoScaler())
+grid = Tuner(svm, search=GridSearch(), random_state=0, verbose=0).fit(X[:90], y[:90])
+print(len(grid.search_history_))          # 60 candidates
+```
+
+### Values of your own
+
+| In `space` | `GridSearch` tries |
+|---|---|
+| nothing | the default grid |
+| `"C": [1, 10, 50]` | exactly these values |
+| `"C": (1, 50, "log")` | 4 points of this interval, as many as the default grid has for `C` |
+| `"n_components": (1, 20)` | all integers |
+| continuous interval without a default number of points, such as `tol` | error before training, which requests a list |
+
+```python
 grid = Tuner(
-    SVMRegressor(preprocessing=AutoScaler()),
+    svm,
     search=GridSearch(),
     space={"kernel": "rbf", "C": [1, 10, 100], "epsilon": [0.1, 0.3], "gamma": "scale"},
     random_state=0,
     verbose=0,
 ).fit(X[:90], y[:90])
 print(len(grid.search_history_))          # 6 combinations
+```
+
+## Verifications before training
+
+Everything that can be verified is verified before the first fit, in `Tuner` and in `fit_report`:
+
+1. settings: criterion, folds, options of the strategy;
+2. calibration data: format, missing values, indexes of `X` and `y`;
+3. test set, in `fit_report`: the same columns in the same order, missing values, size and index of `y_test`;
+4. preprocessing: steps that are incompatible with the data or with the test set;
+5. hyperparameters: fixed values, **every option of the lists** and the limits of the intervals, according to the rules of
+   scikit-learn itself.
+
+An impossible value is hence reported immediately, not after a long search:
+
+```python
+try:
+    Tuner(svm, space={"kernel": ["rbf", "lin"]}, verbose=0).fit(X[:90], y[:90])
+except ValueError as error:
+    print(error)          # ... no model was fitted. The 'kernel' parameter ... Got 'lin' instead.
 ```
 
 ## Fitted attributes
@@ -113,3 +180,10 @@ print(len(grid.search_history_))          # 6 combinations
   them fail.
 - Warnings repeated by many candidates are merged into one with the number of occurrences.
 - Messages use the standard `logging` module, logger `auto_datafusion`.
+
+## References
+
+- C.-W. Hsu, C.-C. Chang, C.-J. Lin. *A practical guide to support vector classification*. National Taiwan University.
+  [PDF](https://www.csie.ntu.edu.tw/~cjlin/papers/guide/guide.pdf)
+- P. Probst, M. N. Wright, A.-L. Boulesteix. Hyperparameters and tuning strategies for random forest. *WIREs Data Mining and
+  Knowledge Discovery* (2019). [doi:10.1002/widm.1301](https://doi.org/10.1002/widm.1301)

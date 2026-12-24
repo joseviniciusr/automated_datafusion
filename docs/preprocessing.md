@@ -8,6 +8,8 @@
 | `AutoScaler(ddof=1)` | $x/s_j$, then centering | standard deviation; mean of the scaled variable |
 | `ParetoScaler(center=True, ddof=1)` | $x/\sqrt{s_j}$, then centering | root of the standard deviation; mean of the scaled variable |
 | `PoissonScaler(center=True)` | $x/\sqrt{\bar{x}_j}$, then centering | root of the mean; mean of the scaled variable |
+| `MinMaxScaler()` | $(x - \min_j)/(\max_j - \min_j)$ | minimum and range of each variable |
+| `FrobeniusScaler()` | $(x - \bar{x}_j)/s_F$, with $s_F = \lVert X - \bar{x} \rVert_F/\sqrt{n-1}$ | mean of each variable; a single scale for the whole matrix |
 | `MSC(reference=None)` | $(x - a_i)/b_i$, from the regression $x_i = a_i + b_i \, x_{ref}$ | reference spectrum |
 | `SNV(ddof=1)` | $(x - \bar{x}_i)/s_i$ | nothing |
 
@@ -16,12 +18,16 @@ Index *j* denotes a variable (column) and *i* a sample (row).
 - **Counts** (XRF, gamma spectrometry): `PoissonScaler` makes the noise uniform among channels.
 - **Scatter** (NIR and MIR of powders): `SNV` or `MSC` remove differences of gain and offset.
 - **Variables with different units:** `AutoScaler`.
+- **Values between 0 and 1:** `MinMaxScaler`. New samples may lie outside this interval, which is correct: the limits are those
+  of calibration.
+- **Blocks of data with different sizes:** `FrobeniusScaler` gives the whole matrix a total variance of 1 and preserves the
+  differences between the variables. In a fusion, it is applied to each source separately.
 
 A channel that is constant in the calibration set becomes zero in all sets.
 
 ### Scaling and centering in the same step
 
-The three scaling methods follow the same two stages: each variable is divided by its scale $d_j$, and the
+Autoscaling, Pareto and Poisson scaling follow the same two stages: each variable is divided by its scale $d_j$, and the
 calibration mean **of the scaled variable** is subtracted:
 
 $$x' = \frac{x}{d_j} - c_j, \qquad c_j = \frac{\bar{x}_j}{d_j}$$
@@ -68,7 +74,7 @@ print(np.abs(first - second).max())      # the predictions are different
 ### Recommended sequence
 
 1. Steps that treat each sample by itself: smoothing, derivatives, `SNV`; also `MSC`.
-2. Steps that treat each variable: `MeanCenter`, `AutoScaler`, `ParetoScaler`, `PoissonScaler`.
+2. Steps that treat each variable: `MeanCenter`, `AutoScaler`, `ParetoScaler`, `PoissonScaler`, `MinMaxScaler`.
 
 ### Sequences that are refused
 
