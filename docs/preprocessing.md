@@ -21,7 +21,8 @@ Index *j* denotes a variable (column) and *i* a sample (row).
 - **Values between 0 and 1:** `MinMaxScaler`. New samples may lie outside this interval, which is correct: the limits are those
   of calibration.
 - **Blocks of data with different sizes:** `FrobeniusScaler` gives the whole matrix a total variance of 1 and preserves the
-  differences between the variables. In a fusion, it is applied to each source separately.
+  differences between the variables. In a fusion, it is applied to each source separately. See the
+  [numerical example](low_level_fusion.md#how-the-frobenius-scaling-works).
 
 A channel that is constant in the calibration set becomes zero in all sets.
 
@@ -98,6 +99,15 @@ except ValueError as error:
 
 The problem is recognized from the data that reach the step. Data that you centered beforehand are thus
 detected as well.
+
+## Several sources
+
+In [data fusion](fusion.md), preprocessing takes place at two moments, both learned again within each fold:
+
+| Argument | Applied to | Purpose |
+|---|---|---|
+| `preprocessing` | each source, before anything else | correct what is typical of the technique |
+| `fused_preprocessing` | the fused matrix, before the final model | place the sources on comparable scales |
 
 ## Direct use
 

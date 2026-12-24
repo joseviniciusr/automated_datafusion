@@ -29,7 +29,7 @@ Tests use synthetic data only.
 | `test_fusion_tuner.py` | reach of each setting, number of optimizations, treatment of PLS, defaults |
 | `test_fusion_results.py` | tables, new data, saving, interpretation, failures, comparison of levels |
 | `test_workflow.py` | complete workflows and recorded results |
-| `test_documentation.py` | complete docstrings; every example is executed |
+| `test_documentation.py` | complete docstrings; every example is executed; tables of defaults are equal to the code |
 
 ## Principles
 
@@ -50,6 +50,17 @@ change, record them again and review the differences:
 pytest tests/test_workflow.py --update-golden
 git diff tests/golden
 ```
+
+## Tables of the documentation
+
+The numerical tables of the pages about fusion and cross-validation are generated from synthetic data:
+
+```bash
+python tools/build_fusion_tables.py            # show the tables
+python tools/build_fusion_tables.py --write    # update the pages
+```
+
+Run the tool again after a change that affects numerical results, and review the text around the tables.
 
 ## Do the tests detect defects?
 

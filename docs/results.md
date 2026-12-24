@@ -39,6 +39,24 @@ result.metrics.to_csv("metrics.csv")
   defined in the tuner.
 - **JSON:** `result.to_dict()` contains everything except the model, in basic Python types.
 
+## Results of a data fusion
+
+A fusion returns a `FusionResult`, which contains one `ModelResult`, identical to the one described above, for each source and
+for each combination:
+
+```python
+from auto_datafusion import HighLevelFusion
+
+cal = {name: table[:90] for name, table in data.X.items()}
+fusion = HighLevelFusion(random_state=0, verbose=0).run(cal, y[:90])
+
+fusion["source_2"].metrics                    # individual model
+fusion["source_1", "source_2"].metrics        # fused model
+fusion.ranking                                # all models, ordered by the RMSECV
+```
+
+All its attributes are described in [Data fusion](fusion.md#results).
+
 ## Saving and loading
 
 ```python

@@ -92,6 +92,23 @@ tuner = Tuner(PLSRegressor(), cv=folds)
 
 `fit_report` and the data fusion classes accept the same object in their argument `cv`.
 
+## Data fusion
+
+Fusion joins several sources that describe the same samples. The [three levels](fusion.md#the-three-levels) differ in what each
+source delivers: its variables (low), a few scores (mid) or a prediction of `y` (high).
+
+Fusion creates additional opportunities for leakage, because models and scales are learned before the final model. In this
+library, all of them belong to the fused model and are learned again within each fold.
+
+### Held-out predictions
+
+The predictions of the set `cv` are called *held-out* or *out-of-fold* (OOF): each sample is predicted by a model that has not
+seen it. They have two uses:
+
+- **measuring the error** (RMSECV), in all models and levels;
+- **training the final model** of high-level fusion, which then learns how much each source deserves to be trusted. This is
+  explained [step by step](high_level_fusion.md#held-out-predictions-step-by-step).
+
 ## Target
 
 The target `y` is never standardized. Errors, `C` and `epsilon` are therefore expressed in its original unit.

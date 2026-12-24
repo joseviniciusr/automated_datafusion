@@ -70,6 +70,59 @@ the folds or the selection rule would make the reported result inconsistent.
 **Everything is verified before the first fit.** With 20 candidates and 5 folds, a mistake in the test set would otherwise
 appear only after more than 100 fits. Hyperparameters are verified with the rules of scikit-learn itself, without training.
 
+## Data fusion
+
+**Everything that precedes the final model belongs to it.** The preprocessing of each source, the scores and the scaling of
+the fused matrix are steps of the final model. The tuner and the reports, which already learn the preprocessing again in each
+fold, protect the fusion from leakage without any special rule. With a random target, scores computed only once gave a mean R2 of
+0.45 in cross-validation, against −0.05 when learned within each fold ([details](mid_level_fusion.md)).
+
+**The same folds for all sources and combinations.** Otherwise, part of the difference between two models would be due to the
+division of the samples.
+
+**The sources alone are always evaluated.** A fusion is only worthwhile if it is better than the best source. At the low level,
+they receive the same scaling as the combinations, so that the comparison is fair.
+
+**The best combination is the one with the smallest cross-validation error.** Choosing by the test error would make it
+optimistic, and there would no longer be an independent estimate.
+
+**One tuner for the whole fusion.** The models state what is used, and the tuner states how it is optimized. Different settings
+for each phase were considered, but no gain was observed that justified the additional arguments. Search spaces are
+separated by model, since a hyperparameter of one model has no meaning for another.
+
+**PLS is optimized even with `tuner=None`.** The number of latent variables has no default value that suits all data, and the
+exhaustive search takes only 5 fits, one per fold.
+
+**`AutoScaler` as the default for the fused matrix, whatever the final model.** Sources rarely have comparable scales. The step is
+harmless for forests and does not change the predictions of a linear regression, so that a single rule serves all cases.
+
+**`FrobeniusScaler` acts on each source and gives it a total variance of 1.** Dividing the whole matrix by a single number would
+only change its unit. A norm of 1 would leave very small values, with which a linear SVM with default hyperparameters hardly
+learns: in one test, its error fell from 0.93 to 0.33 of the standard deviation of `y` when the total variance was 1.
+
+**Scaling undone by the default step causes a warning.** `AutoScaler` cancels, for example, a previous Poisson scaling. The result is
+valid, but it is not what the user requested.
+
+**Held-out predictions (`oof=True`) by default, only at the high level.** Predictions of samples already seen make models that
+memorize seem perfect. Low-level columns are not predictions, and the axes of the scores of the mid level change from fold to
+fold. See the [explanation](high_level_fusion.md#why-only-the-high-level-has-this-option).
+
+**With `oof=False`, the reported RMSECV repeats the whole process.** The validation of the final model alone gave an RMSECV of about one
+fourth of the actual error with SVM and RF ([table](high_level_fusion.md#why-an-error-may-be-too-good-to-be-true)).
+
+**A list of candidates is tried in all sources.** A dictionary defines the model of each source, and a list compares models. Mixing
+the two would treat the sources by different rules.
+
+**A combination that fails does not interrupt the others.** Its reason is registered. Mistakes that are certain to prevent a
+combination are errors before training instead.
+
+**What a source learned in a fold is reused.** In one example, 18 PLS fits were enough instead of 198, with identical results. Each
+entry is identified by the content of the data, so that a training set cannot be taken for another, and nothing is stored
+after `run`.
+
+**Tools that inspect models are not dependencies.** `join`, `features` and `fused_matrix` provide what libraries such as SHAP
+need.
+
 ## Results
 
 **`ddof=1` by default** for standard deviations, because calibration sets are samples of a population.

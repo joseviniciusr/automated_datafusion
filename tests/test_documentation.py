@@ -3,6 +3,7 @@
 import ast
 import doctest
 import importlib
+import importlib.util
 import inspect
 import os
 import pkgutil
@@ -187,6 +188,98 @@ def test_all_pages_are_listed_in_the_index():
     for page in PAGES[1:]:
         if page.stem != "index":
             assert f"({page.name})" in index
+
+
+# ------------------------------------------------------------------------ tables of the pages
+FUSIONS = [
+    auto_datafusion.LowLevelFusion,
+    auto_datafusion.MidLevelFusion,
+    auto_datafusion.HighLevelFusion,
+]
+ARGUMENTS = list(dict.fromkeys(name for f in FUSIONS for name in inspect.signature(f).parameters))
+
+
+def _defaults():
+    """Return the table of defaults of the page about fusion: column, then argument."""
+    text = (ROOT / "docs" / "fusion.md").read_text(encoding="utf-8")
+    section = text.split("### Defaults\n")[1].split("\n### ")[0]
+    header, _, *rows = [
+        [cell.strip() for cell in line.strip("|").split("|")]
+        for line in section.splitlines()
+        if line.startswith("|")
+    ]
+    return {
+        title.strip("`"): {row[0].strip("`"): row[column] for row in rows}
+        for column, title in enumerate(header)
+    }
+
+
+@pytest.mark.parametrize("fusion", FUSIONS)
+def test_table_of_defaults_equals_the_code(fusion):
+    documented = {name: cell.strip("`") for name, cell in _defaults()[fusion.__name__].items() if cell}
+    signature = inspect.signature(fusion).parameters
+    assert documented == {name: repr(parameter.default) for name, parameter in signature.items()}
+
+
+@pytest.mark.parametrize("value", [None, False])
+@pytest.mark.parametrize("argument", ARGUMENTS)
+def test_effect_of_none_and_false_is_the_documented_one(argument, value):
+    effect = _defaults()[f"If `{value}"][argument]
+    fusion = next(f for f in FUSIONS if argument in inspect.signature(f).parameters)
+    data = auto_datafusion.load_recipe("small_sample")
+    arguments = {"random_state": 0, "verbose": 0, argument: value}
+    if effect == "error":
+        with pytest.raises((ValueError, TypeError), match=argument):
+            fusion(**arguments).run(data.X, data.y)
+    else:
+        assert fusion(**arguments).run(data.X, data.y).best_combination == tuple(data.X)
+
+
+def _tool():
+    """Import the script that generates the numerical tables."""
+    path = ROOT / "tools" / "build_fusion_tables.py"
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _numerical_tables():
+    """Return the content of every generated table found in the pages."""
+    pattern = r"<!-- table: (\w+) -->\n(.*?)<!-- end of table -->"
+    return [
+        (name, content.strip())
+        for page in PAGES
+        for name, content in re.findall(pattern, page.read_text(encoding="utf-8"), flags=re.DOTALL)
+    ]
+
+
+def test_numerical_tables_come_from_the_tool():
+    tables = _numerical_tables()
+    assert sorted(name for name, _ in tables) == sorted(_tool().TABLES)
+    assert [name for name, content in tables if not content] == []
+
+
+QUICK_TABLES = [
+    "messages",
+    "summary",
+    "mistakes",
+    "oof_table",
+    "oof_weights",
+    "oof_new_sample",
+    "replicates",
+]
+
+
+@pytest.mark.parametrize("name", QUICK_TABLES)
+def test_numerical_tables_are_up_to_date(name):
+    """Only the tables that are quick to calculate and whose numbers are discussed in the text."""
+
+    def without_times(text):
+        return re.sub(r"\d+\.\d+s\b", "", text)
+
+    page = dict(_numerical_tables())[name]
+    assert without_times(page) == without_times(_tool().TABLES[name]())
 
 
 def test_working_directory_is_not_polluted():

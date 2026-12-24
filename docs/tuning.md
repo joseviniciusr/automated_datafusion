@@ -159,6 +159,11 @@ except ValueError as error:
     print(error)          # ... no model was fitted. The 'kernel' parameter ... Got 'lin' instead.
 ```
 
+## One tuner for several models
+
+In [data fusion](fusion.md#optimization), a single `Tuner` **without a model** serves all models of the fusion, and its
+`space` has one entry per model. Outside a fusion, the model is required.
+
 ## Fitted attributes
 
 | Attribute | Content |

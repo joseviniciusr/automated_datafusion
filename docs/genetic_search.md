@@ -91,6 +91,16 @@ predict.
 print(len(advanced.optimizer_.history["gen"]))
 ```
 
+## In a data fusion
+
+`HighLevelFusion(tuner=Tuner(search=GeneticSearch()))` optimizes every SVM and RF of the fusion with the same options. Each
+model has its own independent search, which starts from the beginning, with its own copy of the callbacks. PLS is always
+optimized by trying all numbers of latent variables, and MLR has nothing to optimize.
+
+The time multiplies: with 4 sources and SVM as the final model, a fusion executes 11 to 15 genetic searches, depending on
+the level. All candidates are stored in `search_history` of each model, whereas the `GASearchCV` objects are not kept. See
+[Optimization](fusion.md#optimization).
+
 ## Precautions taken by the package
 
 The library reseeds the global random generators and catches Ctrl+C. The tuner restores the former and

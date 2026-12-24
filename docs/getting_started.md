@@ -111,8 +111,25 @@ restored = load_result("svm.joblib")
 restored.model.predict(X_test)
 ```
 
+## 6. Several sources
+
+If the same samples were measured by several techniques, give all of them in a dictionary. All combinations are evaluated and
+compared with each source alone:
+
+```python
+from auto_datafusion import HighLevelFusion
+
+X_cal = {name: table[:90] for name, table in data.X.items()}      # {"source_1": ..., "source_2": ..., ...}
+X_new = {name: table[90:] for name, table in data.X.items()}
+
+fusion = HighLevelFusion(random_state=0).run(X_cal, y[:90], X_new, y[90:])
+print(fusion)                         # ranking of all sources and combinations
+fusion.predict(X_new)                 # best combination
+```
+
 ## Next steps
 
+- Read about the [three levels of data fusion](fusion.md).
 - Choose [preprocessing steps and their order](preprocessing.md).
 - Define your own [search space](tuning.md).
 - Try the [genetic search](genetic_search.md).

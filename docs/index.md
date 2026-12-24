@@ -12,6 +12,10 @@
 | [Genetic search](genetic_search.md) | How do I control the genetic algorithm? |
 | [Metrics](metrics.md) | How is each figure of merit computed? |
 | [Results](results.md) | How do I read, export, save and load results? |
+| [Data fusion](fusion.md) | How do I combine several sources, and what does each argument do? |
+| [Low-level fusion](low_level_fusion.md) | How are the variables of the sources joined, and how should they be scaled? |
+| [Mid-level fusion](mid_level_fusion.md) | How are the scores of the sources obtained and validated? |
+| [High-level fusion](high_level_fusion.md) | How are the predictions of the sources combined, and what is `oof`? |
 | [Synthetic data](synthetic_data.md) | How are the artificial datasets generated? |
 
 ## For developers

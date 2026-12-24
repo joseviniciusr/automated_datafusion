@@ -8,13 +8,26 @@ src/auto_datafusion/
   metrics.py          figures of merit
   tasks.py            rules of each type of problem: folds, criteria, metrics
   spaces.py           notation and conversion of search spaces
-  models/             BaseModel, PLSRegressor, SVMRegressor, RFRegressor
+  models/             BaseModel, PLSRegressor, SVMRegressor, RFRegressor, MLRRegressor
   search.py           RandomSearch, GridSearch, GeneticSearch
   tuning.py           Tuner
   results.py          fit_report, ModelResult
+  fusion/
+    base.py           BaseFusion: sequence of a fusion
+    low.py            LowLevelFusion
+    mid.py            MidLevelFusion
+    high.py           HighLevelFusion
+    model.py          FusedModel
+    results.py        FusionResult, compare_levels
+    _checks.py        verifications and list of mistakes
+    _optimization.py  one tuner for all models
+    _stages.py        calculations that precede the final model
+    _run.py           state of one execution
   datasets.py         synthetic data
   recipes/            bundled recipes
 ```
+
+Modules whose names start with `_` are internal: they may change without notice.
 
 ## Dependencies between modules
 
@@ -28,7 +41,10 @@ models
 search
 tuning
 results
+fusion
 ```
+
+No module depends on `fusion`, so the individual models can be used and tested without it.
 
 ## Responsibilities
 
@@ -38,11 +54,33 @@ results
 | Strategy | which candidates are evaluated | the test set and the final fit |
 | `Tuner` | sequence of the stages | details of each model or strategy |
 | `TaskProfile` | folds, criteria and metrics of the task | which model is used |
+| `BaseFusion` | combinations, folds, order of the stages, failures | how each level describes a source |
+| `SourceStage` | what each source delivers in each fold | the final model |
+
+## How a fusion is executed
+
+The first three parts of a fusion are a transformer, `SourceStage`, which is given to the final model as its preprocessing step:
+
+```text
+final model
+ |-- preprocessing: SourceStage
+ |     |-- steps or model of each source        fitted again in each fold
+ |     |-- fused_preprocessing                  fitted again in each fold
+ |-- estimator_
+```
+
+`Tuner` and `fit_report` already learn the preprocessing again in each fold and propagate it to new data. The fusion inherits this
+behavior instead of implementing its own cross-validation. The exception is the high level with `oof=True`, in which the final
+model is trained with the table of held-out predictions.
+
+`FitMemory` avoids repeated calculations: a source that is needed by several combinations or candidates, with the same training
+samples, is fitted once. The entries are identified by the content of the data and exist only during `run`.
 
 ## Extending the package
 
 **Another model.** Create a subclass of `BaseModel` with the constructor, `parameter_kinds`, `default_space` and
-`_make_estimator`. If its only hyperparameter is an integer whose candidates are nested, as in PLS, set
+`_make_estimator`. Each default interval states how many points `GridSearch` uses. The model may then be used at the three
+levels of fusion. If its only hyperparameter is an integer whose candidates are nested, as in PLS, set
 `exhaustive_search_only = True` and implement `predict_components`. Export it and add it to the lists of models
 in `tests/test_models.py`.
 
@@ -54,9 +92,15 @@ return it in `get_task_profile` for classifiers. `Tuner` and `fit_report` need n
 identify the task from the model. The names `y_std` of the default spaces and the tolerance of the genetic
 search refer to numerical targets and will need an equivalent.
 
-**Data fusion.** The orchestrators will use `fit_report` as their only interface with the models: `metrics` for
-the comparison of sources, `model.transform` for the scores of mid-level fusion, and `predictions` for
-high-level fusion.
+**Another extractor of scores.** A model that implements `transform`, such as a principal component regression, may be given in
+the argument `extractor` of `MidLevelFusion` without any other change. A test does so with a small example.
+
+**Another scaling of the fused matrix.** Create a transformer with `fit` and `transform`. If it must act on each source separately,
+as `FrobeniusScaler` does, define the class attribute `per_source = True`.
+
+**Another type of fusion.** Create a subclass of `BaseFusion` that states what each source delivers (`_source_candidates`), how a
+combination is verified without training (`_rehearse`) and how it is trained (`_fit`). Combinations, folds, messages, failures and
+results are inherited.
 
 ## Conventions
 

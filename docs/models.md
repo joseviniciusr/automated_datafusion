@@ -78,7 +78,7 @@ print(mlr.estimator_.intercept_, mlr.estimator_.coef_)
 - It has an intercept and no restriction on the coefficients. There are no hyperparameters.
 - It needs fewer variables than samples. With more variables, infinitely many solutions fit the data exactly, and an error
   suggests PLS.
-- Its main use is as the final model of data fusion: a few scores (mid level) or predictions (high level).
+- Its main use is as the final model of [data fusion](fusion.md): a few scores (mid level) or predictions (high level).
 
 ## Effect of scaling
 

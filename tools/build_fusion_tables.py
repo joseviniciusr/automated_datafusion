@@ -1,0 +1,551 @@
+"""Generate the tables of numerical results shown in the documentation.
+
+Purpose
+-------
+The figures quoted in ``docs/`` about the behavior of the data fusion and of the cross-validation come
+from this script, so that they can be reproduced and updated. Only synthetic data are used.
+
+Usage
+-----
+::
+
+    python tools/build_fusion_tables.py                  # show the tables
+    python tools/build_fusion_tables.py forms scaling    # show some of them
+    python tools/build_fusion_tables.py --write          # also update the pages
+    python tools/build_fusion_tables.py times --write    # elapsed times, only on request
+
+The elapsed times are measured only when requested, because they take several minutes and depend on
+the computer. Nothing else should be running meanwhile.
+
+Position of the tables
+----------------------
+In the pages, each table lies between two comments, which are not visible in the rendered text::
+
+    <!-- table: forms -->
+    <!-- end of table -->
+
+``messages``, ``summary`` and ``mistakes`` are not calculated here: they are what the examples of
+``docs/fusion.md`` print.
+
+Adding a table
+--------------
+Write a function that returns the text, include it in ``TABLES`` and place the two comments in one
+of the pages.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import logging
+import re
+import sys
+import textwrap
+import time
+import warnings
+from collections.abc import Callable, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from sklearn.linear_model import LinearRegression
+from sklearn.model_selection import PredefinedSplit
+
+import auto_datafusion
+from auto_datafusion import (
+    AutoScaler,
+    FrobeniusScaler,
+    FusionResult,
+    HighLevelFusion,
+    LowLevelFusion,
+    MidLevelFusion,
+    MLRRegressor,
+    PLSRegressor,
+    RandomSearch,
+    RFRegressor,
+    SourceSpec,
+    SVMRegressor,
+    Tuner,
+    compare_levels,
+    fit_report,
+    make_multisource_regression,
+)
+from auto_datafusion.search import held_out_predictions
+from auto_datafusion.tasks import REGRESSION, make_folds
+
+DOCS = Path(__file__).resolve().parents[1] / "docs"
+QUIET = {"random_state": 0, "verbose": 0}
+
+
+def markdown(header: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
+    """Write a table in the Markdown format; real numbers receive three decimals."""
+    lines = [header, ["---"] * len(header)]
+    lines += [[f"{v:.3f}" if isinstance(v, float) else str(v) for v in row] for row in rows]
+    return "\n".join("| " + " | ".join(line) + " |" for line in lines)
+
+
+def split(data: Any, n: int) -> tuple[dict, np.ndarray, dict, np.ndarray]:
+    """Separate the first samples for calibration and the others for testing."""
+    cal = {name: table[:n] for name, table in data.X.items()}
+    new = {name: table[n:] for name, table in data.X.items()}
+    y = np.asarray(data.y)
+    return cal, y[:n], new, y[n:]
+
+
+def error_of(result: FusionResult, kind: str = "pred") -> float:
+    """Return the RMSE of the best combination in one set."""
+    return float(result.best.metrics.at[kind, "RMSE"])
+
+
+# ---------------------------------------------------------------- what the first example prints
+class _Collector(logging.Handler):
+    """Keep the messages in a list."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Store one message."""
+        self.messages.append(record.getMessage())
+
+
+def _execute(*excerpts: str) -> tuple[list[str], list[str]]:
+    """Execute some of the examples of the page about fusion, each identified by an excerpt.
+
+    Returns
+    -------
+    messages, printed : list of str
+        Lines of the messages of the fusion and lines printed by the examples themselves.
+    """
+    page = (DOCS / "fusion.md").read_text(encoding="utf-8")
+    examples = re.findall(r"```python\n(.*?)```", page, flags=re.DOTALL)
+    logger, collector, screen = logging.getLogger("auto_datafusion"), _Collector(), io.StringIO()
+    names = dict(vars(auto_datafusion))
+    logger.addHandler(collector)
+    try:
+        with contextlib.redirect_stdout(screen):
+            for excerpt in excerpts:
+                exec(next(example for example in examples if excerpt in example), names)
+    finally:
+        logger.removeHandler(collector)
+    lines = [line.rstrip() for line in screen.getvalue().splitlines()]
+    return collector.messages, [line for line in lines if line not in collector.messages]
+
+
+def _as_text(lines: Sequence[str]) -> str:
+    """Write what is printed as a block of text."""
+    return "\n".join(["```text", *lines, "```"])
+
+
+_FIRST = "result = LowLevelFusion(random_state=0).run("
+
+
+def messages() -> str:
+    """Messages issued while the fusion is executed."""
+    return _as_text(_execute(_FIRST)[0])
+
+
+def summary() -> str:
+    """Summary of the result, which ends before the best combination, printed as a tuple."""
+    lines = _execute(_FIRST)[1]
+    return _as_text(lines[: next(i for i, line in enumerate(lines) if line.startswith("("))])
+
+
+def mistakes() -> str:
+    """Error with three independent mistakes, whose long lines are divided."""
+    lines = _execute(_FIRST, "wrong.run(")[1]
+    lines = lines[next(i for i, line in enumerate(lines) if "problems were found" in line) :]
+    return _as_text([part for line in lines for part in textwrap.wrap(line, 116, subsequent_indent=" " * 5)])
+
+
+# --------------------------------------------------------------------------- held-out predictions
+def _example(oof: bool) -> tuple[FusionResult, Any]:
+    """Run the example of the page about the high level: 10 samples, one useful source."""
+    sources = [SourceSpec("good", n_features=20), SourceSpec("noise", n_features=20, role="noise")]
+    data = make_multisource_regression(n_samples=210, sources=sources, random_state=2)
+    memorizing = SVMRegressor(C=1000, gamma=0.01, epsilon=0.01, preprocessing=AutoScaler())
+    models = {"good": PLSRegressor(), "noise": memorizing}
+    fusion = HighLevelFusion(source_models=models, oof=oof, tuner=None, **QUIET)
+    return fusion.run(*split(data, 10)), data
+
+
+def oof_table() -> str:
+    """Predictions of the ten samples, already seen and held out."""
+    result, data = _example(oof=True)
+    columns = [
+        result[name].predictions.query("set == @kind", local_dict={"kind": kind})["y_pred"].to_numpy()
+        for kind in ("cal", "cv")
+        for name in result.sources
+    ]
+    rows = [
+        [k + 1, *(f"{value:.1f}" for value in (data.y.iloc[k], *(column[k] for column in columns)))]
+        for k in range(10)
+    ]
+    header = ["Sample", "y", "`good`, seen", "`noise`, seen", "`good`, held out", "`noise`, held out"]
+    return markdown(header, rows)
+
+
+def _simple_error(result: FusionResult, X: dict[str, Any], y: np.ndarray) -> float:
+    """Cross-validate only the final model, which receives predictions of samples already seen."""
+    seen = np.column_stack([result[name].model.predict(X[name]) for name in result.best_combination])
+    folds = make_folds(5, seen, y, REGRESSION, 0)
+    held_out = held_out_predictions(LinearRegression(), seen, y, folds)
+    return float(np.sqrt(np.mean((y - held_out) ** 2)))
+
+
+def oof_weights() -> str:
+    """Weights of the sources and errors in the example of ten samples."""
+    rows = []
+    for oof in (False, True):
+        result, data = _example(oof)
+        X, y = {name: table[:10] for name, table in data.X.items()}, data.y.to_numpy()[:10]
+        simple = error_of(result, "cv") if oof else _simple_error(result, X, y)
+        figures = [*result.weights.iloc[0], simple, error_of(result)]
+        rows.append([f"`oof={oof}`", *(f"{value:.2f}" for value in figures)])
+    alone = result["good"].metrics["RMSE"]
+    rows.append(["`good` alone", "", "", "", f"{alone['cv']:.2f}", f"{alone['pred']:.2f}"])
+    header = [
+        "",
+        "Intercept",
+        "Weight of `good`",
+        "Weight of `noise`",
+        "RMSECV, final model only",
+        "RMSEP, 200 samples",
+    ]
+    return markdown(header, rows)
+
+
+def oof_new_sample() -> str:
+    """Prediction of the first test sample of the example, step by step."""
+    result, data = _example(oof=True)
+    intercept, *weights = result.weights.iloc[0]
+    new = {name: table[10:11] for name, table in data.X.items()}
+    parts = [float(result[name].model.predict(new[name])[0]) for name in result.sources]
+    total = float(result.predict(new)[0])
+    if not np.isclose(total, intercept + np.dot(weights, parts)):
+        raise RuntimeError("The weights do not reproduce the prediction.")
+    signs = ["+" if weight >= 0 else "-" for weight in weights]
+    terms = [f"{s} {abs(w):.3f} × {p:.3f}" for s, w, p in zip(signs, weights, parts, strict=True)]
+    return (
+        "```text\n"
+        f"good predicts  {parts[0]:.3f}\n"
+        f"noise predicts {parts[1]:.3f}\n"
+        f"final model:   {intercept:.3f} {terms[0]} {terms[1]} = {total:.2f}\n"
+        f"actual value:  {data.y.iloc[10]:.2f}\n"
+        "```"
+    )
+
+
+def oof_error() -> str:
+    """Error announced by three validations and error with new samples, average of six datasets."""
+    models = {
+        "PLS": PLSRegressor(),
+        "SVM": SVMRegressor(C=10, preprocessing=AutoScaler()),
+        "RF": RFRegressor(n_estimators=50),
+    }
+    rows = []
+    for name, model in models.items():
+        errors = []
+        for seed in range(6):
+            data = make_multisource_regression(280, sources=3, n_features=60, random_state=seed)
+            cal, y, new, y_new = split(data, 80)
+            results = {}
+            for oof in (False, True):
+                fusion = HighLevelFusion(
+                    source_models=model, oof=oof, tuner=None, combinations=[tuple(cal)], **QUIET
+                )
+                results[oof] = fusion.run(cal, y, new, y_new)
+            line = [_simple_error(results[False], cal, y)]
+            line += [error_of(results[oof], kind) for oof in (False, True) for kind in ("cv", "pred")]
+            errors.append(np.array(line) / y_new.std())
+        rows.append([name, *(float(value) for value in np.mean(errors, axis=0))])
+    header = [
+        "Source models",
+        "`False`: simple RMSECV",
+        "`False`: RMSECV",
+        "`False`: RMSEP",
+        "`True`: RMSECV",
+        "`True`: RMSEP",
+    ]
+    return markdown(header, rows)
+
+
+# ------------------------------------------------------------------------------------ mid level
+def mid_random() -> str:
+    """Target without any relation to the data: scores learned once or within each fold."""
+    once, inside = [], []
+    for seed in range(8):
+        X = make_multisource_regression(80, sources=2, n_features=300, random_state=seed).X
+        y = np.random.RandomState(100 + seed).normal(10, 2, 80)
+        result = MidLevelFusion(**QUIET).run(X, y)
+        inside.append(result.best.metrics.at["cv", "R2"])
+        scores = np.hstack([result[name].model.transform(X[name]) for name in X])
+        folds = make_folds(5, scores, y, REGRESSION, 0)
+        errors = y - held_out_predictions(LinearRegression(), scores, y, folds)
+        once.append(1 - np.sum(errors**2) / np.sum((y - y.mean()) ** 2))
+    labels = {
+        "once, with all samples (incorrect)": once,
+        "again within each fold (this library)": inside,
+    }
+    rows = [
+        [label, *(f"{value:.2f}" for value in (np.mean(values), min(values), max(values)))]
+        for label, values in labels.items()
+    ]
+    return markdown(["The scores are learned", "Mean R2", "Smallest", "Largest"], rows)
+
+
+def mid_axes() -> str:
+    """Correlation between the scores of all samples and those of held-out samples."""
+    n_scores = 6
+    correlations = []
+    for seed in range(8):
+        data = make_multisource_regression(80, sources=1, n_features=100, random_state=seed)
+        X, y = data.X["source_1"].to_numpy(), data.y.to_numpy()
+        complete = PLSRegressor(n_scores).fit(X, y).transform(X)
+        held_out = np.zeros_like(complete)
+        for train, test in make_folds(5, X, y, REGRESSION, 0):
+            held_out[test] = PLSRegressor(n_scores).fit(X[train], y[train]).transform(X[test])
+        pairs = zip(complete.T, held_out.T, strict=True)
+        correlations.append([abs(np.corrcoef(first, second)[0, 1]) for first, second in pairs])
+    row = [f"{value:.2f}" for value in np.median(correlations, axis=0)]
+    return markdown([f"LV{k + 1}" for k in range(n_scores)], [row])
+
+
+# ------------------------------------------------------------------------- choice of the models
+def forms() -> str:
+    """The three forms of ``source_models`` with the same data."""
+    data = make_multisource_regression(
+        n_samples=400, sources=2, n_features=[200, 100], random_state=3
+    )
+    svm = SVMRegressor(preprocessing=AutoScaler())
+    given = {
+        "`PLSRegressor()`": PLSRegressor(),
+        "`SVMRegressor(...)`": svm,
+        "dictionary: SVM and PLS": {"source_1": svm, "source_2": PLSRegressor()},
+        "dictionary: PLS and SVM": {"source_1": PLSRegressor(), "source_2": svm},
+        "list: `[PLS, SVM]`": [PLSRegressor(), svm],
+    }
+    rows, single = [], []
+    for label, models in given.items():
+        result = HighLevelFusion(source_models=models, **QUIET).run(*split(data, 100))
+        used = [entry.metadata["model"].removesuffix("Regressor") for entry in result.sources.values()]
+        rows.append([label, " and ".join(used), error_of(result, "cv"), error_of(result)])
+        single += [
+            tuple(float(entry.metrics.at[kind, "RMSE"]) for kind in ("cv", "pred"))
+            for entry in result.sources.values()
+        ]
+    rows.append(["best source alone", "", *min(single)])
+    return markdown(["`source_models`", "Model of each source", "RMSECV", "RMSEP"], rows)
+
+
+def scaling() -> str:
+    """Effect of autoscaling when the channels have very different scales, average of four datasets."""
+    rows = []
+    for name in ("SVM", "PLS", "RF"):
+        errors: dict[bool, list[float]] = {False: [], True: []}
+        for seed in range(4):
+            data = make_multisource_regression(
+                n_samples=300, sources=1, n_features=40, noise=0.3, random_state=seed
+            )
+            factors = 10 ** np.random.RandomState(seed).uniform(-2, 2, 40)  # From 0.01 to 100.
+            X, y = data.X["source_1"].to_numpy() * factors, data.y.to_numpy()
+            for scaled in errors:
+                steps = AutoScaler() if scaled else None
+                if name == "RF":
+                    forest = RFRegressor(n_estimators=50, max_features=0.3, preprocessing=steps)
+                    result = fit_report(forest, X[:100], y[:100], X[100:], y[100:], random_state=0)
+                else:
+                    kind, search = (SVMRegressor, RandomSearch(25)) if name == "SVM" else (PLSRegressor, None)
+                    tuner = Tuner(kind(preprocessing=steps), search=search, **QUIET)
+                    result = fit_report(tuner, X[:100], y[:100], X[100:], y[100:])
+                errors[scaled].append(result.metrics.at["pred", "RMSE"] / y[100:].std())
+        rows.append([name, float(np.mean(errors[False])), float(np.mean(errors[True]))])
+    return markdown(["Model", "Without autoscaling", "With autoscaling"], rows)
+
+
+def unit() -> str:
+    """Sensitivity of models that are not optimized to the unit of the target."""
+    data = make_multisource_regression(n_samples=300, sources=2, n_features=60, random_state=5)
+    cal, y, new, y_new = split(data, 100)
+    configurations = (
+        (SVMRegressor(), None),
+        (SVMRegressor(), Tuner(search=RandomSearch(30))),
+        (RFRegressor(n_estimators=50), None),
+    )
+    rows = []
+    for factor in (0.01, 1, 100):
+        row: list[Any] = [f"multiplied by {factor}"]
+        for model, tuner in configurations:
+            fusion = LowLevelFusion(model, tuner=tuner, **QUIET)
+            result = fusion.run(cal, factor * y, new, factor * y_new)
+            row.append(error_of(result) / float(factor * y_new.std()))
+        rows.append(row)
+    return markdown(["Unit of y", "SVM, `tuner=None`", "SVM, optimized", "RF, `tuner=None`"], rows)
+
+
+def blocks() -> str:
+    """Scaling of a source of counts with 400 channels and another with 20, average of six datasets."""
+    options = {
+        "`AutoScaler()` (default)": AutoScaler(),
+        "`FrobeniusScaler()`": FrobeniusScaler(),
+        "`None`": None,
+    }
+    rows = []
+    for label, step in options.items():
+        shares, errors = [], []
+        for seed in range(6):
+            data = make_multisource_regression(
+                n_samples=300,
+                sources=2,
+                n_features=[400, 20],
+                kinds=["counts", "spectral"],
+                random_state=seed,
+            )
+            cal, y, new, y_new = split(data, 100)
+            result = LowLevelFusion(fused_preprocessing=step, **QUIET).run(cal, y, new, y_new)
+            model = result.best.model
+            variances = np.asarray(model.fused_matrix(cal)).var(axis=0)
+            second = (model.features["source"] == "source_2").to_numpy()
+            shares.append(100 * variances[second].sum() / variances.sum())
+            errors.append(error_of(result) / y_new.std())
+        share = float(np.mean(shares))
+        rows.append([label, f"{share:.0f} %" if share > 0.5 else "almost 0 %", float(np.mean(errors))])
+    return markdown(["`fused_preprocessing`", "Variance of the source with 20 channels", "RMSEP"], rows)
+
+
+def replicates() -> str:
+    """Errors when the replicates of a sample are in different folds and when they are together."""
+    outcomes: dict[tuple[str, str], list[list[float]]] = {}
+    sample = np.repeat(np.arange(40), 3)
+    options = {
+        "replicates in different folds": 5,
+        "replicates together": PredefinedSplit(sample % 5),
+    }
+    for seed in range(6):
+        data = make_multisource_regression(240, 1, 100, r2_max=0.8, noise=0.3, random_state=seed)
+        X, y = data.X["source_1"].to_numpy(), np.asarray(data.y)
+        rng = np.random.RandomState(seed)
+        repeated = np.repeat(X, 3, axis=0)
+        repeated += 0.1 * X.std(axis=0) * rng.normal(size=repeated.shape)
+        cal = repeated[: sample.size], np.repeat(y[:40], 3)
+        new = repeated[sample.size :], np.repeat(y[40:], 3)
+        for division, cv in options.items():
+            reports = {
+                "PLS": fit_report(Tuner(PLSRegressor(), cv=cv, **QUIET), *cal, *new),
+                "RF": fit_report(RFRegressor(n_estimators=30), *cal, *new, cv=cv, random_state=0),
+            }
+            for name, report in reports.items():
+                error = report.metrics["RMSE"] / y.std()
+                selected = report.best_params.get("n_components", 0)
+                outcomes.setdefault((name, division), []).append([selected, error["cv"], error["pred"]])
+    rows = []
+    for key in sorted(outcomes):
+        selected, *errors = map(float, np.mean(outcomes[key], axis=0))
+        rows.append([*key, f"{selected:.1f}" if selected else "", *errors])
+    return markdown(["Model", "Folds", "Latent variables", "RMSECV", "RMSEP"], rows)
+
+
+def levels() -> str:
+    """The three levels with the default settings, for one dataset."""
+    data = make_multisource_regression(n_samples=300, sources=3, n_features=100, random_state=0)
+    parts = split(data, 100)
+    fusions = (LowLevelFusion, MidLevelFusion, HighLevelFusion)
+    table = compare_levels(*(fusion(**QUIET).run(*parts) for fusion in fusions))
+    rows = [
+        [rank, row.level, row.combination, float(row.RMSE_cv), float(row.RMSE_pred)]
+        for rank, row in zip(table.index, table.itertuples(), strict=True)
+    ]
+    return markdown(["Rank", "Level", "Combination", "RMSECV", "RMSEP"], rows)
+
+
+# ------------------------------------------------------------------------------- elapsed times
+def times() -> str:
+    """Time of all fusions of 4 sources, with 100 samples and one thread."""
+    data = make_multisource_regression(n_samples=100, sources=4, n_features=200, random_state=0)
+    models = {"MLR": MLRRegressor(), "PLS": PLSRegressor(), "SVM": SVMRegressor(), "RF": RFRegressor()}
+    rows = []
+    for name, model in models.items():
+        row: list[Any] = [name]
+        for fusion in (LowLevelFusion, MidLevelFusion, HighLevelFusion):
+            if fusion is LowLevelFusion and name == "MLR":
+                row.append("not possible")  # More variables than samples.
+                continue
+            start = time.perf_counter()
+            fusion(model, **QUIET).run(data.X, data.y)
+            seconds = time.perf_counter() - start
+            row.append(f"{seconds:.0f} s" if seconds < 90 else f"{seconds / 60:.0f} min")
+            print(f"{name}, {fusion.__name__}: {seconds:.1f} s", flush=True)
+        rows.append(row)
+    return markdown(["Final model", "Low", "Mid", "High"], rows)
+
+
+TABLES: dict[str, Callable[[], str]] = {
+    "messages": messages,
+    "summary": summary,
+    "mistakes": mistakes,
+    "oof_table": oof_table,
+    "oof_weights": oof_weights,
+    "oof_new_sample": oof_new_sample,
+    "oof_error": oof_error,
+    "mid_random": mid_random,
+    "mid_axes": mid_axes,
+    "forms": forms,
+    "scaling": scaling,
+    "unit": unit,
+    "blocks": blocks,
+    "replicates": replicates,
+    "levels": levels,
+    "times": times,
+}
+ON_REQUEST = ("times",)
+
+
+def build(name: str) -> tuple[str, str, float]:
+    """Compute one table, without the warnings of the models."""
+    start = time.perf_counter()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        text = TABLES[name]()
+    return name, text, time.perf_counter() - start
+
+
+def write(name: str, text: str) -> int:
+    """Replace a table in the pages and return the number of places in which it was found."""
+    pattern = re.compile(rf"(<!-- table: {name} -->\n).*?(<!-- end of table -->)", flags=re.DOTALL)
+    found = 0
+    for page in DOCS.glob("*.md"):
+        content = page.read_text(encoding="utf-8")
+        updated, count = pattern.subn(lambda match: f"{match[1]}\n{text}\n\n{match[2]}", content)
+        if count:
+            page.write_text(updated, encoding="utf-8", newline="\n")
+            found += count
+    return found
+
+
+def main() -> int:
+    """Run the script from the command line."""
+    parser = argparse.ArgumentParser(description="Generate the tables of the documentation.")
+    parser.add_argument("names", nargs="*", metavar="table", help=f"one or more of: {', '.join(TABLES)}")
+    parser.add_argument("--write", action="store_true", help="update the pages")
+    parser.add_argument("--jobs", type=int, default=4, help="simultaneous tables (default: 4)")
+    options = parser.parse_args()
+    unknown = sorted(set(options.names) - set(TABLES))
+    if unknown:
+        parser.error(f"unknown table: {', '.join(unknown)}. Available: {', '.join(TABLES)}")
+    names = options.names or [name for name in TABLES if name not in ON_REQUEST]
+    missing = []
+    with ProcessPoolExecutor(1 if "times" in names else options.jobs) as pool:
+        for name, text, seconds in pool.map(build, names):
+            print(f"\n{name} ({seconds:.0f} s)\n\n{text}", flush=True)
+            if options.write and not write(name, text):
+                missing.append(name)
+    if missing:
+        print(f"\nThese tables have no place in the pages: {', '.join(missing)}.")
+    return 1 if missing else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
