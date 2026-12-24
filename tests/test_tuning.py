@@ -250,6 +250,21 @@ def test_seed_is_drawn_once_and_recorded(small):
     assert kept.fit(X, y).best_model_.random_state == 9
 
 
+@pytest.mark.parametrize(("model", "search"), [(PLSRegressor(), None), (SVMRegressor(), RandomSearch(2))])
+def test_each_execution_without_a_seed_draws_another_one(model, search, small):
+    """Equal seeds would suggest that the result does not depend on the folds."""
+
+    def executions():
+        np.random.seed(4)  # As in scikit-learn, the global seed makes the program reproducible.
+        return [Tuner(model, search=search, verbose=0).fit(*small) for _ in range(4)]
+
+    fitted = executions()
+    assert len({each.random_state_ for each in fitted}) == 4
+    assert len({each.folds_[0][1].tobytes() for each in fitted}) == 4
+    assert len({each.best_score_ for each in fitted}) == 4
+    assert [each.best_score_ for each in executions()] == [each.best_score_ for each in fitted]
+
+
 @pytest.mark.parametrize(
     "cv", [3, KFold(4), LeaveOneOut(), PredefinedSplit(np.arange(40) % 3)], ids=str
 )

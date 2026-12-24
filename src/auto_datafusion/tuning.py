@@ -22,10 +22,13 @@ What happens during ``fit``
 2. The folds are created once and used by all candidates.
 3. The search space is assembled: default intervals, scaled to the data, replaced by whatever the
    user gave in ``space``.
-4. The strategy evaluates the candidates. Preprocessing is learned again inside every fold.
-5. The winner predicts each calibration sample with a model that has not seen it. These held-out
+4. The settings are verified: fixed values, options and limits of the intervals must be accepted by
+   the model, and the strategy must be able to explore the space. **No model has been fitted up to
+   this point**, so that mistakes are reported at once.
+5. The strategy evaluates the candidates. Preprocessing is learned again inside every fold.
+6. The winner predicts each calibration sample with a model that has not seen it. These held-out
    predictions reproduce ``best_score_`` exactly.
-6. The winner is fitted once more with all calibration samples.
+7. The winner is fitted once more with all calibration samples.
 
 The cross-validation is not nested: the same folds choose the hyperparameters and provide the
 RMSECV of the winner, which is therefore slightly optimistic. The external test set provides the
@@ -61,6 +64,8 @@ Examples
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -81,10 +86,20 @@ from .search import (
     held_out_predictions,
     preserved_random_state,
 )
-from .spaces import Choice, Integer, ResolvedSpace, resolve_space
+from .spaces import Choice, Integer, ResolvedSpace, probe_values, resolve_space
 from .tasks import get_task_profile, make_folds, resolve_seed
 
 __all__ = ["Tuner"]
+
+
+@dataclass(frozen=True)
+class _Preparation:
+    """Everything that is decided before the first fit."""
+
+    problem: SearchProblem
+    strategy: SearchStrategy
+    chain: PreprocessingChain
+    factors: dict[str, float] | None
 
 
 def _model_transforms(tuner: "Tuner") -> bool:
@@ -116,8 +131,8 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         ``y`` and that of ``gamma`` follows the variance of the preprocessed ``X``. Intervals given
         in ``space`` are never modified, and neither are the data.
     random_state : int or None, default=None
-        Seed of the folds, of the search and of models that need one. With ``None``, a seed is drawn
-        and stored in ``random_state_``.
+        Seed of the folds, of the search and of models that need one. With ``None``, each execution
+        draws another seed and stores it in ``random_state_``, so that the result may be reproduced.
     n_jobs : int or None, default=1
         Number of threads; -1 uses all cores. It does not change the result.
     verbose : {0, 1, 2}, default=1
@@ -221,7 +236,31 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         Tuner
             The fitted tuner.
         """
+        return self._fit(X, y)
+
+    def _fit(self, X: Any, y: Any, verify: Callable[[Any], None] | None = None) -> "Tuner":
+        """Prepare, verify and execute the search.
+
+        ``verify`` receives the preprocessing steps fitted to the calibration data. It allows the
+        caller to examine other data, such as a test set, before the first fit.
+        """
         reporter = Reporter(self.verbose, type(self).__name__)
+        # The context below restores the global generators. A seed drawn within it would be the same
+        # in all executions.
+        drawn = resolve_seed(None) if self.random_state is None else self.random_state
+        with reporter.collected_warnings(), preserved_random_state():
+            preparation = self._prepare(X, y, reporter, drawn)
+            if verify is not None:
+                verify(preparation.chain)
+            reporter.info(preparation.strategy.describe(preparation.problem))
+            self._execute(preparation, X, y)
+        return self
+
+    def _prepare(self, X: Any, y: Any, reporter: Reporter, random_state: Any) -> _Preparation:
+        """Validate data and settings and assemble the search, without fitting any model.
+
+        ``random_state`` is the seed given by the user or, in its absence, the one that was drawn.
+        """
         profile = get_task_profile(self.model)
         if not isinstance(self.model, BaseModel):
             raise TypeError(
@@ -235,7 +274,7 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
             )
         criterion = profile.get_criterion(self.criterion)
         features, target = check_X_y(self, X, y, reset=True)
-        seed = resolve_seed(self.random_state)
+        seed = resolve_seed(random_state)
         model = clone(self.model)
         if getattr(model, "random_state", 0) is None:
             model.set_params(random_state=seed)
@@ -244,38 +283,46 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         reporter.info(
             f"{owner} | {profile.name} | {features.shape[0]} samples x {features.shape[1]} features"
         )
-        with reporter.collected_warnings(), preserved_random_state():
-            chain = PreprocessingChain(model.preprocessing)
-            processed = chain.fit_transform(features, target)
-            reporter.info(f"Preprocessing: {' -> '.join(chain.names) or 'none'}")
-            folds = make_folds(self.cv, features, target, profile, seed)
+        folds = make_folds(self.cv, features, target, profile, seed)
+        chain = PreprocessingChain(model.preprocessing)
+        processed = chain.fit_transform(features, target)
+        reporter.info(f"Preprocessing: {' -> '.join(chain.names) or 'none'}")
 
-            factors = self._scale_factors(model, processed, target)
-            space = resolve_space(model, self.space, factors)
-            smallest = min(train.size for train, _ in folds)
-            limits = model._space_limits(smallest, processed.shape[1])
-            space = self._apply_limits(space, limits, reporter)
-            problem = SearchProblem(
-                model=model.set_params(**space.fixed),
-                X=features,
-                y=target,
-                folds=folds,
-                criterion=criterion,
-                space=space,
-                random_state=seed,
-                n_jobs=self.n_jobs,
-                reporter=reporter,
-            )
-            strategy = self._choose_strategy(problem)
-            reporter.info(strategy.describe(problem))
-            outcome = strategy.run(problem)
-            winner = clone(problem.model).set_params(**outcome.best_params)
-            predictions = held_out_predictions(winner, features, target, folds, self.n_jobs)
-            best_model = winner.fit(X, y)
+        factors = self._scale_factors(model, processed, target)
+        space = resolve_space(model, self.space, factors)
+        smallest = min(train.size for train, _ in folds)
+        limits = model._space_limits(smallest, processed.shape[1])
+        space = self._apply_limits(space, limits, reporter)
+        problem = SearchProblem(
+            model=model.set_params(**space.fixed),
+            X=features,
+            y=target,
+            folds=folds,
+            criterion=criterion,
+            space=space,
+            random_state=seed,
+            n_jobs=self.n_jobs,
+            reporter=reporter,
+        )
+        strategy = self._choose_strategy(problem)
+        strategy.validate(problem)
+        _check_values(problem, strategy)
+        return _Preparation(problem, strategy, chain, factors)
+
+    def _execute(self, preparation: _Preparation, X: Any, y: Any) -> None:
+        """Run the search, fit the winner and store the outcome."""
+        problem, strategy = preparation.problem, preparation.strategy
+        space, folds, target = problem.space, problem.folds, problem.y
+        criterion, reporter, factors = problem.criterion, problem.reporter, preparation.factors
+        outcome = strategy.run(problem)
+        winner = clone(problem.model).set_params(**outcome.best_params)
+        predictions = held_out_predictions(winner, problem.X, target, folds, self.n_jobs)
+        best_model = winner.fit(X, y)
 
         self.best_model_ = best_model
         chosen = {**space.fixed, **outcome.best_params}
-        self.best_params_ = {name: chosen[name] for name in model.parameter_kinds if name in chosen}
+        order = best_model.parameter_kinds
+        self.best_params_ = {name: chosen[name] for name in order if name in chosen}
         self.cv_predictions_ = predictions
         self.best_score_ = float(criterion.evaluate(target, predictions))
         self.search_history_ = outcome.history
@@ -285,7 +332,7 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         self.space_ = space
         self.space_scale_ = factors or {}
         self.folds_ = folds
-        self.random_state_ = seed
+        self.random_state_ = problem.random_state
 
         if self.stop_reason_ != "completed":
             reporter.info(f"Search ended early: {self.stop_reason_}")
@@ -293,7 +340,6 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
             f"Best: {format_params(self.best_params_)} | {criterion.label} {self.best_score_:.4g}"
         )
         reporter.info(f"Refitted on all calibration samples. Done in {reporter.elapsed}")
-        return self
 
     def predict(self, X: Any) -> np.ndarray:
         """Predict with the best model.
@@ -475,3 +521,28 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         message += " Use search=GridSearch() or search=None to silence this warning."
         problem.reporter.warn(message)
         return GridSearch()
+
+
+def _check_values(problem: SearchProblem, strategy: SearchStrategy) -> None:
+    """Verify, without fitting, that the model accepts the values that may be tried.
+
+    One hyperparameter is examined at a time, while the others keep a value of the space. The rules
+    are those of scikit-learn, which states the values accepted.
+    """
+    enumerated = isinstance(strategy, GridSearch)
+    values = {
+        name: dimension.to_list() if enumerated else probe_values(dimension)
+        for name, dimension in problem.space.dimensions.items()
+    }
+    owner = type(problem.model).__name__
+    reference = {name: options[0] for name, options in values.items()}
+    for name, options in values.items():
+        for value in options:
+            candidate = clone(problem.model).set_params(**{**reference, name: value})
+            try:
+                candidate._check_hyperparameters()
+            except (ValueError, TypeError) as error:
+                raise ValueError(
+                    f"The search space of {owner} contains values that cannot be used, so no "
+                    f"model was fitted. {error}"
+                ) from error

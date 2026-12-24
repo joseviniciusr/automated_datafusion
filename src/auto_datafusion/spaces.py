@@ -101,6 +101,7 @@ __all__ = [
     "External",
     "ResolvedSpace",
     "resolve_space",
+    "probe_values",
 ]
 
 # Parameters of the models that are not hyperparameters.
@@ -587,6 +588,48 @@ def resolve_space(
         )
     order = list(model.parameter_kinds)
     return ResolvedSpace(_sorted_by(order, dimensions), _sorted_by(order, fixed))
+
+
+def probe_values(dimension: Any) -> list[Any]:
+    """Return values that show whether the model accepts a dimension.
+
+    Parameters
+    ----------
+    dimension : Real, Integer, Choice or External
+        Dimension of a resolved space.
+
+    Returns
+    -------
+    list
+        All options of a list, the limits of an interval of integers, or two values next to the
+        limits of a continuous interval. The limits themselves are not used in the last case,
+        because an interval such as ``(0, 100)`` is legitimate for a parameter that must be
+        positive: the value 0 is never drawn. A SciPy distribution provides one value.
+
+    Examples
+    --------
+    >>> from auto_datafusion.spaces import Choice, Integer, probe_values
+    >>> probe_values(Integer(2, 9)), probe_values(Choice(("rbf", "linear")))
+    ([2, 9], ['rbf', 'linear'])
+    """
+    value = dimension.value if isinstance(dimension, External) else dimension
+    if isinstance(value, Choice):
+        return list(value.options)
+    if isinstance(value, genetic_space.Categorical):
+        return list(value.choices)
+    if isinstance(value, Integer):
+        return [value.low, value.high]
+    if isinstance(value, genetic_space.Integer):
+        return [value.lower, value.upper]
+    if isinstance(value, Real):
+        low, high = value.low, value.high
+    elif isinstance(value, genetic_space.Continuous):
+        low, high = value.lower, value.upper
+    else:
+        drawn = value.rvs(random_state=0)
+        return [drawn.item() if isinstance(drawn, np.generic) else drawn]
+    margin = 1e-9 * (high - low)
+    return [low + margin, high - margin]
 
 
 def _spaced(low: float, high: float, points: int, log: bool) -> list[float]:

@@ -183,6 +183,16 @@ class BaseModel(BaseEstimator):
         """Name the hyperparameters that have no effect when combined with the others."""
         return ()
 
+    def _check_hyperparameters(self) -> None:
+        """Verify the hyperparameters with the rules of scikit-learn, without fitting."""
+        try:
+            estimator = self._make_estimator()
+        except Exception:
+            return  # The fit itself reports estimators that cannot be created.
+        verify = getattr(estimator, "_validate_params", None)
+        if verify is not None:
+            verify()
+
     def _process(self, X: Any) -> np.ndarray:
         """Validate and preprocess new data."""
         check_is_fitted(self, "estimator_")

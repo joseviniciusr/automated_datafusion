@@ -13,6 +13,7 @@ from auto_datafusion.spaces import (
     External,
     Integer,
     Real,
+    probe_values,
     resolve_space,
 )
 
@@ -206,3 +207,13 @@ def test_grid_of_the_values_given_by_the_user():
 def test_interval_without_a_default_number_of_points_cannot_be_enumerated():
     with pytest.raises(ValueError, match="GridSearch cannot search 'tol'.*list of values"):
         grid({"tol": (1e-4, 1e-2, "log")})
+
+
+def test_probe_values_stay_inside_continuous_intervals():
+    low, high = probe_values(Real(0, 100))
+    assert 0 < low < 1e-3 and 99.9 < high < 100
+    assert probe_values(External(randint(2, 5)))[0] in (2, 3, 4)
+    assert probe_values(External(genetic.Integer(2, 4))) == [2, 4]
+    assert probe_values(External(genetic.Categorical(["a", "b"]))) == ["a", "b"]
+    low, high = probe_values(External(genetic.Continuous(1, 3)))
+    assert 1 < low < high < 3

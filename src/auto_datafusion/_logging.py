@@ -36,21 +36,30 @@ from __future__ import annotations
 import contextlib
 import io
 import logging
+import re
 import sys
 import time
 import warnings
 from collections import Counter
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 from sklearn.exceptions import FitFailedWarning
 
-__all__ = ["LOGGER_NAME", "Reporter", "filter_genetic_output"]
+__all__ = ["LOGGER_NAME", "PACKAGE_FOLDER", "Reporter", "filter_genetic_output"]
 
 LOGGER_NAME = "auto_datafusion"
 
+# Warnings point to the line of the user, never to a line of the package.
+PACKAGE_FOLDER = (str(Path(__file__).parent),)
+
 # Beginnings of the sentences printed by sklearn-genetic-opt.
 _GENETIC_SENTENCES = ("INFO:", "sklearn-genetic-opt closed prematurely")
+
+
+# End of the warnings that were issued more than once.
+_OCCURRENCES = re.compile(r" \(issued (\d+) times during the search\)$")
 
 
 class _DirectHandler(logging.Handler):
@@ -113,19 +122,25 @@ class Reporter:
 
         Warnings are issued at the end, once each, with the number of occurrences. The filters of
         the user apply normally at that moment. When an error occurs, they are discarded, since the
-        error already explains the problem.
+        error already explains the problem. Contexts may be nested, in which case the numbers of
+        occurrences are added.
         """
         with warnings.catch_warnings(record=True) as recorded:
             warnings.simplefilter("always")
             yield
-        counts = Counter((item.category, str(item.message)) for item in recorded)
+        counts: Counter[tuple[type[Warning], str]] = Counter()
+        for item in recorded:
+            message, occurrences = str(item.message), 1
+            if inner := _OCCURRENCES.search(message):  # Already merged by a context within this one.
+                message, occurrences = message[: inner.start()], int(inner[1])
+            counts[item.category, message] += occurrences
         for (category, message), count in counts.items():
             if issubclass(category, FitFailedWarning):
                 continue  # Failures of candidates are reported by the search itself.
             if count > 1:
                 message += f" (issued {count} times during the search)"
-            # Level 4 is the line of the user that called ``fit``.
-            warnings.warn(message, category, stacklevel=4)
+            # Level 3 is the first line outside the package and outside ``contextlib``.
+            warnings.warn(message, category, stacklevel=3, skip_file_prefixes=PACKAGE_FOLDER)
 
     @property
     def elapsed(self) -> str:

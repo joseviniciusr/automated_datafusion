@@ -15,7 +15,8 @@ Strategy                  Principle                                  Recommended
 Position in the architecture
 ----------------------------
 The :class:`~auto_datafusion.tuning.Tuner` prepares a :class:`SearchProblem` (data, folds,
-criterion and space), calls ``strategy.run(problem)`` and receives a :class:`SearchOutcome`.
+criterion and space), calls ``strategy.validate(problem)`` to verify the settings before any fit,
+then ``strategy.run(problem)``, and receives a :class:`SearchOutcome`.
 Strategies do not refit the winner and do not know the test set.
 
 How candidates are compared
@@ -34,8 +35,8 @@ fold. An error is raised only when all candidates fail.
 
 Adding another strategy
 -----------------------
-Create a subclass of :class:`SearchStrategy` and implement ``describe`` and ``run``. The function
-``evaluate_candidates`` performs the cross-validation of any list of candidates.
+Create a subclass of :class:`SearchStrategy` and implement ``validate``, ``describe`` and ``run``.
+The function ``evaluate_candidates`` performs the cross-validation of any list of candidates.
 
 Examples
 --------
@@ -194,6 +195,28 @@ class SearchStrategy(BaseEstimator):
     True
     """
 
+    def validate(self, problem: SearchProblem) -> None:
+        """Verify the settings before any model is fitted.
+
+        The tuner calls this method first, so that a mistake is reported immediately, not after a
+        long search.
+
+        Parameters
+        ----------
+        problem : SearchProblem
+            Problem to be solved.
+
+        Returns
+        -------
+        None
+            Nothing is returned when the settings are valid.
+
+        Raises
+        ------
+        ValueError
+            If a setting is invalid or if the search space is not compatible with the strategy.
+        """
+
     def describe(self, problem: SearchProblem) -> str:
         """Summarize the work to be done, for the progress messages.
 
@@ -264,6 +287,22 @@ class RandomSearch(SearchStrategy):
     def __init__(self, n_iter: int = 60):
         self.n_iter = n_iter
 
+    def validate(self, problem: SearchProblem) -> None:
+        """Verify the number of candidates and the search space.
+
+        Parameters
+        ----------
+        problem : SearchProblem
+            Problem to be solved.
+
+        Returns
+        -------
+        None
+            Nothing is returned when the settings are valid.
+        """
+        _check_count("n_iter", self.n_iter, 1)
+        problem.space.convert("to_scipy", "RandomSearch")
+
     def describe(self, problem: SearchProblem) -> str:
         """Summarize the work to be done, for the progress messages.
 
@@ -292,7 +331,6 @@ class RandomSearch(SearchStrategy):
         SearchOutcome
             Winner and history.
         """
-        _check_count("n_iter", self.n_iter, 1)
         distributions = problem.space.convert("to_scipy", "RandomSearch")
         sampler = ParameterSampler(distributions, self.n_iter, random_state=problem.random_state)
         return self._run_list(problem, [_to_python(params) for params in sampler])
@@ -357,6 +395,27 @@ class GridSearch(SearchStrategy):
     def __init__(self, one_standard_error: bool = False):
         self.one_standard_error = one_standard_error
 
+    def validate(self, problem: SearchProblem) -> None:
+        """Verify the search space and the option ``one_standard_error``.
+
+        Parameters
+        ----------
+        problem : SearchProblem
+            Problem to be solved.
+
+        Returns
+        -------
+        None
+            Nothing is returned when the settings are valid.
+        """
+        problem.space.convert("to_list", "GridSearch")
+        if self.one_standard_error and not problem.model.exhaustive_search_only:
+            raise ValueError(
+                "one_standard_error requires a model with a single integer hyperparameter, such "
+                f"as PLSRegressor. {type(problem.model).__name__} has no unique order of "
+                "complexity."
+            )
+
     def describe(self, problem: SearchProblem) -> str:
         """Summarize the work to be done, for the progress messages.
 
@@ -397,12 +456,6 @@ class GridSearch(SearchStrategy):
             Winner and history.
         """
         if not problem.model.exhaustive_search_only:
-            if self.one_standard_error:
-                raise ValueError(
-                    "one_standard_error requires a model with a single integer hyperparameter, "
-                    f"such as PLSRegressor. {type(problem.model).__name__} has no unique order "
-                    "of complexity."
-                )
             return self._run_list(problem, _grid_candidates(problem))
 
         (name, options), = problem.space.convert("to_list", "GridSearch").items()
@@ -498,6 +551,23 @@ class GeneticSearch(SearchStrategy):
         self.callbacks = callbacks
         self.ga_options = ga_options
 
+    def validate(self, problem: SearchProblem) -> None:
+        """Verify the settings, the callbacks and the search space.
+
+        Parameters
+        ----------
+        problem : SearchProblem
+            Problem to be solved.
+
+        Returns
+        -------
+        None
+            Nothing is returned when the settings are valid.
+        """
+        self._library_options()
+        self._callback_list()
+        problem.space.convert("to_genetic", "GeneticSearch")
+
     def describe(self, problem: SearchProblem) -> str:
         """Summarize the work to be done, for the progress messages.
 
@@ -545,14 +615,8 @@ class GeneticSearch(SearchStrategy):
             verbose=False,
             **options,
         )
-        if self.callbacks is None:
-            callbacks = []
-        elif isinstance(self.callbacks, (list, tuple)):
-            callbacks = list(self.callbacks)
-        else:
-            callbacks = [self.callbacks]
         # The monitor comes first so that it sees every generation.
-        callbacks.insert(0, monitor)
+        callbacks = [monitor, *self._callback_list()]
         with _propagated_interruption():
             try:
                 with filter_genetic_output(), joblib.parallel_config(backend="threading"):
@@ -585,11 +649,26 @@ class GeneticSearch(SearchStrategy):
             reason = "completed"
         return SearchOutcome(candidates[position], history, reason, optimizer)
 
+    def _callback_list(self) -> list[Any]:
+        """Return the callbacks as a list, refusing objects of other types."""
+        given = self.callbacks
+        callbacks = list(given) if isinstance(given, (list, tuple)) else [given]
+        if given is None:
+            return []
+        for callback in callbacks:
+            if not isinstance(callback, BaseCallback):
+                raise TypeError(
+                    "callbacks must be objects of sklearn_genetic.callbacks, such as "
+                    f"ConsecutiveStopping(...), got {callback!r}."
+                )
+        return callbacks
+
     def _library_options(self) -> dict[str, Any]:
         """Validate the settings and merge them with ``ga_options``."""
         _check_count("population_size", self.population_size, 2)
         _check_count("generations", self.generations, 1)
         _check_count("patience", self.patience, 1)
+        _check_count("tournament_size", self.tournament_size, 1)
         if not (np.isfinite(self.min_delta) and self.min_delta >= 0):
             raise ValueError(f"min_delta must be a non-negative number, got {self.min_delta!r}.")
         options = {name: getattr(self, name) for name in _SET_IN_STRATEGY}
@@ -604,6 +683,7 @@ class GeneticSearch(SearchStrategy):
             if not schedule:
                 _refuse_reserved(name, accepted)
             options[name] = value
+        _check_probabilities(options["crossover_probability"], options["mutation_probability"])
         return options
 
 
@@ -624,6 +704,21 @@ def _refuse_reserved(name: str, accepted: list[str]) -> None:
     else:
         return
     raise ValueError(f"{name!r} cannot be used in ga_options: {hint}".rstrip(".") + ".")
+
+
+def _check_probabilities(crossover: Any, mutation: Any) -> None:
+    """Refuse impossible probabilities; schedules are verified by the library."""
+    numbers = {"crossover_probability": crossover, "mutation_probability": mutation}
+    numbers = {name: value for name, value in numbers.items() if not isinstance(value, BaseAdapter)}
+    for name, value in numbers.items():
+        valid = isinstance(value, (int, float, np.number)) and not isinstance(value, bool)
+        if not (valid and 0 <= value <= 1):
+            raise ValueError(f"{name} must be a number from 0 to 1 or a schedule, got {value!r}.")
+    if len(numbers) == 2 and crossover + mutation > 1:
+        raise ValueError(
+            "The sum of crossover_probability and mutation_probability must be at most 1, got "
+            f"{crossover} + {mutation}."
+        )
 
 
 def _grid_candidates(problem: SearchProblem) -> list[dict[str, Any]]:
