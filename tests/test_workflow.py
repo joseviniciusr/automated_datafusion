@@ -11,7 +11,11 @@ from auto_datafusion import (
     MSC,
     SNV,
     AutoScaler,
+    FrobeniusScaler,
     GeneticSearch,
+    HighLevelFusion,
+    LowLevelFusion,
+    MidLevelFusion,
     PLSRegressor,
     PoissonScaler,
     RandomSearch,
@@ -78,6 +82,36 @@ def test_results_remain_equal_to_the_recorded_ones(case, request):
     for name, value in recorded[case]["best_params"].items():
         expected = pytest.approx(value, rel=1e-6) if isinstance(value, float) else value
         assert current["best_params"][name] == expected
+
+
+FUSIONS = {
+    "low": LowLevelFusion(preprocessing={"source_1": SNV()}, fused_preprocessing=FrobeniusScaler()),
+    "mid": MidLevelFusion(preprocessing=AutoScaler()),
+    "mid-svm": MidLevelFusion(
+        SVMRegressor(), tuner=Tuner(search=RandomSearch(3), space={"SVMRegressor": {"kernel": "rbf"}})
+    ),
+    "high": HighLevelFusion(source_models=[PLSRegressor(), RFRegressor(n_estimators=10)], tuner=None),
+    "high-refit": HighLevelFusion(oof=False),
+}
+
+
+@pytest.mark.parametrize("case", FUSIONS)
+def test_fusions_remain_equal_to_the_recorded_ones(case, linear, request):
+    """The same protection for the three levels of fusion."""
+    X = {name: table.iloc[:, ::5] for name, table in linear.X.items()}
+    cal, new = ({name: table[rows] for name, table in X.items()} for rows in (slice(90), slice(90, None)))
+    fusion = FUSIONS[case].set_params(random_state=0, verbose=0)
+    result = fusion.run(cal, linear.y[:90], new, linear.y[90:])
+    table = result.ranking.set_index("combination")[["RMSE_cal", "RMSE_cv", "RMSE_pred"]]
+    current = table.sort_index().to_dict(orient="index")
+    path = GOLDEN.with_name("reference_fusions.json")
+    recorded = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if request.config.getoption("--update-golden"):
+        recorded[case] = current
+        path.write_text(json.dumps(recorded, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    assert set(current) == set(recorded[case]) and len(current) == 7
+    for combination, values in recorded[case].items():
+        assert current[combination] == pytest.approx(values, rel=1e-4)
 
 
 def test_informative_and_noise_sources_are_distinguished(linear):

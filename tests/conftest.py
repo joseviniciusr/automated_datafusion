@@ -6,6 +6,7 @@ import pkgutil
 import re
 
 import numpy as np
+import pandas as pd
 import pytest
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
@@ -13,7 +14,7 @@ from sklearn.linear_model import LinearRegression
 from sklearn.svm import SVR
 
 import auto_datafusion
-from auto_datafusion import load_recipe
+from auto_datafusion import Tuner, load_recipe
 
 
 def pytest_addoption(parser):
@@ -34,6 +35,35 @@ def small():
     X = rng.normal(size=(40, 6)) + 5
     y = 3 * X[:, 0] - 2 * X[:, 1] + X[:, 2] + 0.3 * rng.normal(size=40) + 20
     return X, y
+
+
+@pytest.fixture(scope="session")
+def sources():
+    """Three small sources, 50 calibration and 20 test samples, with numeric channels and labels.
+
+    Sources ``a`` and ``b`` hold different parts of the information and very different units; ``c``
+    is noise.
+    """
+    rng = np.random.RandomState(7)
+    latent = rng.normal(size=(70, 3))
+    blocks = {
+        "a": 1000 + 300 * (latent[:, [0]] @ rng.normal(size=(1, 8)) + 0.4 * rng.normal(size=(70, 8))),
+        "b": 2 + 0.01 * (latent[:, 1:] @ rng.normal(size=(2, 6)) + 0.4 * rng.normal(size=(70, 6))),
+        "c": 5 + rng.normal(size=(70, 5)),
+    }
+    index = [f"s{k:02d}" for k in rng.permutation(70)]
+    X = {
+        name: pd.DataFrame(values, index=index, columns=np.round(1 + 0.02 * np.arange(values.shape[1]), 2))
+        for name, values in blocks.items()
+    }
+    y = pd.Series(50 + 4 * latent[:, 0] + 3 * latent[:, 1] + rng.normal(size=70), index=index)
+    cal, new = slice(None, 50), slice(50, None)
+    return (
+        {name: table[cal] for name, table in X.items()},
+        y[cal],
+        {name: table[new] for name, table in X.items()},
+        y[new],
+    )
 
 
 @pytest.fixture(scope="session")
@@ -58,6 +88,20 @@ def readable():
 
     assert {"_Record", "SourceStage", "check_X"} <= unknown
     return verify
+
+
+@pytest.fixture
+def searches(monkeypatch):
+    """List that receives the tuner of every optimization executed during the test."""
+    executed = []
+    original = Tuner._execute
+
+    def recorded(self, preparation, X, y):
+        executed.append(self)
+        return original(self, preparation, X, y)
+
+    monkeypatch.setattr(Tuner, "_execute", recorded)
+    return executed
 
 
 @pytest.fixture
