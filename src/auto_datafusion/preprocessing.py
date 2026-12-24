@@ -790,6 +790,7 @@ def as_steps(preprocessing: Any) -> list[Any]:
 
 def _step_name(step: Any) -> str:
     """Return a readable name; wrapped functions are shown by the name of the function."""
+    step = getattr(step, "step", step)  # Step that a fusion applies to each source separately.
     function = getattr(step, "func", None)
     return getattr(function, "__name__", None) or type(step).__name__
 

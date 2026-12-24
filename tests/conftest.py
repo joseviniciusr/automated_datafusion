@@ -56,7 +56,7 @@ def readable():
         assert not pattern.findall(str(message)), message
         assert "HistGradientBoosting" not in str(message), message  # Advice of scikit-learn.
 
-    assert {"SearchProblem", "check_X"} <= unknown
+    assert {"_Record", "SourceStage", "check_X"} <= unknown
     return verify
 
 

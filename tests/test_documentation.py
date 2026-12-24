@@ -40,7 +40,11 @@ def _public_objects():
 
 
 OBJECTS = dict(_public_objects())
-INTERNAL = ("._logging.", "._validation.")
+
+
+def _is_internal(name):
+    """Tell whether a module or object belongs to a module whose name starts with an underscore."""
+    return any(part.startswith("_") for part in name.split("."))
 
 
 def _section(docstring, title):
@@ -72,7 +76,7 @@ def test_docstrings_match_the_signatures(name):
     item = OBJECTS[name]
     docstring = inspect.getdoc(item) or ""
     assert docstring, "missing docstring"
-    if any(part in name for part in INTERNAL):
+    if _is_internal(name):
         return
     if inspect.isclass(item):
         signature = [] if item.__init__ is object.__init__ else inspect.signature(item).parameters
@@ -86,7 +90,9 @@ def test_docstrings_match_the_signatures(name):
         assert _section(docstring, "Returns") or _section(docstring, "Yields") or (
             "preserved_random_state" in name
         )
-    is_method = name.count(".") - PACKAGE.count(".") > (3 if ".models." in name else 2)
+    is_method = name.count(".") - PACKAGE.count(".") > (
+        3 if ".models." in name or ".fusion." in name else 2
+    )
     if not is_method and "preserved_random_state" not in name:
         assert _section(docstring, "Examples"), "missing example"
 
