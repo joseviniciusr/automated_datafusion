@@ -50,6 +50,7 @@ from __future__ import annotations
 import contextlib
 import difflib
 import inspect
+import math
 import random
 import signal
 import threading
@@ -274,6 +275,9 @@ class RandomSearch(SearchStrategy):
     result is identical to that of :class:`sklearn.model_selection.RandomizedSearchCV` with the
     same seed, folds and criterion.
 
+    When ``space`` contains only lists with fewer combinations than ``n_iter``, all of them are evaluated
+    once.
+
     With 60 independent candidates, the probability that at least one of them belongs to the best
     5 % of the space is ``1 - 0.95**60 = 95 %``.
 
@@ -316,7 +320,11 @@ class RandomSearch(SearchStrategy):
         str
             One line of text.
         """
-        return _describe_list(self, self.n_iter, problem)
+        possible = _possible_combinations(problem)
+        text = _describe_list(self, min(self.n_iter, possible or self.n_iter), problem)
+        if possible and possible < self.n_iter:
+            text += f" | all {possible} combinations of the space, fewer than n_iter={self.n_iter}"
+        return text
 
     def run(self, problem: SearchProblem) -> SearchOutcome:
         """Draw and evaluate the candidates.
@@ -332,7 +340,8 @@ class RandomSearch(SearchStrategy):
             Winner and history.
         """
         distributions = problem.space.convert("to_scipy", "RandomSearch")
-        sampler = ParameterSampler(distributions, self.n_iter, random_state=problem.random_state)
+        count = min(self.n_iter, _possible_combinations(problem) or self.n_iter)
+        sampler = ParameterSampler(distributions, count, random_state=problem.random_state)
         return self._run_list(problem, [_to_python(params) for params in sampler])
 
 
@@ -719,6 +728,14 @@ def _check_probabilities(crossover: Any, mutation: Any) -> None:
             "The sum of crossover_probability and mutation_probability must be at most 1, got "
             f"{crossover} + {mutation}."
         )
+
+
+def _possible_combinations(problem: SearchProblem) -> int | None:
+    """Count the combinations of a space made of lists; ``None`` if it contains intervals."""
+    options = problem.space.convert("to_scipy", "RandomSearch").values()
+    if not all(isinstance(values, list) for values in options):
+        return None
+    return math.prod(map(len, options))
 
 
 def _grid_candidates(problem: SearchProblem) -> list[dict[str, Any]]:
