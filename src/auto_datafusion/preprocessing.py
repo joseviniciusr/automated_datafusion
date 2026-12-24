@@ -94,7 +94,9 @@ Examples
 
 from __future__ import annotations
 
+import functools
 import inspect
+import re
 from typing import Any, ClassVar
 
 import numpy as np
@@ -114,11 +116,17 @@ __all__ = [
     "MSC",
     "SNV",
     "PreprocessingChain",
+    "changed_arguments",
+    "describe_step",
+    "describe_value",
 ]
 
 # A mean (or a slope) smaller than this fraction of the magnitude of the data is the
 # residue of a cancellation in floating-point arithmetic, not information.
 _CANCELLATION = 1e-9
+
+# Sequences of numbers with more elements than this are summarized in the descriptions.
+_LONG = 6
 
 
 class _XTransformer(OneToOneFeatureMixin, TransformerMixin, BaseEstimator):
@@ -655,6 +663,11 @@ class PreprocessingChain(TransformerMixin, BaseEstimator):
         """Names of the steps, in the order of execution."""
         return [_step_name(step) for step in as_steps(self.steps)]
 
+    @property
+    def descriptions(self) -> list[str]:
+        """Names of the steps with the arguments that differ from the default ones."""
+        return [describe_step(step) for step in as_steps(self.steps)]
+
     def fit(self, X: Any, y: Any = None) -> "PreprocessingChain":
         """Fit every step to the output of the preceding one.
 
@@ -786,6 +799,125 @@ def as_steps(preprocessing: Any) -> list[Any]:
                 "sklearn.preprocessing.FunctionTransformer."
             )
     return steps
+
+
+def describe_step(step: Any) -> str:
+    """Write a step, or another object of scikit-learn, with the arguments that define it.
+
+    Two steps with different arguments, such as two windows of a Savitzky-Golay filter, receive
+    different descriptions. Arguments equal to the default ones are omitted.
+
+    Parameters
+    ----------
+    step : object
+        Transformer, model or any object with ``get_params``. For a function wrapped with
+        :class:`sklearn.preprocessing.FunctionTransformer`, the function itself is described.
+
+    Returns
+    -------
+    str
+        Text such as ``"AutoScaler(ddof=0)"``.
+
+    Examples
+    --------
+    >>> from scipy.signal import savgol_filter
+    >>> from sklearn.preprocessing import FunctionTransformer
+    >>> from auto_datafusion.preprocessing import SNV, describe_step
+    >>> smoothing = FunctionTransformer(savgol_filter, kw_args={"window_length": 11, "polyorder": 2})
+    >>> describe_step(smoothing), describe_step(SNV())
+    ('savgol_filter(window_length=11, polyorder=2)', 'SNV()')
+    """
+    step = getattr(step, "step", step)  # Step that a fusion applies to each source separately.
+    if callable(getattr(step, "func", None)):
+        arguments = dict(getattr(step, "kw_args", None) or {})
+        return _describe_call(describe_value(step.func), arguments)
+    return _describe_call(type(step).__name__, changed_arguments(step))
+
+
+def changed_arguments(item: Any) -> dict[str, Any]:
+    """Return the arguments of an object of scikit-learn that differ from the default ones.
+
+    Parameters
+    ----------
+    item : object
+        Object with ``get_params``. For any other object, the result is empty.
+
+    Returns
+    -------
+    dict
+        Arguments, in the order of the constructor.
+
+    Examples
+    --------
+    >>> from auto_datafusion.preprocessing import AutoScaler, changed_arguments
+    >>> changed_arguments(AutoScaler()), changed_arguments(AutoScaler(ddof=0))
+    ({}, {'ddof': 0})
+    """
+    if not hasattr(item, "get_params"):
+        return {}
+    values = item.get_params(deep=False)
+    signature = inspect.signature(type(item).__init__).parameters
+    return {
+        name: values[name]
+        for name, parameter in signature.items()
+        if name in values and describe_value(values[name]) != describe_value(parameter.default)
+    }
+
+
+def describe_value(value: Any) -> str:
+    """Write an argument in one line, without addresses of the memory of the computer.
+
+    Parameters
+    ----------
+    value : object
+        Argument of a step, of a model or of a fusion.
+
+    Returns
+    -------
+    str
+        Readable text. Long sequences of numbers are summarized by their size and limits.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from auto_datafusion.preprocessing import describe_value
+    >>> describe_value({"xrf": np.diff, "nir": None})
+    "{'xrf': diff, 'nir': None}"
+    >>> describe_value(np.arange(60.0))
+    '<60 values from 0 to 59>'
+    """
+    if isinstance(value, dict):
+        content = (f"{key!r}: {describe_value(item)}" for key, item in value.items())
+        return "{" + ", ".join(content) + "}"
+    if isinstance(value, np.ndarray) and value.ndim == 0:
+        return describe_value(value.item())
+    if isinstance(value, (list, tuple, np.ndarray)) and len(value) > _LONG:
+        numbers = np.asarray(value) if np.ndim(value) else np.empty(0)
+        if numbers.dtype.kind in "iuf":
+            shape = " x ".join(map(str, numbers.shape))
+            return f"<{shape} values from {np.min(numbers):.6g} to {np.max(numbers):.6g}>"
+    if isinstance(value, (list, np.ndarray)):
+        return "[" + ", ".join(map(describe_value, value)) + "]"
+    if type(value) is tuple:
+        return "(" + ", ".join(map(describe_value, value)) + ("," * (len(value) == 1)) + ")"
+    if isinstance(value, functools.partial):
+        name = describe_value(value.func)
+        positional = list(map(describe_value, value.args))
+        named = [f"{key}={describe_value(item)}" for key, item in value.keywords.items()]
+        return f"{name}({', '.join([*positional, *named])})"
+    if hasattr(value, "get_params") and not inspect.isclass(value):
+        return describe_step(value)
+    if callable(value) and hasattr(value, "__name__"):
+        return value.__name__
+    if isinstance(value, np.generic):
+        value = value.item()
+    text = " ".join(repr(value).split())
+    return type(value).__name__ if re.search(r" at 0x[0-9A-Fa-f]+", text) else text
+
+
+def _describe_call(name: str, arguments: dict[str, Any]) -> str:
+    """Write a name followed by its arguments."""
+    return f"{name}({', '.join(f'{key}={describe_value(item)}' for key, item in arguments.items())})"
 
 
 def _step_name(step: Any) -> str:

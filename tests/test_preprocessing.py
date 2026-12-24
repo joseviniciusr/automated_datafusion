@@ -1,5 +1,7 @@
 """Preprocessing: numerical correctness, propagation to new data and order of the steps."""
 
+import functools
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -18,6 +20,8 @@ from auto_datafusion.preprocessing import (
     PoissonScaler,
     PreprocessingChain,
     as_steps,
+    describe_step,
+    describe_value,
 )
 
 ALL = [
@@ -358,3 +362,50 @@ def test_configuration_mistakes_are_explained():
         as_steps(np.log)
     with pytest.raises(TypeError, match="fit and transform"):
         as_steps("snv")
+
+
+# ------------------------------------------------------------------------------ descriptions
+def halve(X):
+    """Function given by the user."""
+    return X / 2
+
+
+@pytest.mark.parametrize(
+    "step, expected",
+    [
+        (AutoScaler(), "AutoScaler()"),
+        (AutoScaler(ddof=0), "AutoScaler(ddof=0)"),
+        (ParetoScaler(center=False, ddof=0), "ParetoScaler(center=False, ddof=0)"),
+        (StandardScaler(with_std=False), "StandardScaler(with_std=False)"),
+        (FunctionTransformer(halve), "halve()"),
+        (FunctionTransformer(np.log1p), "log1p()"),
+        (
+            FunctionTransformer(savgol_filter, kw_args={"window_length": 11, "deriv": 1}),
+            "savgol_filter(window_length=11, deriv=1)",
+        ),
+        (
+            FunctionTransformer(functools.partial(savgol_filter, polyorder=2)),
+            "savgol_filter(polyorder=2)()",
+        ),
+        (MSC(reference=np.linspace(1, 3, 60)), "MSC(reference=<60 values from 1 to 3>)"),
+        (MSC(reference=[1.0, 2.5]), "MSC(reference=[1.0, 2.5])"),
+    ],
+    ids=lambda value: value if isinstance(value, str) else type(value).__name__,
+)
+def test_description_of_a_step(step, expected):
+    assert describe_step(step) == expected
+    assert PreprocessingChain([step, SNV()]).descriptions == [expected, "SNV()"]
+
+
+def test_descriptions_never_contain_addresses():
+    class Custom:
+        """Object without a representation of its own."""
+
+    values = [Custom(), halve, lambda X: X, {"a": [Custom(), AutoScaler()], "b": (1, None)}, Custom]
+    texts = [describe_value(value) for value in values]
+    assert not [text for text in texts if "0x" in text]
+    assert texts[:2] == ["Custom", "halve"] and texts[3:] == [
+        "{'a': [Custom, AutoScaler()], 'b': (1, None)}",
+        "Custom",
+    ]
+    assert describe_value(np.float64(0.5)) == "0.5" and describe_value((1,)) == "(1,)"
