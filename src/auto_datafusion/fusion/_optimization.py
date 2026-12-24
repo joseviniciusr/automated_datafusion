@@ -8,14 +8,19 @@ receives the ``tuner`` argument of a fusion and builds, for each model, an indep
 
 Rules
 -----
-==================  ==============================  ===========================================
-Model               With a tuner                    With ``tuner=None``
-==================  ==============================  ===========================================
-PLSRegressor        exhaustive search, always       the same exhaustive search
-SVMRegressor        strategy requested by the user  values of the constructor
-RFRegressor         strategy requested by the user  values of the constructor
-MLRRegressor        nothing to be optimized         nothing to be optimized
-==================  ==============================  ===========================================
+The tuner states whether the models are optimized, and its space states what is optimized. The rule is
+the same for all of them, and is applied to each model class separately:
+
+======================================  =======================================================
+Entry of the class in ``space``         What is optimized
+======================================  =======================================================
+absent                                  the default intervals
+``{"C": (1, 100, "log")}``              only what the entry contains
+``{"C": 10}`` or ``{}``                 nothing: the other values are those of the constructor
+======================================  =======================================================
+
+With ``tuner=None``, nothing is optimized. PLS differs only in the strategy: all numbers of latent
+variables are tried, whatever the ``search`` of the tuner. ``MLRRegressor`` has no hyperparameters.
 
 The rules follow the attributes ``parameter_kinds`` and ``exhaustive_search_only`` of the models,
 not their names, so that they also apply to models added later.
@@ -24,17 +29,26 @@ not their names, so that they also apply to models added later.
 from __future__ import annotations
 
 import inspect
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 from sklearn.base import clone
 
 from .. import models as package_models
 from .._logging import format_params
-from ..models.base import BaseModel
+from ..models.base import BaseModel, describe_model
 from ..search import GeneticSearch, GridSearch, RandomSearch, SearchStrategy
-from ..spaces import Choice, resolve_space
+from ..spaces import (
+    Choice,
+    ResolvedSpace,
+    describe_use,
+    ignored_values,
+    resolve_space,
+    unit_dependent_values,
+    unit_warning,
+)
 from ..tasks import REGRESSION, Folds
 from ..tuning import Tuner
 from ._checks import Problems, is_off, suggestion
@@ -171,62 +185,111 @@ class SharedTuner:
                 problems.add(f"{name} has no hyperparameters. Remove it from the space of the tuner.")
 
     def notices(self, models: Mapping[str, Sequence[BaseModel]]) -> tuple[list[str], list[str]]:
-        """Return the messages and the warnings that explain what is not going to be used."""
+        """Return the messages and the warnings that explain what is optimized and what is not."""
         messages, warnings = [], []
-        unique: dict[str, BaseModel] = {}
-        for argument, group in models.items():
-            for model in group:
-                unique[type(model).__name__] = model
-                ignored = self._ignored_values(model)
-                if ignored and model.exhaustive_search_only:
-                    warnings.append(
-                        f"{format_params(ignored)} set in {type(model).__name__} ({argument}) is "
-                        "ignored: in data fusion this number is always selected by "
-                        "cross-validation. To change the interval, use "
-                        f"tuner=Tuner(space={{{type(model).__name__!r}: "
-                        f"{{{next(iter(ignored))!r}: (1, 10)}}}})."
-                    )
-                elif ignored:
-                    warnings.append(
-                        f"The values {ignored} set in {type(model).__name__} ({argument}) are "
-                        "ignored, because the tuner optimizes these hyperparameters. To keep them "
-                        f"fixed, use tuner=Tuner(space={{{type(model).__name__!r}: {ignored}}})."
-                    )
-        searched = [m for m in unique.values() if m.parameter_kinds and not m.exhaustive_search_only]
-        exhaustive = [name for name, m in unique.items() if m.exhaustive_search_only]
+        every = [(argument, model) for argument, group in models.items() for model in group]
+        with_parameters = [(argument, model) for argument, model in every if model.parameter_kinds]
+        by_default: dict[str, dict[str, Any]] = {}
+        for argument, model in with_parameters:
+            warnings += self._warnings_of(model, argument)
+            values = unit_dependent_values(model, self._space_of(model))
+            by_default.setdefault(type(model).__name__, {}).update(values)
+        warnings += [unit_warning(owner, values) for owner, values in by_default.items() if values]
+        warnings += self._numbers_by_default(with_parameters)
+        tuned = [model for _, model in with_parameters if self.is_searched(model)]
+        fixed = [model for _, model in with_parameters if not self.is_searched(model)]
+        for model in tuned:
+            messages.append(f"{type(model).__name__}: {describe_use(model, self._resolved(model))}")
+        if fixed:
+            listed = dict.fromkeys(describe_model(self._effective(model)) for model in fixed)
+            reason = "" if self.active else " (tuner turned off)"
+            messages.append(f"Not optimized{reason}: {'; '.join(listed)}")
+
+        searched = _class_names(model for model in tuned if not model.exhaustive_search_only)
+        exhaustive = _class_names(model for model in tuned if model.exhaustive_search_only)
         search = self.tuner.search
-        if self.active and exhaustive and isinstance(search, (RandomSearch, GeneticSearch)):
+        if exhaustive and isinstance(search, (RandomSearch, GeneticSearch)):
             requested, names = type(search).__name__, ", ".join(exhaustive)
             if searched:
                 messages.append(
                     f"{names}: all numbers of latent variables are tried; {requested} applies to "
-                    f"{', '.join(type(model).__name__ for model in searched)}"
+                    f"{', '.join(searched)}"
                 )
             else:
                 warnings.append(
                     f"{requested} has no effect in this fusion, since {names} always tries all "
-                    "numbers of latent variables and no other model has hyperparameters."
+                    "numbers of latent variables and no other model is optimized."
                 )
-        if not self.active and searched:
-            messages.append(
-                "Not optimized (tuner turned off): "
-                + "; ".join(self._describe_values(model) for model in searched)
-            )
-        absent = [name for name in (self.tuner.space or {}) if name not in unique]
+        present = _class_names(model for _, model in every)
+        absent = [name for name in (self.tuner.space or {}) if name not in present]
         if absent:
             warnings.append(
                 f"The space of the tuner mentions {', '.join(absent)}, which is not used in this "
-                f"fusion. Models of this fusion: {', '.join(unique)}."
+                f"fusion. Models of this fusion: {', '.join(present)}."
             )
-        return messages, list(dict.fromkeys(warnings))
+        return list(dict.fromkeys(messages)), list(dict.fromkeys(warnings))
+
+    def _warnings_of(self, model: BaseModel, argument: str) -> list[str]:
+        """Return the warnings about the values that one model is going to use."""
+        owner, given = type(model).__name__, self._space_of(model)
+        if not self.active:
+            return []
+        if given is None:
+            ignored = ignored_values(model)
+            if not ignored:
+                return []
+            text = (
+                f"{format_params(ignored)} set in {owner} ({argument}) will be ignored, because the "
+                "tuner optimizes all hyperparameters of the default space of a model absent from its "
+                f"space. To optimize nothing in {owner}, use tuner=Tuner(space={{{owner!r}: {{}}}})."
+            )
+            if not model.exhaustive_search_only:
+                added = "".join(f", {name!r}: {value!r}" for name, value in ignored.items())
+                text += (
+                    f" To keep only the value given, use {{{owner!r}: "
+                    f"{{**{owner}.default_space(){added}}}}}."
+                )
+            return [text]
+        remaining = set(model.default_space()) - set(given)
+        if given and remaining and not self.is_searched(model):
+            added = "".join(f", {name!r}: {value!r}" for name, value in given.items())
+            return [
+                f"{owner} will not be optimized, because its space contains only fixed values. "
+                f"To optimize the others, use {{{owner!r}: {{**{owner}.default_space(){added}}}}}."
+            ]
+        return []
+
+    def _numbers_by_default(self, models: Iterable[tuple[str, BaseModel]]) -> list[str]:
+        """Warn about numbers of latent variables that neither the tuner nor the user chose.
+
+        A single number different from the default one shows that the user is aware of the choice.
+        """
+        groups: dict[type, list[tuple[str, BaseModel]]] = {}
+        for argument, model in models:
+            fixed = model.exhaustive_search_only and not self.is_searched(model)
+            if fixed and not self._space_of(model):
+                groups.setdefault(type(model), []).append((argument, model))
+        found = []
+        for kind, members in groups.items():
+            standard = kind()._reported_parameters()
+            if all(model._reported_parameters() == standard for _, model in members):
+                arguments = ", ".join(dict.fromkeys(argument for argument, _ in members))
+                reason = "its space is empty" if self.active else "the tuner is turned off"
+                found.append(
+                    f"{kind.__name__} ({arguments}) is going to use {format_params(standard)}, the "
+                    f"default of the library, because {reason}. Give the number suitable for the data, "
+                    f"e.g. {kind.__name__}(4), or let the tuner choose it."
+                )
+        return found
 
     def check_strategy(self, models: Mapping[str, Sequence[BaseModel]], problems: Problems) -> None:
         """Verify options of the strategy that depend on the models present."""
         group = [model for models_ in models.values() for model in models_]
-        if self._one_standard_error and not any(model.exhaustive_search_only for model in group):
+        applicable = any(m.exhaustive_search_only and self.is_searched(m) for m in group)
+        if self._one_standard_error and not applicable:
             problems.add(
-                "GridSearch(one_standard_error=True) applies only to PLSRegressor, which is not "
-                "used in this fusion."
+                "GridSearch(one_standard_error=True) applies only to the number of latent variables of "
+                "PLSRegressor, which is not optimized in this fusion."
             )
 
     # ------------------------------------------------------------------------------ application
@@ -236,17 +299,19 @@ class SharedTuner:
         ``n_columns`` is the number of columns that the model receives. It limits the number of
         latent variables of PLS.
         """
-        exhaustive = model.exhaustive_search_only
-        if not self._is_searched(model):
+        if not (self.active and model.parameter_kinds):
             return clone(model)
-        plain = self.without_ignored_values(model)
-        given = self._space_of(model)
+        plain, given = self.without_ignored_values(model), self._space_of(model)
         resolved = resolve_space(plain, given, None, allow_fixed=True)
-        if exhaustive:
-            given = self._exhaustive_space(plain, given, resolved, settings, n_columns)
+        if not resolved.dimensions:
+            self._check_fixed(plain, resolved.fixed, settings, n_columns)
+            return plain.set_params(**resolved.fixed)
+        if given is not None:
+            # Written explicitly, so that the warning about them is issued once and not per source.
+            given = {**given, **unit_dependent_values(plain, given)}
+        if model.exhaustive_search_only:
+            given = self._possible_space(plain, given, resolved, settings, n_columns)
             search: Any = GridSearch(one_standard_error=self._one_standard_error)
-        elif not resolved.dimensions:
-            return plain.set_params(**resolved.fixed)  # The user fixed all hyperparameters.
         elif isinstance(self.tuner.search, GridSearch):
             search = GridSearch()
         else:
@@ -254,7 +319,7 @@ class SharedTuner:
         return Tuner(
             plain,
             search=search,
-            space=given or None,
+            space=given,
             criterion=self.criterion,
             cv=FixedFolds(settings.folds),
             scale_space_to_data=self.tuner.scale_space_to_data,
@@ -262,6 +327,15 @@ class SharedTuner:
             n_jobs=settings.n_jobs,
             verbose=2 if settings.verbose == 2 else 0,
         )
+
+    def is_searched(self, model: BaseModel) -> bool:
+        """Tell whether any hyperparameter of a model is subject to a search."""
+        if not (self.active and model.parameter_kinds):
+            return False
+        try:
+            return bool(self._resolved(model).dimensions)
+        except (ValueError, TypeError):
+            return True  # The mistake in the space is reported by the verification of the model.
 
     def limits(
         self,
@@ -273,55 +347,91 @@ class SharedTuner:
         reduced: dict[str, list[str]] = {}
         for source, models in candidates.items():
             for model in models:
-                given = self._space_of(model) if model.exhaustive_search_only else {}
+                if not (model.exhaustive_search_only and self._space_of(model)):
+                    continue
                 possible = model._space_limits(settings.smallest_fold, widths[source])
-                for name in given:
+                for name, dimension in self._resolved(model).dimensions.items():
                     limit = possible.get(name)
-                    space = resolve_space(self.without_ignored_values(model), given, None)
-                    if limit is not None and max(space.dimensions[name].to_list()) > limit:
+                    if limit is not None and max(dimension.to_list()) > limit:
                         reduced.setdefault(name, []).append(f"{limit} for {source}")
         return [
             f"{name} is limited by the size of the data to {', '.join(dict.fromkeys(limits))}"
             for name, limits in reduced.items()
         ]
 
-    def smallest_value(self, model: BaseModel) -> int:
-        """Return the smallest number of latent variables that the search may select."""
+    def smallest_value(self, model: BaseModel, settings: Settings, n_columns: int) -> int:
+        """Return the smallest number of latent variables that a model may have.
+
+        An impossible number is replaced, since the verification of the source reports it.
+        """
         if not model.exhaustive_search_only:
             return 1
-        plain, given = self.without_ignored_values(model), self._space_of(model)
-        space = resolve_space(plain, given, None, allow_fixed=True)
-        return min((min(dimension.to_list()) for dimension in space.dimensions.values()), default=1)
+        (name,) = model.parameter_kinds
+        if self.is_searched(model):
+            number = min(self._resolved(model).dimensions[name].to_list())
+        else:
+            number = getattr(self._effective(model), name)
+        if not isinstance(number, (int, np.integer)):
+            return 1
+        limits = model._space_limits(settings.smallest_fold, n_columns)
+        return max(1, min(number, limits.get(name, number)))
 
     def without_ignored_values(self, model: BaseModel) -> BaseModel:
-        """Return a copy in which the values that are going to be searched are the default ones."""
+        """Return a copy in which the values replaced by the tuner are the default ones."""
+        if not self.active:
+            return clone(model)
         standard, given = type(model)().get_params(deep=False), self._space_of(model)
-        searched = [name for name in model.default_space() if name not in given]
-        if not self._is_searched(model):
-            searched = []
-        return clone(model).set_params(**{name: standard[name] for name in searched})
+        replaced = model.default_space() if given is None and model.parameter_kinds else given
+        names = [name for name in (replaced or ()) if name in model.parameter_kinds]
+        return clone(model).set_params(**{name: standard[name] for name in names})
 
-    def _exhaustive_space(
-        self, model: Any, given: dict, resolved: Any, settings: Settings, n_columns: int | None
-    ) -> dict[str, Any]:
-        """Restrict the interval given by the user to what the model accepts."""
+    def _resolved(self, model: BaseModel) -> ResolvedSpace:
+        """Return what is searched and what is fixed in a model, before the limits of the data."""
+        plain, given = self.without_ignored_values(model), self._space_of(model)
+        return resolve_space(plain, given, None, allow_fixed=True)
+
+    def _effective(self, model: BaseModel) -> BaseModel:
+        """Return a model that is not searched with the values that it is going to use."""
+        if not self.active:
+            return clone(model)
+        return self.without_ignored_values(model).set_params(**self._resolved(model).fixed)
+
+    def _check_fixed(
+        self, model: BaseModel, fixed: dict[str, Any], settings: Settings, n_columns: int | None
+    ) -> None:
+        """Refuse a value fixed for all models of a class that one of them cannot have."""
+        if n_columns is None:
+            return
         owner = type(model).__name__
-        for name, value in given.items():
-            dimension = resolved.dimensions.get(name)
-            options = [] if dimension is None else dimension.to_list()
-            if len(set(options)) < 2:
+        for name, limit in model._space_limits(settings.smallest_fold, n_columns).items():
+            number = fixed.get(name)
+            if isinstance(number, (int, np.integer)) and number > limit:
                 raise ValueError(
-                    f"space[{owner!r}][{name!r}] = {value!r} leaves nothing to be chosen. In data "
-                    "fusion, this number is always selected by cross-validation. Give an interval "
-                    "such as (1, 10), or a list with at least 2 options."
+                    f"space[{owner!r}][{name!r}] = {fixed[name]!r} is used by every {owner} of the "
+                    f"fusion, but this one receives {n_columns} columns and accepts at most {limit}. "
+                    f"To use different numbers, give each model its own, e.g. {owner}({limit}), and "
+                    f"use tuner=Tuner(space={{{owner!r}: {{}}}})."
                 )
-            if n_columns is None:
-                continue
-            limit = model._space_limits(settings.smallest_fold, n_columns).get(name)
+
+    def _possible_space(
+        self,
+        model: Any,
+        given: dict[str, Any] | None,
+        resolved: ResolvedSpace,
+        settings: Settings,
+        n_columns: int | None,
+    ) -> dict[str, Any] | None:
+        """Restrict the interval given by the user to what the model accepts."""
+        if given is None or n_columns is None:
+            return given
+        owner = type(model).__name__
+        limits = model._space_limits(settings.smallest_fold, n_columns)
+        for name, dimension in resolved.dimensions.items():
+            options, limit = dimension.to_list(), limits.get(name)
             allowed = [option for option in options if limit is None or option <= limit]
             if not allowed:
                 raise ValueError(
-                    f"space[{owner!r}][{name!r}] = {value!r}: the model receives {n_columns} "
+                    f"space[{owner!r}][{name!r}] = {given[name]!r}: the model receives {n_columns} "
                     f"columns here and accepts at most {limit} latent variables. Start the interval "
                     f"at 1, e.g. (1, {max(options)})."
                 )
@@ -329,34 +439,18 @@ class SharedTuner:
                 return {**given, name: Choice(tuple(allowed))}
         return given
 
-    def _space_of(self, model: BaseModel) -> dict[str, Any]:
-        """Return what the user gave for the class of the model."""
+    def _space_of(self, model: BaseModel) -> dict[str, Any] | None:
+        """Return what the user gave for the class of the model; ``None`` if it is not mentioned."""
         space = self.tuner.space if self.active else None
-        return dict((space or {}).get(type(model).__name__, {}))
-
-    def _is_searched(self, model: BaseModel) -> bool:
-        """Tell whether the hyperparameters of a model are subject to a search."""
-        return bool(model.parameter_kinds) and (self.active or model.exhaustive_search_only)
-
-    def _ignored_values(self, model: BaseModel) -> dict[str, Any]:
-        """Return the values set in the constructor that the search is going to replace."""
-        if not self._is_searched(model):
-            return {}
-        given = self._space_of(model)
-        current, standard = model.get_params(deep=False), type(model)().get_params(deep=False)
-        return {
-            name: current[name]
-            for name in model.default_space()
-            if name not in given and current[name] != standard[name]
-        }
-
-    @staticmethod
-    def _describe_values(model: BaseModel) -> str:
-        """Write a model with the values of its main hyperparameters."""
-        values = {name: getattr(model, name) for name in model.default_space()}
-        return f"{type(model).__name__}({format_params(values)})"
+        entry = space.get(type(model).__name__) if isinstance(space, Mapping) else None
+        return None if entry is None else dict(entry)
 
     @property
     def _one_standard_error(self) -> bool:
         """Whether the simplest model within one standard error was requested."""
         return self.active and bool(getattr(self.tuner.search, "one_standard_error", False))
+
+
+def _class_names(models: Iterable[BaseModel]) -> list[str]:
+    """Return the names of the classes, without repetitions."""
+    return list(dict.fromkeys(type(model).__name__ for model in models))

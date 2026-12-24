@@ -133,14 +133,15 @@ These are the messages of the example above:
 [LowLevelFusion] 3 sources | 100 calibration and 30 test samples | 5 folds | seed 0
 [LowLevelFusion] All checks passed
 [LowLevelFusion] 4 combinations | optimizations: 3 (sources) + 4 (combinations) = 7
+[LowLevelFusion] PLSRegressor: optimized: n_components
 [LowLevelFusion] Source 1/3 xrf: PLSRegressor(n_components=1) | RMSECV 2.224 | RMSEP 1.84 | 0.1s
 [LowLevelFusion] Source 2/3 nir: PLSRegressor(n_components=1) | RMSECV 2.487 | RMSEP 2.108 | 0.1s
 [LowLevelFusion] Source 3/3 vis: PLSRegressor(n_components=2) | RMSECV 2.439 | RMSEP 2.295 | 0.1s
-[LowLevelFusion] Combination 1/4 xrf+nir: PLSRegressor(n_components=2) | RMSECV 1.792 | RMSEP 1.346 | 0.2s
-[LowLevelFusion] Combination 2/4 xrf+vis: PLSRegressor(n_components=1) | RMSECV 1.925 | RMSEP 1.616 | 0.2s
+[LowLevelFusion] Combination 1/4 xrf+nir: PLSRegressor(n_components=2) | RMSECV 1.792 | RMSEP 1.346 | 0.1s
+[LowLevelFusion] Combination 2/4 xrf+vis: PLSRegressor(n_components=1) | RMSECV 1.925 | RMSEP 1.616 | 0.1s
 [LowLevelFusion] Combination 3/4 nir+vis: PLSRegressor(n_components=3) | RMSECV 2.045 | RMSEP 1.686 | 0.1s
-[LowLevelFusion] Combination 4/4 xrf+nir+vis: PLSRegressor(n_components=6) | RMSECV 0.9941 | RMSEP 1.109 | 0.2s
-[LowLevelFusion] Best fusion: xrf+nir+vis | RMSECV 0.9941 | done in 1.1s
+[LowLevelFusion] Combination 4/4 xrf+nir+vis: PLSRegressor(n_components=6) | RMSECV 0.9941 | RMSEP 1.109 | 0.1s
+[LowLevelFusion] Best fusion: xrf+nir+vis | RMSECV 0.9941 | done in 1.0s
 ```
 
 <!-- end of table -->
@@ -168,7 +169,7 @@ Its errors are only reported, so that the performance with new samples can be ju
 | `preprocessing` | `None` | `None` | `None` | no steps | no steps |
 | `fused_preprocessing` | `AutoScaler()` | `AutoScaler()` | `AutoScaler()` | no steps | no steps |
 | `oof` | | | `True` | error | predictions of samples already seen |
-| `tuner` | `Tuner()` | `Tuner()` | `Tuner()` | no optimization, except in PLS | no optimization, except in PLS |
+| `tuner` | `Tuner()` | `Tuner()` | `Tuner()` | no optimization | no optimization |
 | `combinations` | `'all'` | `'all'` | `'all'` | error | error |
 | `cv` | `5` | `5` | `5` | error | error |
 | `random_state` | `None` | `None` | `None` | a seed is drawn and recorded | error |
@@ -181,7 +182,7 @@ The model fitted to the fused matrix: `PLSRegressor`, `SVMRegressor`, `RFRegress
 
 - It is always **one** model. To compare two final models, run two fusions.
 - Values that are not optimized, such as `RFRegressor(n_estimators=300)`, are respected.
-- Values that the tuner optimizes, such as `C`, are ignored, with a warning. To fix them, use
+- Values that the tuner optimizes, such as `C`, are ignored, with a warning. What is optimized is stated in
   [`space`](#search-space-of-several-models).
 - It cannot have `preprocessing` of its own, because this is the role of `fused_preprocessing`.
 - `MLRRegressor` needs fewer columns than samples, which is unusual at the low level.
@@ -319,7 +320,7 @@ so that each model ends up with its own hyperparameters:
 | `Tuner()`, the default | random search | exhaustive, 1 to 10 latent variables | nothing to optimize |
 | `Tuner(search=GeneticSearch())` | genetic algorithm | exhaustive, 1 to 10 latent variables | nothing to optimize |
 | `Tuner(search=GridSearch())` | [default grid](tuning.md#default-grid) | exhaustive, 1 to 10 latent variables | nothing to optimize |
-| `None` or `False` | values of the constructor | exhaustive, 1 to 10 latent variables | nothing to optimize |
+| `None` or `False` | values of the constructor | number of the constructor | nothing to optimize |
 
 ### Worked cases
 
@@ -373,14 +374,17 @@ case_c = HighLevelFusion(source_models=candidates, tuner=genetic, **settings).ru
 print(case_c.source_selection[["source", "model", "RMSE_cv", "selected"]])    # 4 rows, 2 of them selected
 ```
 
-**Case D: case A with `tuner=None`.** The SVM and the RF use the values of their constructors. The PLS still selects the
-number of latent variables.
+**Case D: only some models are optimized.** An empty entry in `space` turns the search off for that model, which then uses the
+values of its constructor. Here, only the PLS is optimized:
 
 ```python
-case_d = HighLevelFusion(model=RFRegressor(), source_models=models, tuner=None, **settings).run(two, y_cal)
+fixed = {"xrf": SVMRegressor(C=20, epsilon=0.2, preprocessing=AutoScaler()), "nir": PLSRegressor()}
+only_pls = Tuner(space={"SVMRegressor": {}, "RFRegressor": {}})
+case_d = HighLevelFusion(model=RFRegressor(), source_models=fixed, tuner=only_pls, **settings).run(two, y_cal)
 
-print(case_d["xrf"].best_params)           # {}: nothing was optimized
-print(case_d["nir"].best_params)           # {'n_components': ...}
+print(case_d["xrf"].best_params)               # {}: nothing was optimized
+print(case_d["xrf"].metadata["parameters"])    # C=20, epsilon=0.2 and all other values
+print(case_d["nir"].best_params)               # {'n_components': ...}
 ```
 
 ### How each setting spreads
@@ -403,29 +407,43 @@ In a fusion, `space` has one entry per model, because `C` has no meaning for PLS
 ```python
 tuner = Tuner(
     space={
-        "SVMRegressor": {"C": (0.1, 100, "log"), "kernel": "rbf"},
+        "SVMRegressor": {"C": (0.1, 100, "log"), "epsilon": (0.01, 1, "log")},
         "PLSRegressor": {"n_components": (1, 8)},
     }
 )
 ```
 
-- The notation inside each entry is [the usual one](tuning.md#search-space): interval, list of options or fixed value.
-- Models and hyperparameters that are not mentioned use their default intervals.
-- An entry applies to that model in all places. If SVM is used in a source and as the final model, both follow it.
-- If all hyperparameters of a model are fixed, it is not optimized. A single tuner can thus optimize the RF and keep the
-  SVM as it is.
+[The rule](tuning.md#search-space) is that of an individual model, applied to each class:
+
+| Entry of the model in `space` | What is optimized | Other hyperparameters |
+|---|---|---|
+| absent | the [default space](tuning.md#default-space) | values of the model |
+| `{"C": (0.1, 100, "log")}` | only `C` | values of the model |
+| `{"C": 10}` | nothing | `C=10`; the others, values of the model |
+| `{}` | nothing | values of the model |
+
+- The notation inside each entry is [the usual one](tuning.md#notation): interval, list of options or fixed value.
+- To change one item and keep the others: `{"SVMRegressor": {**SVMRegressor.default_space(), "kernel": "rbf"}}`.
+- An entry applies to that model in all places. If SVM is used in a source and as the final model, both follow it. Values that
+  differ from source to source belong to the constructors: with `{}`, `{"xrf": SVMRegressor(C=10), "nir": SVMRegressor(C=50)}`
+  uses 10 and 50.
 - The entry of a model that is not used causes a warning, not an error, so that the same tuner serves the three levels.
 
-### The rule of PLS
+### Latent variables of PLS
 
-**The number of latent variables is always chosen by an exhaustive search from 1 to 10**, even with `tuner=None`. Trying
-all values is fast and cannot miss the best one.
+PLS follows the same rule. The only difference is the strategy: whenever PLS is optimized, **all** numbers of latent variables
+are tried, whatever the `search` of the tuner, because this is fast and cannot miss the best one.
 
-- If there are fewer than 10 columns, the limit decreases by itself. A final PLS that joins 2 predictions tries 1 and 2.
-- Only `space` changes the interval: `(1, 20)` or `[2, 4, 6]`. A single value is an error, as there would be nothing to
-  choose.
-- `PLSRegressor(n_components=4)` does not fix the number in a fusion: the value is ignored, with a warning. Outside a
-  fusion, `PLSRegressor(n_components=4).fit(X, y)` uses 4, as expected.
+| `tuner` | Latent variables |
+|---|---|
+| `Tuner()` | from 1 to 10; a value such as `PLSRegressor(4)` is ignored, with a warning |
+| `Tuner(space={"PLSRegressor": {"n_components": (1, 20)}})` | from 1 to 20; a list such as `[2, 4, 6]` is also accepted |
+| `Tuner(space={"PLSRegressor": {"n_components": 4}})` | 4 in all PLS models, the final one included |
+| `Tuner(space={"PLSRegressor": {}})` or `None` | the number of each model: 4 with `PLSRegressor(4)` |
+
+- If there are fewer than 10 columns, the default limit decreases by itself. A final PLS that joins 2 predictions tries 1 and 2.
+- **A fixed number is never reduced.** If a model receives fewer columns, an error is raised before training.
+- `PLSRegressor()` without a number and without a search uses 2, the default of the library, with a warning.
 - `GridSearch(one_standard_error=True)` applies to all PLS models of the fusion.
 
 ### How many optimizations
@@ -442,7 +460,7 @@ Each source is optimized **once** and used in all combinations. For 4 sources, a
 | High level, list of 3 models, then MLR | 12 | 0 | 12 | the best model of each source and 11 MLR |
 | High level, list of 3 models, then SVM | 12 | 11 | 23 | the best model of each source and 11 SVM |
 
-With `tuner=None`, only the optimizations of PLS remain. At the mid level, the number of latent variables of the sources
+With `tuner=None`, there are no optimizations. At the mid level, the number of latent variables of the sources
 is not searched again in the combinations.
 
 An optimization of PLS takes 5 fits, one per fold. The default random search takes 300 for SVM (60 candidates) and 150
@@ -452,7 +470,8 @@ for RF (30 candidates).
 
 | Model | Used with `tuner=None` |
 |---|---|
-| `PLSRegressor()` | best number of latent variables from 1 to 10 |
+| `PLSRegressor(4)` | 4 latent variables |
+| `PLSRegressor()` | 2 latent variables, with a warning |
 | `SVMRegressor()` | `kernel="rbf"`, `C=1`, `epsilon=0.1`, `gamma="scale"` |
 | `SVMRegressor(C=10, kernel="linear")` | the values given |
 | `RFRegressor()` | 100 trees, all variables in each split, unlimited depth |
@@ -490,7 +509,8 @@ The initial messages show the fixed values in use:
 | Candidates that were tried | `result["xrf"].search_history` | `result["xrf", "nir"].search_history` |
 | Strategy and reason for stopping | `result["xrf"].metadata` | `result["xrf", "nir"].metadata` |
 
-Without optimization, `best_params` is empty and `search_history` is `None`.
+`best_params` contains only what was selected by a search; without optimization, it is empty and `search_history` is `None`. All
+values in use, optimized or not, are in `metadata["parameters"]`.
 
 ## Verifications before training
 

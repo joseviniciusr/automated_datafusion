@@ -137,6 +137,18 @@ wider = MidLevelFusion(tuner=Tuner(space={"PLSRegressor": {"n_components": (1, 1
 print(wider.run(X_cal, y_cal).n_components)
 ```
 
+To use numbers that you already know, turn the search off for PLS with an empty entry. Each source then uses the number of its
+own model:
+
+```python
+known = MidLevelFusion(
+    extractor={"xrf": PLSRegressor(4), "nir": PLSRegressor(3)},
+    tuner=Tuner(space={"PLSRegressor": {}}),
+    **settings,
+)
+print(known.run(X_cal, y_cal).n_components)         # {'xrf': 4, 'nir': 3}
+```
+
 ## Interpretation
 
 ```python

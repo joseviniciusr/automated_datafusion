@@ -131,7 +131,8 @@ class ModelResult(SavedResult):
     model : BaseModel
         Final model, fitted with all calibration samples.
     best_params : dict
-        Selected hyperparameters; empty for models that were not tuned.
+        Hyperparameters selected by the tuner, without those that were fixed or have no effect; empty
+        for models that were not tuned. All values are found in ``metadata["parameters"]``.
     search_history : pandas.DataFrame or None
         Candidates evaluated by the tuner.
     metadata : dict

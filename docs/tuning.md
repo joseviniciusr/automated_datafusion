@@ -12,7 +12,7 @@ X, y = data.X["source_2"], data.y
 tuner = Tuner(
     SVMRegressor(preprocessing=AutoScaler()),
     search=RandomSearch(n_iter=20),
-    space={"kernel": "rbf", "C": (0.1, 100, "log")},
+    space={**SVMRegressor.default_space(), "kernel": "rbf"},      # fixed kernel; C, epsilon and gamma are optimized
     criterion="rmsecv",
     cv=5,
     random_state=0,
@@ -44,6 +44,32 @@ within one standard error of the minimum.
 
 ## Search space
 
+**The tuner decides whether a model is optimized; `space` decides what is optimized.**
+
+| `space` | What is optimized | Other hyperparameters |
+|---|---|---|
+| omitted | the [default space](#default-space) | values of the model |
+| `{"epsilon": (0.01, 1, "log")}` | only `epsilon` | values of the model |
+| `{"epsilon": (0.01, 1, "log"), "C": 10}` | only `epsilon` | `C=10`; the others, values of the model |
+| `{**SVMRegressor.default_space(), "kernel": "rbf"}` | the default space, except the kernel | `kernel="rbf"`; the others, values of the model |
+
+"Values of the model" are those of the constructor, such as `SVMRegressor(C=10)`, and, if none was given, the default of
+the library. The initial message states what is going to happen:
+
+```text
+[Tuner] Optimized: epsilon | fixed: kernel=rbf, C=10, gamma=scale
+```
+
+Three situations deserve attention:
+
+- **Without `space`, a value of the constructor that belongs to the default space is ignored**, with a warning that shows how
+  to keep it.
+- **`C` and `epsilon` depend on the unit of `y`.** If one of them appears neither in a manual `space` nor in the constructor, the
+  default of the library is used and a warning is issued.
+- **A space without anything to optimize is an error**, since a model with fixed values does not need a tuner.
+
+### Notation
+
 | Notation | Meaning |
 |---|---|
 | `(0.1, 100, "log")` | interval on a logarithmic scale |
@@ -51,7 +77,10 @@ within one standard error of the minimum.
 | `["rbf", "linear"]` | list of options |
 | `0.1` | fixed value |
 
-Hyperparameters that are not mentioned use the default interval:
+Distributions of SciPy are accepted by `RandomSearch`, and dimensions of `sklearn_genetic.space` by
+`GeneticSearch`.
+
+### Default space
 
 | Model | Default space |
 |---|---|
@@ -59,11 +88,8 @@ Hyperparameters that are not mentioned use the default interval:
 | SVM | `kernel` rbf or linear; `C` 0.1 to 100 × std(y); `epsilon` 0.01 to 0.5 × std(y); `gamma` 0.01 to 10 × 1/(p·Var(X)) |
 | RF | `max_features` 0.05 to 0.5; `min_samples_leaf` 1 to 10; `max_depth` None, 4, 8 or 12 |
 
-A value set in the constructor of the model does **not** remove the hyperparameter from the search. To fix it,
-include it in `space`. A warning reminds you when this happens.
-
-Distributions of SciPy are accepted by `RandomSearch`, and dimensions of `sklearn_genetic.space` by
-`GeneticSearch`.
+`SVMRegressor.default_space()` returns these intervals as a dictionary, which can be modified. `gamma` is not searched when the
+kernel is linear, because it has no effect.
 
 ### Intervals proportional to the data
 
@@ -75,7 +101,8 @@ negligible for a target that varies by hundreds and excessive for one that varie
 - `1 / (p Var(X))`, computed from the preprocessed `X` with `p` variables, for `gamma`.
 
 If the standard deviation of `y` is 20, the default interval of `C` becomes 2 to 2000. The data are not
-modified, and intervals given by you are used literally. The factors are stored in `tuner.space_scale_`.
+modified. Items copied from `default_space()` are multiplied as well, whereas intervals of your own are used literally.
+The factors are stored in `tuner.space_scale_`.
 With `scale_space_to_data=False`, the limits of `C` and `epsilon` are used without multiplication and
 `gamma` ranges from 1e-5 to 1.
 
@@ -122,7 +149,7 @@ print(len(grid.search_history_))          # 60 candidates
 
 | In `space` | `GridSearch` tries |
 |---|---|
-| nothing | the default grid |
+| omitted, or an item of `default_space()` | the default grid |
 | `"C": [1, 10, 50]` | exactly these values |
 | `"C": (1, 50, "log")` | 4 points of this interval, as many as the default grid has for `C` |
 | `"n_components": (1, 20)` | all integers |
@@ -162,14 +189,14 @@ except ValueError as error:
 ## One tuner for several models
 
 In [data fusion](fusion.md#optimization), a single `Tuner` **without a model** serves all models of the fusion, and its
-`space` has one entry per model. Outside a fusion, the model is required.
+`space` has one entry per model, to which the same rule applies. Outside a fusion, the model is required.
 
 ## Fitted attributes
 
 | Attribute | Content |
 |---|---|
 | `best_model_` | final model, fitted with all calibration samples |
-| `best_params_`, `best_score_` | selected hyperparameters and their RMSECV or MAECV |
+| `best_params_`, `best_score_` | hyperparameters **selected by the search** and their RMSECV or MAECV; fixed ones are not included |
 | `cv_predictions_` | held-out prediction of each calibration sample |
 | `search_history_` | table of all candidates |
 | `search_used_`, `stop_reason_` | strategy executed and why it ended |

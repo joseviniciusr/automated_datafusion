@@ -74,7 +74,7 @@ fusion = HighLevelFusion(
     source_models=[PLSRegressor(), SVMRegressor(preprocessing=AutoScaler())],   # the best of each source is used
     tuner=Tuner(
         search=RandomSearch(10),                                                # how to optimize all models
-        space={"SVMRegressor": {"kernel": "rbf"}},                              # optional limits for each model
+        space={"SVMRegressor": {**SVMRegressor.default_space(), "kernel": "rbf"}},      # what to optimize
     ),
     random_state=42,
     verbose=0,

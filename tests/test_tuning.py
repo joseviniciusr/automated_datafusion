@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from sklearn.base import clone, is_regressor
-from sklearn.exceptions import NotFittedError
+from sklearn.exceptions import ConvergenceWarning, NotFittedError
 from sklearn.model_selection import (
     GroupKFold,
     KFold,
@@ -36,6 +36,9 @@ from auto_datafusion.preprocessing import _XTransformer
 
 
 pytestmark = pytest.mark.filterwarnings("ignore:Solver terminated early")
+
+# The default intervals of all hyperparameters, except for the kernel.
+RBF = {**SVMRegressor.default_space(), "kernel": "rbf"}
 
 
 def tuner(model, **options):
@@ -121,11 +124,10 @@ def test_invalid_order_fails_at_once_with_the_original_explanation(small):
 def test_unit_of_the_target_does_not_affect_quality(linear):
     X, y = linear.X["source_2"].to_numpy(), linear.y.to_numpy()
     model = SVMRegressor(kernel="rbf", tol=1e-6, preprocessing=AutoScaler())
-    settings = {"search": RandomSearch(15), "space": {"kernel": "rbf", "tol": 1e-6}}
-    reference = tuner(model, **settings).fit(X, y)
+    reference = tuner(model, search=RandomSearch(15), space={**RBF, "tol": 1e-6}).fit(X, y)
     for unit in (0.001, 1000):
         other_model = clone(model).set_params(tol=1e-6 * unit)
-        other = tuner(other_model, search=RandomSearch(15), space={"kernel": "rbf"}).fit(X, unit * y)
+        other = tuner(other_model, search=RandomSearch(15), space=RBF).fit(X, unit * y)
         assert other.best_score_ / unit == pytest.approx(reference.best_score_, rel=1e-3)
         assert other.best_params_["C"] / unit == pytest.approx(reference.best_params_["C"])
 
@@ -133,7 +135,7 @@ def test_unit_of_the_target_does_not_affect_quality(linear):
 def test_scale_of_x_does_not_affect_quality(linear):
     X, y = linear.X["source_2"].to_numpy(), linear.y.to_numpy()
     model = SVMRegressor(preprocessing=MeanCenter())
-    settings = {"search": RandomSearch(15), "space": {"kernel": "rbf"}}
+    settings = {"search": RandomSearch(15), "space": RBF}
     scores = [tuner(model, **settings).fit(factor * X, y).best_score_ for factor in (1, 0.001, 50)]
     np.testing.assert_allclose(scores, scores[0], rtol=1e-3)
     rigid = tuner(model, scale_space_to_data=False, **settings).fit(0.001 * X, y)
@@ -145,8 +147,11 @@ def test_scale_factors_are_stored(small):
     scaled = tuner(SVMRegressor(preprocessing=AutoScaler()), search=RandomSearch(2)).fit(X, y)
     assert scaled.space_scale_["y_std"] == pytest.approx(y.std(ddof=1))
     assert scaled.space_scale_["x_gamma"] == pytest.approx(1 / (6 * 39 / 40))
-    partial = tuner(SVMRegressor(), search=RandomSearch(2), space={"C": 1.0, "epsilon": 0.1})
+    space = {**SVMRegressor.default_space(), "C": 1.0, "epsilon": 0.1}
+    partial = tuner(SVMRegressor(), search=RandomSearch(2), space=space)
     assert set(partial.fit(X, y).space_scale_) == {"x_gamma"}
+    typed = tuner(SVMRegressor(), search=RandomSearch(2), space={"C": (1, 10), "epsilon": 0.1})
+    assert typed.fit(X, y).space_scale_ == {}
     fixed = tuner(SVMRegressor(), search=RandomSearch(2), scale_space_to_data=False)
     assert fixed.fit(X, y).space_scale_ == {}
     assert tuner(PLSRegressor()).fit(X, y).space_scale_ == {}
@@ -229,12 +234,70 @@ def test_final_model_uses_all_samples(small):
     assert fitted.evaluate(X, y) == direct.evaluate(X, y)
 
 
-def test_fixed_values_are_part_of_the_result(small):
-    space = {"kernel": "linear", "gamma": "scale", "epsilon": 0.5}
-    fitted = tuner(SVMRegressor(), search=RandomSearch(2), space=space).fit(*small)
-    assert {**fitted.best_params_, "C": None} == {**space, "C": None}
-    assert fitted.best_model_.epsilon == 0.5
-    assert list(fitted.search_history_)[1] == "C"
+SEARCHES = [RandomSearch(4), GridSearch(), GeneticSearch(population_size=4, generations=2)]
+
+
+@pytest.mark.parametrize("search", SEARCHES, ids=["random", "grid", "genetic"])
+def test_only_the_content_of_the_space_is_optimized(search, small):
+    """``C`` is searched, ``epsilon`` is fixed by the space and the rest is that of the model."""
+    model = SVMRegressor(kernel="poly", degree=2, epsilon=9)
+    fitted = tuner(model, search=search, space={"C": (1, 20), "epsilon": 0.5}).fit(*small)
+    assert list(fitted.best_params_) == ["C"]
+    history = fitted.search_history_
+    assert list(history) == ["candidate", "C", "rmsecv", "fold_sd"]
+    assert history["C"].between(1, 20).all() and history["C"].nunique() > 1
+    estimator = fitted.best_model_.estimator_
+    assert (estimator.kernel, estimator.degree, estimator.epsilon) == ("poly", 2, 0.5)
+    assert estimator.C == fitted.best_params_["C"]
+    # The criterion is the one of the model written by hand.
+    expected = SVR(kernel="poly", degree=2, epsilon=0.5, C=estimator.C, max_iter=100_000)
+    held_out = np.empty(40)
+    for train, test in fitted.folds_:
+        held_out[test] = clone(expected).fit(small[0][train], small[1][train]).predict(small[0][test])
+    np.testing.assert_allclose(fitted.cv_predictions_, held_out)
+
+
+@pytest.mark.parametrize("search", SEARCHES, ids=["random", "grid", "genetic"])
+@pytest.mark.parametrize("model", [SVMRegressor(), RFRegressor(n_estimators=3)], ids=["svm", "forest"])
+def test_default_space_written_explicitly_gives_the_same_result(model, search, small):
+    X, y = small
+    one, other = (
+        tuner(model, search=search, space=space).fit(X, 1000 * y)
+        for space in (None, model.default_space())
+    )
+    pd.testing.assert_frame_equal(one.search_history_, other.search_history_)
+    np.testing.assert_array_equal(one.cv_predictions_, other.cv_predictions_)
+    assert one.best_params_ == other.best_params_ and one.space_scale_ == other.space_scale_
+
+
+def test_best_params_contain_only_what_has_an_effect(small):
+    space = {"kernel": ["linear", "rbf"], "C": [5, 10], "gamma": [1e-9, 2e-9], "epsilon": 0.5}
+    fitted = tuner(SVMRegressor(), space=space).fit(*small)  # Such values of gamma are useless.
+    assert fitted.best_model_.kernel == "linear"
+    assert list(fitted.best_params_) == ["kernel", "C"]
+
+
+def test_values_in_the_unit_of_the_target_that_nobody_chose_generate_one_warning(small):
+    with pytest.warns(UserWarning, match="C=1, epsilon=0.1, the default.*unit of y") as recorded:
+        tuner(SVMRegressor(), search=RandomSearch(2), space={"gamma": (0.1, 1)}).fit(*small)
+    assert len(recorded) == 1 and recorded[0].filename == __file__
+    svm, options = SVMRegressor(preprocessing=AutoScaler()), {"search": RandomSearch(2)}
+    chosen = clone(svm).set_params(C=5, epsilon=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        tuner(svm, **options).fit(*small)
+        tuner(svm, space=RBF, **options).fit(*small)
+        tuner(chosen, space={"gamma": (0.1, 1)}, **options).fit(*small)
+        tuner(RFRegressor(2), space={"max_depth": [1, 2]}, **options).fit(*small)
+
+
+@pytest.mark.parametrize("space", [{}, {"C": 10}, {"kernel": "linear", "gamma": (1, 2)}], ids=str)
+def test_nothing_to_be_optimized(space, small, fits, readable):
+    with pytest.raises(ValueError, match="nothing to be optimized.*without a tuner") as caught:
+        tuner(SVMRegressor(), space=space).fit(*small)
+    assert not fits
+    readable(caught.value)
 
 
 def test_seed_is_drawn_once_and_recorded(small):

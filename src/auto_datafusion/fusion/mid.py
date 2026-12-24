@@ -67,13 +67,14 @@ class MidLevelFusion(BaseFusion):
         list is refused. ``MLRRegressor`` gives one
         coefficient to each score.
         Values that are not optimized, such as ``RFRegressor(n_estimators=300)``, are respected.
-        Those that the tuner optimizes, such as ``C``, are ignored with a warning; to fix them, use
-        ``space``. It cannot have ``preprocessing`` of its own, since that is the role of
+        Those that the tuner optimizes, such as ``C``, are ignored with a warning; ``space`` states
+        what is optimized. It cannot have ``preprocessing`` of its own, since that is the role of
         ``fused_preprocessing``. ``None`` is an error.
     extractor : PLSRegressor or dict, default=PLSRegressor()
-        Model that provides the **scores of each source**. The number of latent variables is always
-        selected by cross-validation, from 1 to 10, separately for each source; the interval is
-        changed only by ``space``. A dictionary gives one model per source, and all sources must be
+        Model that provides the **scores of each source**. The number of latent variables is selected
+        by cross-validation, from 1 to 10, separately for each source. ``space`` changes the interval or
+        fixes the number, and ``tuner=None`` uses that of each model, e.g. ``PLSRegressor(4)``. A
+        dictionary gives one model per source, and all sources must be
         present: ``{"xrf": PLSRegressor(preprocessing=AutoScaler()), "nir": PLSRegressor()}``. The
         steps of the model are executed after those of ``preprocessing``. A list is refused, and
         ``None`` is an error. Any model of the package that implements ``transform`` is accepted.
@@ -91,9 +92,9 @@ class MidLevelFusion(BaseFusion):
         **How** to optimize: a :class:`~auto_datafusion.tuning.Tuner` **without a model**, whose
         settings apply to all models of the fusion. Each model has its own independent
         optimization, with its own result. See the table below. ``None`` or ``False`` turns the
-        optimization off, except for the number of latent variables of PLS. The options ``cv``,
-        ``random_state``, ``n_jobs`` and ``verbose`` belong to this class and are refused in the
-        tuner.
+        optimization off: every model uses the values of its constructor, e.g. ``PLSRegressor(4)``.
+        The options ``cv``, ``random_state``, ``n_jobs`` and ``verbose`` belong to this class and are
+        refused in the tuner.
     combinations : "all" or list of tuple, default="all"
         Combinations to be evaluated. ``"all"``: every combination of 2 or more sources (11 for 4
         sources). A list such as ``[("xrf", "nir")]`` restricts the work. The order of the sources
@@ -124,15 +125,21 @@ class MidLevelFusion(BaseFusion):
     ``Tuner()`` (default)               random search           all numbers from 1 to 10    nothing
     ``Tuner(search=GeneticSearch())``   genetic algorithm       all numbers from 1 to 10    nothing
     ``Tuner(search=GridSearch())``      default grid            all numbers from 1 to 10    nothing
-    ``None`` or ``False``               constructor values      all numbers from 1 to 10    nothing
+    ``None`` or ``False``               constructor values      constructor value           nothing
     ==================================  ======================  ==========================  ===========
 
     The search space is separated by model, and applies wherever that model appears::
 
         Tuner(space={
-            "SVMRegressor": {"C": (0.1, 100, "log"), "kernel": "rbf"},
+            "SVMRegressor": {"C": (0.1, 100, "log"), "epsilon": (0.01, 1, "log")},
             "PLSRegressor": {"n_components": (1, 20)},
         })
+
+    **What the space decides.** A model that is absent from ``space`` uses its default intervals. For a
+    model that is present, **only** what is written is optimized or fixed, and everything else keeps the
+    value of the constructor: with ``{"SVMRegressor": {}}``, the SVM is not optimized. To change one item
+    and keep the others, start from the default space:
+    ``{**SVMRegressor.default_space(), "kernel": "rbf"}``.
 
     **Number of optimizations** with 4 sources and 11 combinations: 4 for the PLS models of the
     sources and, if the final model has hyperparameters, 11 for the combinations. The number of
@@ -156,12 +163,15 @@ class MidLevelFusion(BaseFusion):
     >>> sorted(result.n_components)
     ['source_1', 'source_2', 'source_3']
 
-    A random forest as the final model, without optimization. PLS still selects its latent
-    variables:
+    A random forest as the final model. Only the number of latent variables is optimized, because the
+    space has an empty entry for the forest:
 
-    >>> from auto_datafusion import RFRegressor
+    >>> from auto_datafusion import RFRegressor, Tuner
     >>> fusion = MidLevelFusion(
-    ...     model=RFRegressor(n_estimators=20), tuner=None, random_state=0, verbose=0
+    ...     model=RFRegressor(n_estimators=20),
+    ...     tuner=Tuner(space={"RFRegressor": {}}),
+    ...     random_state=0,
+    ...     verbose=0,
     ... )
     >>> result = fusion.run(data.X, data.y)
     >>> result.best.best_params, list(result.sources["source_1"].best_params)
@@ -233,7 +243,10 @@ class MidLevelFusion(BaseFusion):
 
     def _rehearse(self, combination: tuple[str, ...], run: Run) -> None:
         """Verify the final model with the smallest number of scores that may occur."""
-        smallest = [run.shared.smallest_value(run.candidates[name][0]) for name in combination]
+        smallest = [
+            run.shared.smallest_value(run.candidates[name][0], run.settings, run.layout.widths[name])
+            for name in combination
+        ]
         simulated = np.random.RandomState(0).normal(size=(run.target.size, sum(smallest)))
         steps = apply_per_source(run.fused_steps, combination, smallest)
         self._rehearse_surrogate(simulated - simulated.mean(axis=0), steps, run)

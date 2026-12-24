@@ -168,7 +168,8 @@ def _example(oof: bool) -> tuple[FusionResult, Any]:
     data = make_multisource_regression(n_samples=210, sources=sources, random_state=2)
     memorizing = SVMRegressor(C=1000, gamma=0.01, epsilon=0.01, preprocessing=AutoScaler())
     models = {"good": PLSRegressor(), "noise": memorizing}
-    fusion = HighLevelFusion(source_models=models, oof=oof, tuner=None, **QUIET)
+    tuner = Tuner(space={"SVMRegressor": {}})  # Only the PLS is optimized.
+    fusion = HighLevelFusion(source_models=models, oof=oof, tuner=tuner, **QUIET)
     return fusion.run(*split(data, 10)), data
 
 
@@ -246,6 +247,7 @@ def oof_error() -> str:
         "SVM": SVMRegressor(C=10, preprocessing=AutoScaler()),
         "RF": RFRegressor(n_estimators=50),
     }
+    tuner = Tuner(space={"SVMRegressor": {}, "RFRegressor": {}})  # Only the PLS is optimized.
     rows = []
     for name, model in models.items():
         errors = []
@@ -255,7 +257,7 @@ def oof_error() -> str:
             results = {}
             for oof in (False, True):
                 fusion = HighLevelFusion(
-                    source_models=model, oof=oof, tuner=None, combinations=[tuple(cal)], **QUIET
+                    source_models=model, oof=oof, tuner=tuner, combinations=[tuple(cal)], **QUIET
                 )
                 results[oof] = fusion.run(cal, y, new, y_new)
             line = [_simple_error(results[False], cal, y)]

@@ -170,7 +170,47 @@ SPECIFIC = {
     "low-standard-error": (
         LOW,
         {"model": SVMRegressor(), "tuner": Tuner(search=GridSearch(one_standard_error=True))},
-        "applies only to PLSRegressor",
+        "applies only to the number of latent variables of PLSRegressor",
+    ),
+    "low-standard-error-fixed": (
+        LOW,
+        {
+            "tuner": Tuner(
+                search=GridSearch(one_standard_error=True), space={"PLSRegressor": {"n_components": 3}}
+            )
+        },
+        "PLSRegressor, which is not optimized in this fusion",
+    ),
+    "high-fixed-for-all": (
+        HIGH,
+        {"model": PLSRegressor(), "tuner": space(PLSRegressor={"n_components": 4})},
+        r"combination a\+b.*= 4 is used by every PLSRegressor.*receives 2 columns and accepts at "
+        r"most 2.*PLSRegressor\(2\).*space=\{'PLSRegressor': \{\}\}",
+    ),
+    "high-final-number": (
+        HIGH,
+        {"model": PLSRegressor(4), "tuner": None},
+        r"combination a\+b.*n_components=4, but its maximum is 2",
+    ),
+    "high-same-fixed": (
+        HIGH,
+        {
+            "source_models": [SVMRegressor(C=1), SVMRegressor(C=5)],
+            "tuner": space(SVMRegressor={"C": 10}),
+        },
+        "Candidates 1 and 2",
+    ),
+    "mid-number": (MID, {"extractor": PLSRegressor(7), "tuner": None}, "source.* 'b'.*maximum is 6"),
+    "mid-type": (MID, {"extractor": PLSRegressor("3"), "tuner": None}, "Got '3'"),
+    "low-space-value": (
+        LOW,
+        {"model": SVMRegressor(), "tuner": space(SVMRegressor={"kernel": "rfb"})},
+        "SVMRegressor: .*Got 'rfb'",
+    ),
+    "low-space-name": (
+        LOW,
+        {"model": SVMRegressor(), "tuner": space(SVMRegressor={"c": 1})},
+        "SVMRegressor: .*Did you mean 'C'",
     ),
 }
 
@@ -187,12 +227,11 @@ def test_wrong_arguments_of_one_level(sources, fits, readable, case):
 
 @pytest.mark.parametrize("value", [4, [4], (4, 4), [4, 4]])
 @pytest.mark.parametrize("fusion", LEVELS)
-def test_single_number_of_latent_variables_is_refused(sources, fits, fusion, value):
+def test_single_number_of_latent_variables_is_accepted(sources, fusion, value):
     X, y, *_ = sources
-    with pytest.raises(ValueError, match="leaves nothing to be chosen.*interval such as"):
-        tuner = space(PLSRegressor={"n_components": value})
-        fusion(tuner=tuner, **TINY).run(X, y)
-    assert not fits
+    result = fusion(tuner=space(PLSRegressor={"n_components": value}), **TINY).run(X, y)
+    for individual in result.sources.values():
+        assert individual.model.estimator_.n_components == 4
 
 
 # -------------------------------------------------------------------------------------- data
@@ -369,9 +408,9 @@ def test_mistake_in_one_part_does_not_hide_the_others(sources, fits, readable, c
 @pytest.mark.parametrize("fusion", [MidLevelFusion, HighLevelFusion])
 def test_same_mistake_in_all_sources_is_reported_once(sources, fits, fusion):
     X, y, *_ = sources
-    tuner = space(PLSRegressor={"n_components": 4})
-    with pytest.raises(ValueError, match="leaves nothing to be chosen") as caught:
-        fusion(tuner=tuner, random_state=0, verbose=0).run(X, y)
+    tuner = space(PLSRegressor={"n_components": (60, 70)})
+    with pytest.raises(ValueError, match=r"'n_components'\] = \(60, 70\).*at most") as caught:
+        fusion(tuner=tuner, random_state=0, verbose=0).run({name: X["b"] for name in "abc"}, y)
     assert str(caught.value).startswith("sources 'a', 'b', 'c', PLSRegressor: ")
     assert "problems were found" not in str(caught.value)
     assert not fits
@@ -398,7 +437,16 @@ VALID = {
         {"model": PLSRegressor(), "tuner": space(PLSRegressor={"n_components": (2, 5)})},
         None,
     ),
-    "off": (MID, {"preprocessing": False, "fused_preprocessing": False, "tuner": False}, None),
+    "off": (
+        MID,
+        {
+            "extractor": PLSRegressor(3),
+            "preprocessing": False,
+            "fused_preprocessing": False,
+            "tuner": False,
+        },
+        None,
+    ),
     "nested-off": (LOW, {"preprocessing": {"a": None, "b": False}}, None),
     "tuples": (LOW, {"preprocessing": (SNV(), MeanCenter()), "combinations": (["b", "a"],)}, None),
     "jobs-none": (LOW, {"n_jobs": None}, None),
@@ -407,7 +455,17 @@ VALID = {
         HIGH,
         {
             "model": SVMRegressor(),
-            "tuner": space(SVMRegressor={"C": 10, "epsilon": 0.1, "gamma": "scale", "kernel": "rbf"}),
+            "tuner": space(SVMRegressor={"C": 10, "epsilon": (0.1, 1), "kernel": "linear"}),
+        },
+        None,
+    ),
+    "fixed-pls": (LOW, {"tuner": space(PLSRegressor={"n_components": 4})}, None),
+    "own-values": (
+        HIGH,
+        {
+            "model": PLSRegressor(1),
+            "source_models": {"a": PLSRegressor(4), "b": PLSRegressor(2), "c": RFRegressor(3)},
+            "tuner": space(PLSRegressor={}, RFRegressor={}),
         },
         None,
     ),
@@ -429,7 +487,7 @@ def test_one_tuner_serves_all_levels(sources):
     X, y, *_ = sources
     tuner = Tuner(
         search=RandomSearch(2),
-        space={"SVMRegressor": {"kernel": "rbf"}, "PLSRegressor": {"n_components": (1, 4)}},
+        space={"SVMRegressor": SVMRegressor.default_space(), "PLSRegressor": {"n_components": (1, 4)}},
     )
     before = repr(tuner)
     with pytest.warns(UserWarning, match="mentions SVMRegressor, which is not used"):

@@ -15,7 +15,7 @@ Tests use synthetic data only.
 | `test_preprocessing.py` | correct expressions, propagation to new data, order of the steps |
 | `test_metrics.py` | values computed by hand and by independent libraries |
 | `test_models.py` | agreement with scikit-learn, interpretation tools, official checks of scikit-learn |
-| `test_spaces.py` | notation, types, default intervals |
+| `test_spaces.py` | notation, types, default intervals, what is optimized and what is fixed |
 | `test_search.py` | agreement with scikit-learn, criterion, reproducibility, genetic algorithm |
 | `test_tuning.py` | absence of leakage, independence of units, treatment of PLS |
 | `test_results.py` | consistency of tables, saving and loading in another process |

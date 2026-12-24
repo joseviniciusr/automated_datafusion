@@ -366,7 +366,7 @@ class GridSearch(SearchStrategy):
                       ``min_samples_leaf`` 1, 2, 5 and 10; unlimited depth
     ================  ====================================================  ==========
 
-    Values of your own are given as lists, e.g. ``space={"C": [1, 10, 100], "kernel": "rbf"}``. An
+    Values of your own are given as lists, e.g. ``space={"C": [1, 10, 100], "epsilon": 0.1}``. An
     interval such as ``"C": (1, 50, "log")`` is represented by as many points as the default
     interval of the same hyperparameter.
 
@@ -385,11 +385,11 @@ class GridSearch(SearchStrategy):
     >>> from auto_datafusion.datasets import load_recipe
     >>> data = load_recipe("small_sample")
     >>> tuner = Tuner(
-    ...     SVMRegressor(), search=GridSearch(), space={"kernel": "rbf", "epsilon": 0.1},
+    ...     SVMRegressor(), search=GridSearch(), space={"C": (1, 100, "log"), "epsilon": [0.1, 1]},
     ...     random_state=0, verbose=0,
     ... )
-    >>> len(tuner.fit(data.X["source_1"], data.y).search_history_)  # 4 of C x 4 of gamma
-    16
+    >>> len(tuner.fit(data.X["source_1"], data.y).search_history_)  # 4 of C x 2 of epsilon
+    8
     """
 
     def __init__(self, one_standard_error: bool = False):

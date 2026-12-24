@@ -87,8 +87,8 @@ class LowLevelFusion(BaseFusion):
         list is refused. ``MLRRegressor`` is possible only with fewer
         variables than samples.
         Values that are not optimized, such as ``RFRegressor(n_estimators=300)``, are respected.
-        Those that the tuner optimizes, such as ``C``, are ignored with a warning; to fix them, use
-        ``space``. It cannot have ``preprocessing`` of its own, since that is the role of
+        Those that the tuner optimizes, such as ``C``, are ignored with a warning; ``space`` states
+        what is optimized. It cannot have ``preprocessing`` of its own, since that is the role of
         ``fused_preprocessing``. ``None`` is an error.
     preprocessing : None, transformer, list of transformers or dict, default=None
         Steps applied to **each source**, before anything else. **The order of the list is the order
@@ -105,9 +105,9 @@ class LowLevelFusion(BaseFusion):
         **How** to optimize: a :class:`~auto_datafusion.tuning.Tuner` **without a model**, whose
         settings apply to all models of the fusion. Each model has its own independent
         optimization, with its own result. See the table below. ``None`` or ``False`` turns the
-        optimization off, except for the number of latent variables of PLS. The options ``cv``,
-        ``random_state``, ``n_jobs`` and ``verbose`` belong to this class and are refused in the
-        tuner.
+        optimization off: every model uses the values of its constructor, e.g. ``PLSRegressor(4)``.
+        The options ``cv``, ``random_state``, ``n_jobs`` and ``verbose`` belong to this class and are
+        refused in the tuner.
     combinations : "all" or list of tuple, default="all"
         Combinations to be evaluated. ``"all"``: every combination of 2 or more sources (11 for 4
         sources). A list such as ``[("xrf", "nir")]`` restricts the work. The order of the sources
@@ -138,15 +138,21 @@ class LowLevelFusion(BaseFusion):
     ``Tuner()`` (default)               random search           all numbers from 1 to 10    nothing
     ``Tuner(search=GeneticSearch())``   genetic algorithm       all numbers from 1 to 10    nothing
     ``Tuner(search=GridSearch())``      default grid            all numbers from 1 to 10    nothing
-    ``None`` or ``False``               constructor values      all numbers from 1 to 10    nothing
+    ``None`` or ``False``               constructor values      constructor value           nothing
     ==================================  ======================  ==========================  ===========
 
     The search space is separated by model, and applies wherever that model appears::
 
         Tuner(space={
-            "SVMRegressor": {"C": (0.1, 100, "log"), "kernel": "rbf"},
+            "SVMRegressor": {"C": (0.1, 100, "log"), "epsilon": (0.01, 1, "log")},
             "PLSRegressor": {"n_components": (1, 20)},
         })
+
+    **What the space decides.** A model that is absent from ``space`` uses its default intervals. For a
+    model that is present, **only** what is written is optimized or fixed, and everything else keeps the
+    value of the constructor: with ``{"SVMRegressor": {}}``, the SVM is not optimized. To change one item
+    and keep the others, start from the default space:
+    ``{**SVMRegressor.default_space(), "kernel": "rbf"}``.
 
     **Number of optimizations** with 4 sources and 11 combinations: 4 for the sources, which serve
     only as a reference, and 11 for the combinations. With ``MLRRegressor``, none.

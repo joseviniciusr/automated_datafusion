@@ -18,7 +18,7 @@ X, y = data.X["source_1"], data.y
 tuner = Tuner(
     SVMRegressor(preprocessing=AutoScaler()),
     search=GeneticSearch(population_size=10, generations=5),
-    space={"kernel": "rbf"},
+    space={**SVMRegressor.default_space(), "kernel": "rbf"},      # C, epsilon and gamma are optimized
     random_state=0,
     verbose=0,
 ).fit(X, y)
@@ -66,7 +66,7 @@ search = GeneticSearch(
 advanced = Tuner(
     SVMRegressor(preprocessing=AutoScaler()),
     search=search,
-    space={"kernel": "rbf"},
+    space={**SVMRegressor.default_space(), "kernel": "rbf"},
     random_state=0,
     verbose=0,
 ).fit(X, y)
@@ -94,7 +94,7 @@ print(len(advanced.optimizer_.history["gen"]))
 ## In a data fusion
 
 `HighLevelFusion(tuner=Tuner(search=GeneticSearch()))` optimizes every SVM and RF of the fusion with the same options. Each
-model has its own independent search, which starts from the beginning, with its own copy of the callbacks. PLS is always
+model has its own independent search, which starts from the beginning, with its own copy of the callbacks. PLS is
 optimized by trying all numbers of latent variables, and MLR has nothing to optimize.
 
 The time multiplies: with 4 sources and SVM as the final model, a fusion executes 11 to 15 genetic searches, depending on

@@ -62,12 +62,13 @@ def test_content_of_level_one(small, capfd):
     assert all(line.startswith("[Tuner] ") for line in lines)
     assert lines[0] == "[Tuner] SVMRegressor | regression | 40 samples x 6 features"
     assert lines[1] == "[Tuner] Preprocessing: SNV -> AutoScaler"
-    assert "12 candidates x 5 folds = 60 fits | criterion: rmsecv" in lines[2]
-    assert "10/12" in lines[3] and "12/12" in lines[4]
-    assert f"RMSECV {tuner.best_score_:.4g}" in lines[4]
-    assert lines[5].startswith("[Tuner] Best: kernel=rbf, C=")
-    assert "Refitted on all calibration samples" in lines[6]
-    assert len(lines) == 7
+    assert lines[2] == "[Tuner] Optimized: C | fixed: kernel=rbf, epsilon=0.1, gamma=scale"
+    assert "12 candidates x 5 folds = 60 fits | criterion: rmsecv" in lines[3]
+    assert "10/12" in lines[4] and "12/12" in lines[5]
+    assert f"RMSECV {tuner.best_score_:.4g}" in lines[5]
+    assert lines[6].startswith("[Tuner] Best: C=")
+    assert "Refitted on all calibration samples" in lines[7]
+    assert len(lines) == 8
 
 
 @pytest.mark.parametrize("search", [RandomSearch(12), GENETIC], ids=["random", "genetic"])

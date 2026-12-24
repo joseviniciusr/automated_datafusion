@@ -20,8 +20,8 @@ What happens during ``fit``
 ---------------------------
 1. The data are validated and the task is identified.
 2. The folds are created once and used by all candidates.
-3. The search space is assembled: default intervals, scaled to the data, replaced by whatever the
-   user gave in ``space``.
+3. The search space is assembled: the values given in ``space`` or, without them, the default
+   intervals scaled to the data.
 4. The settings are verified: fixed values, options and limits of the intervals must be accepted by
    the model, and the strategy must be able to explore the space. **No model has been fitted up to
    this point**, so that mistakes are reported at once.
@@ -33,6 +33,13 @@ What happens during ``fit``
 The cross-validation is not nested: the same folds choose the hyperparameters and provide the
 RMSECV of the winner, which is therefore slightly optimistic. The external test set provides the
 unbiased estimate.
+
+What is optimized
+-----------------
+Without ``space``, the default intervals of the model are searched. With it, **only what it contains**
+is searched, if an interval or a list, or fixed, if a single value. Everything else keeps the value of
+the model. The first message of ``fit`` states what is optimized and what is fixed, and
+:mod:`auto_datafusion.spaces` describes the notation.
 
 Which strategy to use
 ---------------------
@@ -64,7 +71,7 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -86,7 +93,17 @@ from .search import (
     held_out_predictions,
     preserved_random_state,
 )
-from .spaces import Choice, Integer, ResolvedSpace, probe_values, resolve_space
+from .spaces import (
+    Choice,
+    Integer,
+    Real,
+    ResolvedSpace,
+    describe_use,
+    probe_values,
+    resolve_space,
+    unit_dependent_values,
+    unit_warning,
+)
 from .tasks import get_task_profile, make_folds, resolve_seed
 
 __all__ = ["Tuner"]
@@ -99,7 +116,7 @@ class _Preparation:
     problem: SearchProblem
     strategy: SearchStrategy
     chain: PreprocessingChain
-    factors: dict[str, float] | None
+    factors: dict[str, float]
 
 
 def _model_transforms(tuner: "Tuner") -> bool:
@@ -119,9 +136,11 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
     search : None, RandomSearch, GridSearch or GeneticSearch, default=None
         Search strategy. ``None`` selects the one recommended for the model.
     space : dict, optional
-        Search space, e.g. ``{"C": (0.1, 100, "log"), "kernel": ["rbf"], "epsilon": 0.1}``.
-        Tuples are intervals, lists are options and other values are fixed. Hyperparameters that
-        are not mentioned use their default interval. See :mod:`auto_datafusion.spaces`.
+        Search space, e.g. ``{"C": (0.1, 100, "log"), "kernel": ["rbf", "linear"], "epsilon": 0.1}``.
+        Tuples are intervals, lists are options and other values are fixed. **Only what it contains is
+        optimized**: hyperparameters that are not mentioned keep the value of the model. Omitted, the
+        default intervals are searched. To change one of them and keep the others, use
+        ``{**SVMRegressor.default_space(), "kernel": "rbf"}``. See :mod:`auto_datafusion.spaces`.
     criterion : {"rmsecv", "maecv"}, default="rmsecv"
         Quantity to be minimized. ``"maecv"`` is less sensitive to samples with large errors.
     cv : int or splitter, default=5
@@ -130,7 +149,7 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         ``PredefinedSplit(numbers)``, which receives the number of the fold of each row.
     scale_space_to_data : bool, default=True
         Whether the **default** intervals of ``C`` and ``epsilon`` follow the standard deviation of
-        ``y`` and that of ``gamma`` follows the variance of the preprocessed ``X``. Intervals given
+        ``y`` and that of ``gamma`` follows the variance of the preprocessed ``X``. Intervals typed
         in ``space`` are never modified, and neither are the data.
     random_state : int or None, default=None
         Seed of the folds, of the search and of models that need one. With ``None``, each execution
@@ -145,7 +164,8 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
     best_model_ : BaseModel
         Model with the best hyperparameters, fitted with all calibration samples.
     best_params_ : dict
-        Selected hyperparameters, those fixed in ``space`` included.
+        Hyperparameters selected by the search. Those that were fixed, or that have no effect in the
+        winner (``gamma`` with the linear kernel), are found in ``best_model_``.
     best_score_ : float
         Criterion of the winner. It equals the one computed from ``cv_predictions_``.
     cv_predictions_ : numpy.ndarray of shape (n_samples,)
@@ -180,6 +200,9 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
     -----
     Ctrl+C always interrupts the search. No partial result is kept.
 
+    A warning is issued when ``C`` or ``epsilon`` keep the default value of the library because ``space``
+    does not mention them, since suitable values depend on the unit of ``y``.
+
     Warnings repeated by many candidates, such as those about convergence, are merged into a single
     one with the number of occurrences.
 
@@ -191,11 +214,13 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
     >>> tuner = Tuner(
     ...     SVMRegressor(preprocessing=SNV()),
     ...     search=RandomSearch(n_iter=5),
-    ...     space={"kernel": "rbf"},
+    ...     space={**SVMRegressor.default_space(), "kernel": "rbf"},
     ...     random_state=0,
     ...     verbose=0,
     ... )
-    >>> tuner.fit(data.X["source_1"], data.y).best_params_["kernel"]
+    >>> list(tuner.fit(data.X["source_1"], data.y).best_params_)
+    ['C', 'epsilon', 'gamma']
+    >>> tuner.best_model_.kernel
     'rbf'
     >>> len(tuner.search_history_)
     5
@@ -295,6 +320,10 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         smallest = min(train.size for train, _ in folds)
         limits = model._space_limits(smallest, processed.shape[1])
         space = self._apply_limits(space, limits, reporter)
+        use = describe_use(model, space)
+        reporter.info(use[0].upper() + use[1:])
+        if by_default := unit_dependent_values(model, self.space):
+            reporter.warn(unit_warning(owner, by_default))
         problem = SearchProblem(
             model=model.set_params(**space.fixed),
             X=features,
@@ -309,7 +338,7 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         strategy = self._choose_strategy(problem)
         strategy.validate(problem)
         _check_values(problem, strategy)
-        return _Preparation(problem, strategy, chain, factors)
+        return _Preparation(problem, strategy, chain, self._factors_in_use(factors, problem))
 
     def _execute(self, preparation: _Preparation, X: Any, y: Any) -> None:
         """Run the search, fit the winner and store the outcome."""
@@ -322,9 +351,10 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         best_model = winner.fit(X, y)
 
         self.best_model_ = best_model
-        chosen = {**space.fixed, **outcome.best_params}
-        order = best_model.parameter_kinds
-        self.best_params_ = {name: chosen[name] for name in order if name in chosen}
+        inactive = best_model._inactive_parameters(best_model.get_params(deep=False))
+        self.best_params_ = {
+            name: outcome.best_params[name] for name in space.dimensions if name not in inactive
+        }
         self.cv_predictions_ = predictions
         self.best_score_ = float(criterion.evaluate(target, predictions))
         self.search_history_ = outcome.history
@@ -332,7 +362,7 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         self.search_used_ = strategy
         self.stop_reason_ = outcome.stop_reason
         self.space_ = space
-        self.space_scale_ = factors or {}
+        self.space_scale_ = factors
         self.folds_ = folds
         self.random_state_ = problem.random_state
 
@@ -450,18 +480,23 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         """Compute the factors required by the default intervals in use."""
         if not self.scale_space_to_data:
             return None
-        given = self.space if isinstance(self.space, dict) else {}
-        needed = {
-            getattr(dimension, "scale", None)
-            for name, dimension in model.default_space().items()
-            if name not in given
-        }
+        used = model.default_space() if self.space is None else self.space
+        values = used.values() if isinstance(used, Mapping) else ()
+        needed = {value.scale for value in values if isinstance(value, Real)}
         variance = float(processed.var())
         available = {
             "y_std": float(np.std(target, ddof=1)),
             "x_gamma": 1.0 / (processed.shape[1] * variance) if variance > 0 else 1.0,
         }
         return {name: value for name, value in available.items() if name in needed}
+
+    def _factors_in_use(
+        self, factors: dict[str, float] | None, problem: SearchProblem
+    ) -> dict[str, float]:
+        """Return the factors that multiplied the intervals actually searched."""
+        given = problem.model.default_space() if self.space is None else self.space
+        kinds = {getattr(given[name], "scale", None) for name in problem.space.dimensions}
+        return {name: value for name, value in (factors or {}).items() if name in kinds}
 
     def _apply_limits(
         self, space: ResolvedSpace, limits: dict[str, int], reporter: Reporter
@@ -490,7 +525,7 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
                 dimensions[name] = Integer(dimension.low, limit)
             else:
                 dimensions[name] = Choice(tuple(allowed))
-        return ResolvedSpace(dimensions, space.fixed)
+        return ResolvedSpace(dimensions, space.fixed, space.unused)
 
     def _choose_strategy(self, problem: SearchProblem) -> SearchStrategy:
         """Select the strategy, replacing those unsuitable for a single integer."""

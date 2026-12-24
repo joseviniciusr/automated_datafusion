@@ -440,8 +440,9 @@ def test_messages(sources, caplog):
     assert lines[0].endswith("3 sources | 50 calibration and 20 test samples | 5 folds | seed 0")
     assert lines[1].endswith("All checks passed")
     assert lines[2].endswith("4 combinations | optimizations: 3 (sources) + 0 (combinations) = 3")
-    assert len(lines) == 3 + 3 + 4 + 1 and all(line.startswith("[HighLevelFusion]") for line in lines)
-    assert re.search(r"Source 1/3 a: PLSRegressor\(n_components=\d\) \| RMSECV .* RMSEP", lines[3])
+    assert lines[3].endswith("PLSRegressor: optimized: n_components")
+    assert len(lines) == 4 + 3 + 4 + 1 and all(line.startswith("[HighLevelFusion]") for line in lines)
+    assert re.search(r"Source 1/3 a: PLSRegressor\(n_components=\d\) \| RMSECV .* RMSEP", lines[4])
     caplog.clear()
     HighLevelFusion(verbose=0, random_state=0).run(X, y)
     assert not caplog.records

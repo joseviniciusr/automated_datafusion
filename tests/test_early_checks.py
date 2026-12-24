@@ -118,9 +118,9 @@ def test_tuner_verifies_the_data_first(column, frames, fits):
 @pytest.mark.parametrize(
     "tuner",
     [
-        svm(space={"C": (0, 100)}),  # The value 0 is invalid but is never drawn.
+        svm(space={"C": (0, 100), "epsilon": 1}),  # The value 0 is invalid but is never drawn.
         svm(space={"C": (1, 5), "epsilon": (0, 1)}, search=GridSearch()),
-        svm(space={"max_iter": [-1, 5000]}),
+        svm(space={"max_iter": [-1, 5000], "C": 5, "epsilon": 1}),
         svm(search=GeneticSearch(4, 1, crossover_probability=1, mutation_probability=0)),
         svm(search=GeneticSearch(4, 1, mutation_probability=ExponentialAdapter(0.9, 0.1, 0.1))),
         Tuner(RFRegressor(n_estimators=2), RANDOM, {"max_features": (0, 1)}, verbose=0),
@@ -213,8 +213,8 @@ def test_verification_does_not_change_the_result_nor_repeat_warnings(frames):
     with warnings.catch_warnings(record=True) as recorded:
         warnings.simplefilter("always")
         complete = fit_report(model, *frames)
-    ignored = [item for item in recorded if "are ignored" in str(item.message)]
+    ignored = [item for item in recorded if "will be ignored" in str(item.message)]
     assert len(ignored) == 1 and ignored[0].filename == __file__
-    with pytest.warns(UserWarning, match="are ignored"):
+    with pytest.warns(UserWarning, match="will be ignored"):
         without_test = fit_report(model, *frames[:2])
     pd.testing.assert_frame_equal(complete.metrics.loc[["cal", "cv"]], without_test.metrics)

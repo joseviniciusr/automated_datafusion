@@ -88,6 +88,7 @@ The tuner reports its progress:
 ```text
 [Tuner] SVMRegressor | regression | 90 samples x 700 features
 [Tuner] Preprocessing: AutoScaler
+[Tuner] Optimized: kernel, C, epsilon, gamma
 [Tuner] RandomSearch: 20 candidates x 5 folds = 100 fits | criterion: rmsecv
 [Tuner]   10/20  best RMSECV ...  elapsed ...
 ```

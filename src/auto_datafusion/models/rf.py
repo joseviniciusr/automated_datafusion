@@ -14,8 +14,8 @@ Hyperparameters
 ---------------
 The number of trees is not a hyperparameter in the usual sense: more trees never worsen the
 expected error, they only take longer. It is therefore fixed at 100 and searched only when requested
-explicitly, e.g. ``space={"n_estimators": (50, 500)}``. The default search covers ``max_features``,
-``min_samples_leaf`` and ``max_depth``.
+explicitly, e.g. ``space={**RFRegressor.default_space(), "n_estimators": (50, 500)}``. The default
+search covers ``max_features``, ``min_samples_leaf`` and ``max_depth``.
 
 Forests are the slowest models of the package, hence their default random search tries 30
 candidates instead of 60. Parallel execution is controlled by ``n_jobs`` of the

@@ -90,8 +90,14 @@ optimistic, and there would no longer be an independent estimate.
 for each phase were considered, but no gain was observed that justified the additional arguments. Search spaces are
 separated by model, since a hyperparameter of one model has no meaning for another.
 
-**PLS is optimized even with `tuner=None`.** The number of latent variables has no default value that suits all data, and the
-exhaustive search takes only 5 fits, one per fold.
+**The tuner decides whether, and the space decides what.** Without `space`, all important hyperparameters are optimized. With
+`space`, only what is written is optimized or fixed, and everything else keeps the value of the model. The rule has no exceptions,
+PLS included, so that what was optimized can be known by reading the code of the analysis. The number of latent variables has no
+default value that suits all data, hence a warning is issued when nobody chose it.
+
+**Values that depend on the unit of `y` cause a warning when they are left at the default of the library.** With only `kernel` and
+`gamma` in the space of an SVM, the RMSEP was 0.34 of the standard deviation of `y` in the original unit and about 1.0 after `y`
+was multiplied by 0.01 or 100, which is no better than predicting the mean.
 
 **`AutoScaler` as the default for the fused matrix, whatever the final model.** Sources rarely have comparable scales. The step is
 harmless for forests and does not change the predictions of a linear regression, so that a single rule serves all cases.

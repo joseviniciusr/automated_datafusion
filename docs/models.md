@@ -50,7 +50,8 @@ print(svm.evaluate(X, y).RMSE)
 - **During an optimization**, this warning states how many fits were interrupted, for example `(issued 27 times during the
   search)`. They are usually those of candidates with the linear kernel and a large `C`. Such candidates are compared by the
   error that they reached, and the others are not affected. What matters is the selected model: `model.estimator_.fit_status_`
-  is 0 if its fit was completed. To avoid the warning, restrict the search, e.g. `space={"kernel": "rbf"}`.
+  is 0 if its fit was completed. To avoid the warning, restrict the search to the other
+  kernel: `space={**SVMRegressor.default_space(), "kernel": "rbf"}`.
 
 ## Random forest
 

@@ -53,10 +53,10 @@ def pls(k):
     return PLSRegression(k, scale=False)
 
 
-def best_pls(X, y, scaled=False, largest=10):
+def best_pls(X, y, scaled=False, smallest=1, largest=10):
     """Exhaustive selection of the number of latent variables, one independent fit at a time."""
     errors = {}
-    for k in range(1, min(largest, X.shape[1]) + 1):
+    for k in range(smallest, min(largest, X.shape[1]) + 1):
         held_out = np.empty(len(y))
         for train, test in folds(y):
             scaler = StandardScaler(with_mean=scaled, with_std=scaled).fit(X[train])
@@ -66,6 +66,11 @@ def best_pls(X, y, scaled=False, largest=10):
     return min(errors, key=errors.get), min(errors.values())
 
 
+def limits(name, searched):
+    """Interval of latent variables of a source: the default one, or the number in ``FIXED``."""
+    return {} if searched else {"smallest": FIXED[name], "largest": FIXED[name]}
+
+
 def cv_and_new(result, combination):
     """Held-out and test predictions of a model; the latter are empty without a test set."""
     table = result[combination].predictions
@@ -73,14 +78,18 @@ def cv_and_new(result, combination):
 
 
 # --------------------------------------------------------------------------------------- levels
-def test_low_level(sources):
+@pytest.mark.parametrize("fixed", [None, 3])
+def test_low_level(sources, fixed):
+    """The number of latent variables is selected by the tuner, or given with the tuner off."""
     X, y, new, y_new = arrays(sources)
-    result = LowLevelFusion(**QUIET).run(X, y, new, y_new)
+    given = {} if fixed is None else {"model": PLSRegressor(fixed), "tuner": None}
+    result = LowLevelFusion(**given, **QUIET).run(X, y, new, y_new)
     for names in (("a",), PAIR, ("a", "b", "c")):
         joined, joined_new = (np.hstack([part[name] for name in names]) for part in (X, new))
-        k, error = best_pls(joined, y, scaled=True)
+        k, error = best_pls(joined, y, scaled=True, smallest=fixed or 1, largest=fixed or 10)
         fused = result[names]
-        assert fused.best_params == {"n_components": k}
+        assert fused.best_params == ({"n_components": k} if fixed is None else {})
+        assert fused.metadata["parameters"] == {"n_components": k}
         assert fused.metrics.at["cv", "RMSE"] == pytest.approx(error)
         scaler = StandardScaler().fit(joined)
         model = pls(k).fit(scaler.transform(joined), y)
@@ -88,13 +97,22 @@ def test_low_level(sources):
         np.testing.assert_allclose(cv_and_new(result, names)[1], expected)
 
 
-def test_mid_level(sources):
+FIXED = {"a": 4, "b": 3, "c": 2}
+
+
+@pytest.mark.parametrize("tuner", [Tuner(), None, Tuner(space={"PLSRegressor": {}})], ids=["on", "off", "empty"])
+def test_mid_level(sources, tuner):
+    """Without optimization, each source uses the number of latent variables of its own model."""
     X, y, new, y_new = arrays(sources)
-    result = MidLevelFusion(**QUIET).run(X, y, new, y_new)
-    chosen = {name: best_pls(X[name], y)[0] for name in X}
+    searched = tuner is not None and tuner.space is None
+    given = {} if searched else {"extractor": {name: PLSRegressor(k) for name, k in FIXED.items()}}
+    result = MidLevelFusion(tuner=tuner, **given, **QUIET).run(X, y, new, y_new)
+    best = {name: best_pls(X[name], y, **limits(name, searched)) for name in X}
+    chosen = {name: k for name, (k, _) in best.items()}
     assert result.n_components == chosen
     for name in X:
-        assert result[name].metrics.at["cv", "RMSE"] == pytest.approx(best_pls(X[name], y)[1])
+        assert result[name].metrics.at["cv", "RMSE"] == pytest.approx(best[name][1])
+        assert (result[name].search_history is not None) == searched
 
     def fuse(train_X, train_y, other_X):
         """Learn scores, scaling and regression from one set and predict another."""
@@ -117,10 +135,13 @@ def test_mid_level(sources):
 
 
 @pytest.mark.parametrize("oof", [True, False])
-def test_high_level(sources, oof):
+@pytest.mark.parametrize("searched", [True, False])
+def test_high_level(sources, oof, searched):
     X, y, new, y_new = arrays(sources)
-    result = HighLevelFusion(oof=oof, **QUIET).run(X, y, new, y_new)
-    models = {name: pls(best_pls(X[name], y)[0]) for name in PAIR}
+    given = {name: PLSRegressor(k) for name, k in FIXED.items()}
+    given = {} if searched else {"source_models": given, "tuner": None}
+    result = HighLevelFusion(oof=oof, **given, **QUIET).run(X, y, new, y_new)
+    models = {name: pls(best_pls(X[name], y, **limits(name, searched))[0]) for name in PAIR}
 
     def predict(train_X, train_y, other_X):
         """Predict one column per source."""
@@ -239,10 +260,10 @@ def test_order_of_the_sources_is_irrelevant(sources, fusion):
 
 
 @pytest.mark.parametrize("scaler", [AutoScaler(), FrobeniusScaler()])
-@pytest.mark.parametrize("model", [PLSRegressor(), SVMRegressor(C=10)])
-def test_unit_of_a_source_is_irrelevant_in_the_low_level(sources, scaler, model):
+@pytest.mark.parametrize(("model", "tuner"), [(PLSRegressor(), Tuner()), (SVMRegressor(C=10), None)])
+def test_unit_of_a_source_is_irrelevant_in_the_low_level(sources, scaler, model, tuner):
     X, y, new, y_new = sources
-    settings = {"model": model, "fused_preprocessing": scaler, "tuner": None, **QUIET}
+    settings = {"model": model, "fused_preprocessing": scaler, "tuner": tuner, **QUIET}
     direct = LowLevelFusion(**settings).run(X, y, new, y_new)
     changed = [{**part, "b": 1000 * part["b"]} for part in (X, new)]
     other = LowLevelFusion(**settings).run(changed[0], y, changed[1], y_new)

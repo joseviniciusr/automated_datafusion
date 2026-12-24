@@ -13,16 +13,18 @@ from auto_datafusion.spaces import (
     External,
     Integer,
     Real,
+    describe_use,
     probe_values,
     resolve_space,
+    unit_dependent_values,
 )
 
 FACTORS = {"y_std": 10.0, "x_gamma": 0.001}
 
 
-def resolve(space, model=None, factors=FACTORS):
+def resolve(space, model=None, factors=FACTORS, allow_fixed=False):
     """Resolve a space for SVM unless another model is given."""
-    return resolve_space(model or SVMRegressor(), space, factors)
+    return resolve_space(model or SVMRegressor(), space, factors, allow_fixed)
 
 
 # -------------------------------------------------------------------------------- notation
@@ -50,8 +52,8 @@ def test_type_comes_from_the_parameter():
 @pytest.mark.parametrize("value", [5, "rbf", ["rbf"], None])
 def test_fixed_values_are_not_searched(value):
     name = "kernel" if value in ("rbf", ["rbf"]) else "C"
-    space = resolve({name: value})
-    assert name not in space.dimensions
+    space = resolve({name: value}, allow_fixed=True)
+    assert space.dimensions == {}
     assert space.fixed[name] == ("rbf" if name == "kernel" else value)
 
 
@@ -85,7 +87,13 @@ def test_all_conversions_respect_the_limits(log):
         ({"kernel": ("rbf", "linear")}, "list of options"),
         ({"degree": (1.5, 3)}, "integer limits"),
         ({"degree": (1, 3, "log")}, "log"),
-        ({"C": 1, "epsilon": 1, "gamma": 1, "kernel": "rbf"}, "fixed"),
+        ({"C": 1, "epsilon": 1, "gamma": 1, "kernel": "rbf"}, "nothing to be optimized.*only fixed values"),
+        ({"C": 10}, r"only fixed values.*\*\*SVMRegressor.default_space\(\), 'C': 10\}, or use SVMRegressor"),
+        ({}, "nothing to be optimized: space is empty"),
+        ({"kernel": "linear", "gamma": (1, 2)}, "gamma has no effect"),
+        # A wrong value is reported before the absence of a search.
+        ({"kernel": "rfb"}, "cannot be used.*Got 'rfb'"),
+        ({"C": -1}, "cannot be used.*Got -1"),
     ],
 )
 def test_mistakes_are_explained(space, message):
@@ -99,18 +107,77 @@ def test_space_must_be_a_dictionary():
 
 
 def test_value_of_the_constructor_that_would_be_ignored_generates_a_warning():
-    with pytest.warns(UserWarning, match=r"space=\{'C': 5\}"):
+    solution = r"C=5 set in SVMRegressor.*space=\{\*\*SVMRegressor.default_space\(\), 'C': 5\}"
+    with pytest.warns(UserWarning, match=solution):
         resolve(None, SVMRegressor(C=5))
+    with pytest.warns(UserWarning, match="use PLSRegressor directly, without a tuner"):
+        resolve(None, PLSRegressor(4))
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        resolve({"C": 5}, SVMRegressor(C=5))
+        resolve({"epsilon": (1, 2)}, SVMRegressor(C=5))
         resolve({"C": (1, 10)}, SVMRegressor(C=5))
         resolve(None, SVMRegressor(degree=2))
 
 
+# ------------------------------------------------------------------------ what is searched
+def test_only_the_content_of_the_space_is_searched():
+    space = resolve({"epsilon": (0.01, 1, "log"), "C": 10}, SVMRegressor(gamma=0.3))
+    assert list(space.dimensions) == ["epsilon"] and space.fixed == {"C": 10}
+    assert list(resolve({"max_depth": [2, 4]}, RFRegressor()).dimensions) == ["max_depth"]
+
+
+@pytest.mark.parametrize("model", [PLSRegressor(), SVMRegressor(), RFRegressor()])
+@pytest.mark.parametrize("factors", [FACTORS, None])
+def test_default_space_written_explicitly_equals_its_absence(model, factors):
+    """The factors of the data and the points of the grid are kept."""
+    one, other = resolve(None, model, factors), resolve(model.default_space(), model, factors)
+    assert one == other
+    assert one.convert("to_list", "GridSearch") == other.convert("to_list", "GridSearch")
+
+
+def test_hyperparameters_without_effect_are_not_searched():
+    default = SVMRegressor.default_space()
+    linear = resolve({**default, "kernel": "linear"})
+    assert list(linear.dimensions) == ["C", "epsilon"] and linear.unused == ("gamma",)
+    assert list(resolve({**default, "kernel": ["linear"]}).dimensions) == ["C", "epsilon"]
+    # The kernel of the constructor counts as well, unless another one is searched.
+    of_the_model = {"C": (1, 2), "gamma": (1, 2)}
+    assert list(resolve(of_the_model, SVMRegressor("linear")).dimensions) == ["C"]
+    both = {**of_the_model, "kernel": ["linear", "rbf"], "degree": (2, 4)}
+    assert list(resolve(both, SVMRegressor("linear")).dimensions) == ["kernel", "C", "gamma"]
+    genetic_kernel = {**of_the_model, "kernel": genetic.Categorical(["linear"])}
+    assert resolve(genetic_kernel).unused == ("gamma",)
+
+
+@pytest.mark.parametrize(
+    ("model", "space", "expected"),
+    [
+        (SVMRegressor(C=5), {"epsilon": (1, 2)}, "optimized: epsilon | fixed: kernel=rbf, C=5, gamma=scale"),
+        (SVMRegressor(), {"kernel": "poly", "C": (1, 2), "tol": 0.1},
+         "optimized: C | fixed: kernel=poly, epsilon=0.1, gamma=scale, degree=3, coef0=0, tol=0.1"),
+        (SVMRegressor(), {"kernel": "linear", "C": (1, 2), "gamma": (1, 2)},
+         "optimized: C | fixed: kernel=linear, epsilon=0.1 | without effect: gamma"),
+        (RFRegressor(bootstrap=False), None,
+         "optimized: max_depth, min_samples_leaf, max_features | fixed: n_estimators=100, bootstrap=False"),
+        (PLSRegressor(), None, "optimized: n_components"),
+    ],
+)
+def test_description_of_what_is_searched(model, space, expected):
+    assert describe_use(model, resolve(space, model)) == expected
+
+
+def test_values_that_depend_on_the_unit_of_the_target():
+    svm = SVMRegressor()
+    assert unit_dependent_values(svm, None) == {}
+    assert unit_dependent_values(svm, {"gamma": (1, 2)}) == {"C": 1.0, "epsilon": 0.1}
+    assert unit_dependent_values(SVMRegressor(C=7), {"gamma": (1, 2)}) == {"epsilon": 0.1}
+    assert unit_dependent_values(svm, {"C": 1.0, "epsilon": (1, 2)}) == {}
+    assert unit_dependent_values(RFRegressor(), {"max_depth": (1, 2)}) == {}
+
+
 # -------------------------------------------------------------------------------- defaults
 def test_scaling_multiplies_only_the_default_limits():
-    space = resolve({"epsilon": (0.01, 0.5, "log")}).dimensions
+    space = resolve({**SVMRegressor.default_space(), "epsilon": (0.01, 0.5, "log")}).dimensions
     assert (space["C"].low, space["C"].high) == (1, 1000)
     assert (space["gamma"].low, space["gamma"].high) == pytest.approx((1e-5, 1e-2))
     assert (space["epsilon"].low, space["epsilon"].high) == (0.01, 0.5)

@@ -141,15 +141,17 @@ def test_repeated_models_depend_on_the_kernel(small):
     space = {"C": 1, "epsilon": 0.1, "gamma": [0.01, 0.1], "degree": [2, 3], "kernel": None}
     expected = {"linear": 1, "rbf": 2, "sigmoid": 2, "poly": 4}
     for kernel, count in expected.items():
-        history = tune(small, GridSearch(), space={**space, "kernel": kernel}).search_history_
-        assert len(history) == count, kernel
+        # Two values of C, because without them there is nothing to be searched in the linear kernel.
+        values = {**space, "kernel": kernel, "C": [1, 2]}
+        assert len(tune(small, GridSearch(), space=values).search_history_) == 2 * count, kernel
 
 
 @pytest.mark.filterwarnings("ignore:Solver terminated early")
 def test_default_grid_does_not_depend_on_the_unit_of_the_target(small):
     X, y = small
+    space = {**SVMRegressor.default_space(), "kernel": "rbf"}
     one, other = (
-        tune((X, unit * y), GridSearch(), SVMRegressor(tol=1e-6 * unit), {"kernel": "rbf"})
+        tune((X, unit * y), GridSearch(), SVMRegressor(tol=1e-6 * unit), space)
         for unit in (1, 1000)
     )
     assert other.best_score_ == pytest.approx(1000 * one.best_score_, rel=1e-4)

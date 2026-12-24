@@ -62,9 +62,9 @@ import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, clone
 
-from .._logging import Reporter, format_params
+from .._logging import Reporter
 from .._validation import check_ddof, located
-from ..models.base import BaseModel
+from ..models.base import BaseModel, describe_model
 from ..preprocessing import PreprocessingChain
 from ..results import (
     ModelResult,
@@ -607,9 +607,7 @@ class BaseFusion(BaseEstimator):
 
     def _summary(self, training: Training, result: ModelResult, run: Run) -> str:
         """Describe a trained model in one line."""
-        name = type(training.model).__name__
-        chosen = f"({format_params(result.best_params)})" if result.best_params else ""
-        text = f"{name}{chosen} | {run.criterion.label} {self._score(result, run):.4g}"
+        text = f"{describe_model(training.model)} | {run.criterion.label} {self._score(result, run):.4g}"
         if "pred" in result.metrics.index:
             text += f" | RMSEP {result.metrics.at['pred', 'RMSE']:.4g}"
         return f"{text} | {result.metadata['seconds']:.1f}s"

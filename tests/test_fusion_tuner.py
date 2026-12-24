@@ -77,8 +77,9 @@ def test_omitted_arguments_equal_the_documented_defaults(sources, fusion):
 @pytest.mark.parametrize("name", ["preprocessing", "fused_preprocessing", "tuner"])
 def test_none_and_false_are_equivalent(sources, name):
     X, y, *_ = sources
+    models = {"model": SVMRegressor(C=5), "source_models": PLSRegressor(3)}
     results = [
-        HighLevelFusion(model=SVMRegressor(C=5), **{"tuner": None, name: value}, **QUIET).run(X, y)
+        HighLevelFusion(**models, **{"tuner": None, name: value}, **QUIET).run(X, y)
         for value in (None, False)
     ]
     same(*results)
@@ -104,7 +105,7 @@ def test_objects_and_data_of_the_user_are_not_modified(sources):
         "source_models": [PLSRegressor(), SVMRegressor(preprocessing=AutoScaler())],
         "preprocessing": {"a": AutoScaler()},
         "fused_preprocessing": [AutoScaler()],
-        "tuner": Tuner(search=RandomSearch(2), space={"SVMRegressor": {"kernel": "rbf"}}),
+        "tuner": Tuner(search=RandomSearch(2), space={"SVMRegressor": {"C": (1, 9), "epsilon": 1}}),
     }
     before = {name: repr(value) for name, value in objects.items()}
     copies = [{name: table.copy() for name, table in part.items()} for part in (X, new)]
@@ -124,6 +125,13 @@ SVM, RF, PLS, MLR = (
     PLSRegressor(),
     MLRRegressor(),
 )
+
+
+def only(**space):
+    """Tuner of few candidates in which the space of some models is given."""
+    return Tuner(search=RandomSearch(3), space=space)
+
+
 EACH = {"a": SVM, "b": PLS, "c": PLS, "d": MLR}
 COUNTS = {
     "low-pls": (LowLevelFusion(tuner=FEW), 4, 11),
@@ -137,13 +145,18 @@ COUNTS = {
     "high-list": (HighLevelFusion(MLR, [PLS, SVM, RF], tuner=FEW), 12, 0),
     "high-list-svm": (HighLevelFusion(SVM, [PLS, SVM, RF], tuner=FEW), 12, 11),
     "low-svm-off": (LowLevelFusion(SVM, tuner=None), 0, 0),
-    "mid-svm-off": (MidLevelFusion(SVM, tuner=None), 4, 0),
-    "high-list-off": (HighLevelFusion(SVM, [PLS, SVM, RF], tuner=None), 4, 0),
-    "high-pls-off": (HighLevelFusion(PLS, SVM, tuner=None), 0, 11),
+    "low-pls-off": (LowLevelFusion(PLS, tuner=None), 0, 0),
+    "mid-svm-off": (MidLevelFusion(SVM, tuner=None), 0, 0),
+    "high-list-off": (HighLevelFusion(SVM, [PLS, SVM, RF], tuner=None), 0, 0),
+    "low-pls-fixed": (LowLevelFusion(PLS, tuner=only(PLSRegressor={"n_components": 3})), 0, 0),
+    "mid-svm-empty": (MidLevelFusion(SVM, tuner=only(SVMRegressor={})), 4, 0),
+    "mid-pls-empty": (MidLevelFusion(SVM, tuner=only(PLSRegressor={})), 0, 11),
+    "high-svm-fixed": (HighLevelFusion(SVM, [PLS, SVM, RF], tuner=only(SVMRegressor={"C": 3})), 8, 0),
 }
 
 
 @pytest.mark.filterwarnings("ignore:RandomSearch has no effect")
+@pytest.mark.filterwarnings("ignore:.*Regressor .*is going to use", "ignore:.*will not be optimized")
 @pytest.mark.parametrize("case", COUNTS)
 def test_number_of_optimizations(four, searches, case):
     fusion, in_sources, in_combinations = COUNTS[case]
@@ -178,14 +191,142 @@ def test_strategy_reaches_all_models_with_all_its_options(sources, searches):
 
 def test_space_applies_only_to_the_model_it_names(sources):
     X, y, *_ = sources
-    space = {"SVMRegressor": {"kernel": "linear", "C": (1, 2)}, "PLSRegressor": {"n_components": (2, 4)}}
+    svm = {"kernel": "linear", "C": (1, 2), "epsilon": 0.3}
+    space = {"SVMRegressor": svm, "PLSRegressor": {"n_components": (2, 4)}}
     tuner = Tuner(search=RandomSearch(3), space=space)
     result = HighLevelFusion(SVM, {"a": SVM, "b": PLS, "c": RF}, tuner=tuner, **QUIET).run(X, y)
     for fitted in (result.sources["a"], result.best):
-        assert fitted.best_params["kernel"] == "linear" and 1 <= fitted.best_params["C"] <= 2
+        assert list(fitted.best_params) == ["C"] and 1 <= fitted.best_params["C"] <= 2
+        parameters = fitted.metadata["parameters"]
+        assert (parameters["kernel"], parameters["epsilon"]) == ("linear", 0.3)
         assert fitted.search_history["C"].between(1, 2).all()
     assert result.sources["b"].search_history["n_components"].tolist() == [2, 3, 4]
     assert "max_features" in result.sources["c"].best_params
+
+
+# Entry of the SVM in the space; what is searched; values of C of the two sources; epsilon.
+RULE = {
+    "tuner-off": (None, None, [10, 50], 0.4),
+    "absent": ({}, ["kernel", "C", "epsilon", "gamma"], None, None),
+    "empty": ({"SVMRegressor": {}}, None, [10, 50], 0.4),
+    "fixed": ({"SVMRegressor": {"C": 7}}, None, [7, 7], 0.4),
+    "interval": ({"SVMRegressor": {"gamma": (0.01, 1, "log")}}, ["gamma"], [10, 50], 0.4),
+    "both": ({"SVMRegressor": {"gamma": (0.01, 1, "log"), "epsilon": 0.2}}, ["gamma"], [10, 50], 0.2),
+}
+
+
+@pytest.mark.filterwarnings("ignore:.*will be ignored", "ignore:.*will not be optimized")
+@pytest.mark.parametrize("case", RULE)
+def test_what_is_optimized_in_a_fusion(sources, case):
+    """The tuner states whether a model is optimized, and the space states what is optimized."""
+    X, y, *_ = sources
+    space, searched, values_of_c, epsilon = RULE[case]
+    tuner = None if space is None else Tuner(search=RandomSearch(3), space=space)
+    models = {"a": SVMRegressor(C=10, epsilon=0.4), "b": SVMRegressor(C=50, epsilon=0.4)}
+    final = SVMRegressor(C=20, epsilon=0.4)
+    fusion = HighLevelFusion(final, models, tuner=tuner, **QUIET)
+    result = fusion.run({name: X[name] for name in models}, y)
+    fitted = [result["a"], result["b"], result.best]
+    for each in fitted:
+        if searched is None:
+            assert each.search_history is None and each.best_params == {}
+            continue
+        varied = each.search_history.drop(columns=["candidate", "rmsecv", "fold_sd"])
+        assert list(varied) == searched
+        assert set(each.best_params) <= set(searched)
+    estimators = [each.model.estimator_ for each in fitted]
+    if values_of_c is not None:
+        expected = [*values_of_c, 7 if case == "fixed" else 20]
+        assert [estimator.C for estimator in estimators] == expected
+        assert {estimator.epsilon for estimator in estimators} == {epsilon}
+
+
+def test_fixing_one_model_does_not_affect_the_others(sources):
+    X, y, *_ = sources
+    settings = {"source_models": [PLS, RF], **QUIET}
+    result = HighLevelFusion(tuner=only(RFRegressor={}), **settings).run(X, y)
+    table = result.source_selection.set_index(["model", "source"])
+    direct = HighLevelFusion(tuner=None, **{**settings, "source_models": RF}).run(X, y)
+    searched = HighLevelFusion(**{**settings, "source_models": PLS}).run(X, y)
+    for name in X:
+        for owner, reference in (("RFRegressor", direct), ("PLSRegressor", searched)):
+            expected = reference[name].metrics.at["cv", "RMSE"]
+            assert table.loc[(owner, name), "RMSE_cv"] == pytest.approx(expected)
+
+
+def test_candidates_with_different_fixed_numbers_are_different(sources):
+    X, y, *_ = sources
+    models = [PLSRegressor(3), PLSRegressor(4)]
+    result = HighLevelFusion(source_models=models, tuner=only(PLSRegressor={}), **QUIET).run(X, y)
+    assert len(result.source_selection) == 6
+
+
+ADVICE = {
+    "svm-default": (
+        {"model": SVMRegressor(), "tuner": only(SVMRegressor={"gamma": (0.1, 1)})},
+        "SVMRegressor is going to use C=1, epsilon=0.1, the default.*unit of y",
+    ),
+    "svm-fixed": (
+        {"model": SVMRegressor(epsilon=1), "tuner": only(SVMRegressor={"C": 9})},
+        r"SVMRegressor will not be optimized.*\{\*\*SVMRegressor.default_space\(\), 'C': 9\}",
+    ),
+    "pls-off": (
+        {"tuner": None},
+        r"PLSRegressor \(model\) is going to use n_components=2.*tuner is turned off.*PLSRegressor\(4\)",
+    ),
+    "pls-empty": ({"tuner": Tuner(space={"PLSRegressor": {}})}, "n_components=2.*its space is empty"),
+    "pls-ignored": (
+        {"model": PLSRegressor(4)},
+        r"n_components=4 set in PLSRegressor \(model\) will be ignored.*space=\{'PLSRegressor': \{\}\}",
+    ),
+    "svm-ignored": (
+        {"model": SVMRegressor(C=5), "tuner": FEW},
+        r"C=5 set in SVMRegressor \(model\) will be ignored.*\{\*\*SVMRegressor.default_space\(\), 'C': 5\}",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ADVICE)
+def test_silent_decisions_generate_one_warning(sources, readable, case):
+    """One warning per fusion, although three sources and four combinations are trained."""
+    X, y, *_ = sources
+    arguments, expected = ADVICE[case]
+    with pytest.warns(UserWarning, match=expected) as recorded:
+        LowLevelFusion(**arguments, **QUIET).run(X, y)
+    (warning,) = [item for item in recorded if item.category is UserWarning]
+    assert warning.filename == __file__
+    readable(warning.message)
+
+
+@pytest.mark.filterwarnings("error")
+def test_explicit_decisions_do_not_generate_warnings(sources):
+    X, y, *_ = sources
+    pair = [PAIR]
+    for arguments in (
+        {},
+        {"model": SVM, "tuner": FEW},
+        {"model": SVM, "tuner": only(SVMRegressor=SVMRegressor.default_space())},
+        {"model": SVMRegressor(C=5, epsilon=1), "tuner": only(SVMRegressor={"gamma": (0.1, 1)})},
+        {"model": SVMRegressor(C=5, epsilon=1), "tuner": only(SVMRegressor={})},
+        {"model": PLSRegressor(3), "tuner": None},
+        # One number different from the default shows that the other was chosen as well.
+        {"fusion": MidLevelFusion, "extractor": {"a": PLSRegressor(2), "b": PLSRegressor(3)}, "tuner": None},
+        {"model": PLSRegressor(3), "tuner": Tuner(space={"PLSRegressor": {}})},
+        {"tuner": Tuner(space={"PLSRegressor": {"n_components": 2}})},
+    ):
+        fusion = arguments.pop("fusion", LowLevelFusion)
+        fusion(combinations=pair, **arguments, **QUIET).run({name: X[name] for name in PAIR}, y)
+
+
+def test_messages_state_what_is_optimized(sources, caplog):
+    X, y, *_ = sources
+    tuner = Tuner(search=RandomSearch(2), space={"SVMRegressor": {"C": (1, 9), "epsilon": 1}, "RFRegressor": {}})
+    models = {"a": SVM, "b": PLS, "c": RF}
+    HighLevelFusion(SVM, models, tuner=tuner, random_state=0).run(X, y)
+    assert "SVMRegressor: optimized: C | fixed: kernel=rbf, epsilon=1, gamma=scale" in caplog.text
+    assert "PLSRegressor: optimized: n_components" in caplog.text
+    assert "Not optimized: RFRegressor(n_estimators=3, max_depth=None" in caplog.text
+    assert caplog.text.count("optimized: C |") == 1
 
 
 def test_model_fixed_entirely_by_the_space(sources, searches):
@@ -201,7 +342,7 @@ def test_model_fixed_entirely_by_the_space(sources, searches):
     assert fixed.run(X, y).best.metadata["parameters"]["C"] == 3.0
 
 
-@pytest.mark.filterwarnings("ignore:The values .* are ignored")
+@pytest.mark.filterwarnings("ignore:.*will be ignored")
 def test_criterion_governs_every_choice(sources, searches):
     """The data were chosen so that the two criteria disagree at least once."""
     X, y, *_ = sources
@@ -245,9 +386,9 @@ def test_each_execution_without_a_seed_draws_another_one(sources, fusion):
 # ---------------------------------------------------------------------------------------- PLS
 @pytest.mark.filterwarnings("ignore:.*Search has no effect")
 @pytest.mark.parametrize("fusion", LEVELS)
-@pytest.mark.parametrize("tuner", [None, Tuner(), FEW, Tuner(search=SMALL_GA), Tuner(search=GridSearch())])
-def test_pls_is_always_searched_exhaustively(linear, fusion, tuner):
-    """The outcome is that of the individual exhaustive search, whatever the tuner."""
+@pytest.mark.parametrize("tuner", [Tuner(), FEW, Tuner(search=SMALL_GA), Tuner(search=GridSearch())])
+def test_pls_is_searched_exhaustively_by_every_strategy(linear, fusion, tuner):
+    """The outcome is that of the individual exhaustive search, whatever the strategy."""
     X = {name: linear.X[name] for name in ("source_1", "source_2")}
     result = fusion(tuner=tuner, **QUIET).run(X, linear.y)
     steps = AutoScaler() if fusion is LowLevelFusion else None
@@ -260,7 +401,7 @@ def test_pls_is_always_searched_exhaustively(linear, fusion, tuner):
 
 def test_final_pls_is_limited_by_the_number_of_columns(sources):
     X, y, *_ = sources
-    result = HighLevelFusion(PLS, tuner=None, **QUIET).run(X, y)
+    result = HighLevelFusion(PLS, **QUIET).run(X, y)
     for names, fused in result.fusions.items():
         assert fused.search_history["n_components"].tolist() == list(range(1, len(names) + 1))
 
@@ -276,7 +417,7 @@ def test_other_values_of_the_constructor(sources):
     """They are ignored only when the tuner searches them, and the warning teaches the solution."""
     X, y, *_ = sources
     model = RFRegressor(n_estimators=7, min_samples_leaf=3)
-    with pytest.warns(UserWarning, match=r"'min_samples_leaf': 3.*RFRegressor \(model\).*space="):
+    with pytest.warns(UserWarning, match=r"min_samples_leaf=3 set in RFRegressor \(model\).*space="):
         tuned = LowLevelFusion(model, tuner=FEW, **QUIET).run(X, y)
     assert tuned.best.metadata["parameters"]["n_estimators"] == 7
     fixed = LowLevelFusion(model, tuner=None, **QUIET).run(X, y)
@@ -313,7 +454,7 @@ def test_dictionary_with_equal_models_equals_a_single_model(sources):
 
 def test_dictionary_assigns_each_model_to_its_source(sources):
     X, y, *_ = sources
-    models = {"c": RF, "a": SVMRegressor(C=10, preprocessing=AutoScaler()), "b": PLS}
+    models = {"c": RF, "a": SVMRegressor(C=10, preprocessing=AutoScaler()), "b": PLSRegressor(3)}
     result = HighLevelFusion(source_models=models, tuner=None, **QUIET).run(X, y)
     for name, model in models.items():
         assert isinstance(result[name].model, type(model))
@@ -324,7 +465,7 @@ def test_dictionary_assigns_each_model_to_its_source(sources):
 
 def test_list_selects_the_best_candidate_of_each_source(sources):
     X, y, *_ = sources
-    candidates = [PLS, SVMRegressor(C=0.01), RFRegressor(n_estimators=20)]
+    candidates = [PLSRegressor(3), SVMRegressor(C=0.01), RFRegressor(n_estimators=20)]
     result = HighLevelFusion(source_models=candidates, tuner=None, **QUIET).run(X, y)
     table = result.source_selection
     assert table.groupby("source")["model"].apply(list).tolist() == [
@@ -342,7 +483,7 @@ def test_list_selects_the_best_candidate_of_each_source(sources):
 
 def test_list_prefers_the_suitable_model():
     """A linear model cannot describe a sum of squares, and is the best one for a plain sum."""
-    models = [PLS, SVMRegressor(preprocessing=AutoScaler(), C=30, epsilon=0.05)]
+    models = [PLSRegressor(4), SVMRegressor(preprocessing=AutoScaler(), C=30, epsilon=0.05)]
     for expected, response in (
         ("PLSRegressor", lambda z: z.sum(axis=1)),
         ("SVMRegressor", lambda z: (z**2).sum(axis=1)),

@@ -34,7 +34,8 @@ def sets(linear):
 def tuned(sets):
     """Result of a tuned model."""
     model = SVMRegressor(preprocessing=[SNV(), AutoScaler()])
-    tuner = Tuner(model, RandomSearch(6), {"kernel": "rbf"}, random_state=0, verbose=0)
+    space = {**SVMRegressor.default_space(), "kernel": "rbf"}
+    tuner = Tuner(model, RandomSearch(6), space, random_state=0, verbose=0)
     return fit_report(tuner, *sets)
 
 
@@ -60,14 +61,16 @@ def test_samples_are_identified(sets, tuned):
 
 def test_result_of_the_tuner(tuned):
     assert tuned.metrics.loc["cv", "RMSE"] == pytest.approx(tuned.metadata["best_score"])
-    assert tuned.best_params["kernel"] == "rbf"
+    assert list(tuned.best_params) == ["C", "epsilon", "gamma"]
+    assert tuned.metadata["parameters"] == tuned.metadata["parameters"] | tuned.best_params
+    assert tuned.metadata["parameters"]["kernel"] == "rbf"
     assert len(tuned.search_history) == 6
     assert tuned.metadata["preprocessing"] == ["SNV", "AutoScaler"]
     assert tuned.metadata["search"] == "RandomSearch(n_iter=6)"
 
 
 def test_tuned_and_plain_models_agree_for_the_same_hyperparameters(sets, tuned):
-    model = SVMRegressor(preprocessing=[SNV(), AutoScaler()], **tuned.best_params)
+    model = SVMRegressor(preprocessing=[SNV(), AutoScaler()], **tuned.metadata["parameters"])
     plain = fit_report(model, *sets, random_state=0)
     pd.testing.assert_frame_equal(plain.predictions, tuned.predictions)
     assert plain.best_params == {} and plain.search_history is None
@@ -148,7 +151,7 @@ def test_conversion_to_json(tuned, sets):
 
 def test_representation_summarizes_the_result(tuned):
     text = repr(tuned)
-    for piece in ("SVMRegressor", "SNV -> AutoScaler", "80 samples", "kernel=rbf", "pred"):
+    for piece in ("SVMRegressor", "SNV -> AutoScaler", "80 samples", "C=", "pred"):
         assert piece in text
 
 

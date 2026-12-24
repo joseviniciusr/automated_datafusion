@@ -10,6 +10,8 @@ First version of the package. It covers regression with individual models and wi
   and `compare_levels`.
 - Models `PLSRegressor`, `SVMRegressor`, `RFRegressor` and `MLRRegressor`, usable with or without optimization.
 - `Tuner`, with the strategies `RandomSearch`, `GridSearch` (default grid for all models) and `GeneticSearch`.
+- One rule for what is optimized: the tuner decides whether, and `space` decides what. Values that are not optimized come from
+  the model.
 - Verification of arguments and data before the first fit.
 - Preprocessing classes, `SNV` among them, that learn from calibration and are applied to new data.
 - `fit_report`, `ModelResult` and `load_result`.

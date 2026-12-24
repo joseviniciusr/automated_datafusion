@@ -37,6 +37,9 @@ def cross_validated_r2(model, X, y, search=None, space=None):
     return 1 - np.mean((y - tuner.cv_predictions_) ** 2) / np.var(y)
 
 
+# The default intervals of all hyperparameters, except for the kernel.
+RBF = {**SVMRegressor.default_space(), "kernel": "rbf"}
+
 CASES = {
     "pls": ("reference_linear", "source_1", PLSRegressor(preprocessing=PoissonScaler()), None, None),
     "svm": (
@@ -44,7 +47,7 @@ CASES = {
         "source_2",
         SVMRegressor(preprocessing=[SNV(), AutoScaler()]),
         RandomSearch(8),
-        {"kernel": "rbf"},
+        RBF,
     ),
     "forest": (
         "reference_nonlinear",
@@ -58,7 +61,7 @@ CASES = {
         "source_1",
         SVMRegressor(preprocessing=AutoScaler()),
         GeneticSearch(population_size=6, generations=2),
-        {"kernel": "rbf"},
+        RBF,
     ),
 }
 
@@ -72,7 +75,7 @@ def test_results_remain_equal_to_the_recorded_ones(case, request):
     n = int(0.75 * len(y))
     tuner = Tuner(model, search, space, random_state=0, verbose=0)
     result = fit_report(tuner, X[:n], y[:n], X[n:], y[n:]).to_dict()
-    current = {"metrics": result["metrics"], "best_params": result["best_params"]}
+    current = {"metrics": result["metrics"], "best_params": result["metadata"]["parameters"]}
     recorded = json.loads(GOLDEN.read_text(encoding="utf-8")) if GOLDEN.exists() else {}
     if request.config.getoption("--update-golden"):
         recorded[case] = current
@@ -88,9 +91,12 @@ FUSIONS = {
     "low": LowLevelFusion(preprocessing={"source_1": SNV()}, fused_preprocessing=FrobeniusScaler()),
     "mid": MidLevelFusion(preprocessing=AutoScaler()),
     "mid-svm": MidLevelFusion(
-        SVMRegressor(), tuner=Tuner(search=RandomSearch(3), space={"SVMRegressor": {"kernel": "rbf"}})
+        SVMRegressor(), tuner=Tuner(search=RandomSearch(3), space={"SVMRegressor": RBF})
     ),
-    "high": HighLevelFusion(source_models=[PLSRegressor(), RFRegressor(n_estimators=10)], tuner=None),
+    "high": HighLevelFusion(
+        source_models=[PLSRegressor(), RFRegressor(n_estimators=10)],
+        tuner=Tuner(space={"RFRegressor": {}}),
+    ),
     "high-refit": HighLevelFusion(oof=False),
 }
 
@@ -142,7 +148,7 @@ def test_nonlinear_response_requires_a_nonlinear_model(seed):
     X, y = data.X["source_1"].to_numpy(), data.y.to_numpy()
     pls = cross_validated_r2(PLSRegressor(preprocessing=AutoScaler()), X, y)
     svm = cross_validated_r2(
-        SVMRegressor(preprocessing=AutoScaler()), X, y, RandomSearch(40), {"kernel": "rbf"}
+        SVMRegressor(preprocessing=AutoScaler()), X, y, RandomSearch(40), RBF
     )
     assert svm > pls + 0.15
 

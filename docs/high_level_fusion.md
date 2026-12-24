@@ -37,6 +37,7 @@ from auto_datafusion import (
     PLSRegressor,
     SourceSpec,
     SVMRegressor,
+    Tuner,
     make_multisource_regression,
 )
 
@@ -53,7 +54,8 @@ models = {
     "good": PLSRegressor(),
     "noise": SVMRegressor(C=1000, gamma=0.01, epsilon=0.01, preprocessing=AutoScaler()),
 }
-settings = {"source_models": models, "tuner": None, "random_state": 0, "verbose": 0}
+tuner = Tuner(space={"SVMRegressor": {}})          # the SVM keeps the values above; only the PLS is optimized
+settings = {"source_models": models, "tuner": tuner, "random_state": 0, "verbose": 0}
 
 result = HighLevelFusion(oof=True, **settings).run(X_cal, y_cal, X_test, y_test)
 seen = HighLevelFusion(oof=False, **settings).run(X_cal, y_cal, X_test, y_test)
@@ -229,7 +231,7 @@ including those that were not selected:
 
 ```python
 candidates = [PLSRegressor(), SVMRegressor(C=10, preprocessing=AutoScaler())]
-chosen = HighLevelFusion(source_models=candidates, tuner=None, random_state=0, verbose=0).run(X_cal, y_cal)
+chosen = HighLevelFusion(source_models=candidates, tuner=tuner, random_state=0, verbose=0).run(X_cal, y_cal)
 print(chosen.source_selection[["source", "model", "RMSE_cv", "selected"]])
 ```
 
