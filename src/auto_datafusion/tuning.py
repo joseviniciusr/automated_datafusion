@@ -112,8 +112,10 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
 
     Parameters
     ----------
-    model : PLSRegressor, SVMRegressor or RFRegressor
-        Model to be optimized, with its preprocessing steps. It is not modified.
+    model : PLSRegressor, SVMRegressor or RFRegressor, optional
+        Model to be optimized, with its preprocessing steps. It is not modified. It is omitted only
+        when the tuner is given to a data fusion class, which applies it to every model of the
+        fusion.
     search : None, RandomSearch, GridSearch or GeneticSearch, default=None
         Search strategy. ``None`` selects the one recommended for the model.
     space : dict, optional
@@ -201,7 +203,7 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
 
     def __init__(
         self,
-        model: Any,
+        model: Any = None,
         search: SearchStrategy | None = None,
         space: dict[str, Any] | None = None,
         criterion: str = "rmsecv",
@@ -261,7 +263,7 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
 
         ``random_state`` is the seed given by the user or, in its absence, the one that was drawn.
         """
-        profile = get_task_profile(self.model)
+        profile = get_task_profile(self if self.model is None else self.model)
         if not isinstance(self.model, BaseModel):
             raise TypeError(
                 f"{type(self.model).__name__} has no search space. Use a model of this package, "

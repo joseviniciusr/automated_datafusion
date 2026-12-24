@@ -74,6 +74,7 @@ def svm(**options):
         (Tuner(PLSRegressor(), space={"n_components": (0, 3)}, verbose=0), "Got 0"),
         (Tuner(PLSRegressor(), space={"n_components": (6, 9)}, verbose=0), "maximum is 5"),
         (Tuner(SVMRegressor(preprocessing=[MeanCenter(), PoissonScaler()]), verbose=0), "step 2"),
+        (Tuner(verbose=0), "no model.*'tuner'"),
     ],
     ids=lambda value: value if isinstance(value, str) else "",
 )
@@ -193,6 +194,7 @@ def test_test_set_is_verified_first(tuned, change, message, frames, fits, readab
         (PLSRegressor(), {"cv": 100}, "cv must"),
         (PLSRegressor(), {"random_state": "a"}, "random_state"),
         (Tuner(PLSRegressor()), {"cv": 4}, "Set them in the Tuner"),
+        (Tuner(), {}, "no model"),
         (svm(space={"kernel": "rfb"}), {}, "Got 'rfb'"),
     ],
 )

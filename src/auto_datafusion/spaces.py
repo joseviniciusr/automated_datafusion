@@ -513,7 +513,10 @@ class ResolvedSpace:
 
 
 def resolve_space(
-    model: Any, space: Mapping[str, Any] | None, factors: Mapping[str, float] | None
+    model: Any,
+    space: Mapping[str, Any] | None,
+    factors: Mapping[str, float] | None,
+    allow_fixed: bool = False,
 ) -> ResolvedSpace:
     """Merge the default space of a model with the values given by the user.
 
@@ -525,6 +528,9 @@ def resolve_space(
         Values given by the user, in the notation described in this module.
     factors : mapping of str to float or None
         Factors applied to the default limits, or ``None`` to disable scaling.
+    allow_fixed : bool, default=False
+        Whether a space without anything to be searched is acceptable. The data fusion classes use
+        it to keep one model fixed while the same tuner optimizes others.
 
     Returns
     -------
@@ -561,6 +567,12 @@ def resolve_space(
             f"{owner} has no hyperparameters, so there is nothing to be optimized. Use it "
             f"directly, e.g. fit_report({owner}(), X, y)."
         )
+    if owner in given:
+        raise ValueError(
+            f"space must contain the hyperparameters themselves, e.g. space={given[owner]!r}. The "
+            f"name of the model ({owner!r}) is used only by the data fusion classes, whose tuner "
+            "serves several models."
+        )
     valid = [name for name in model.get_params(deep=False) if name not in _NOT_SEARCHABLE]
     defaults = model.default_space()
     for name in given:
@@ -586,7 +598,7 @@ def resolve_space(
             dimensions[name] = parsed
         else:
             fixed[name] = parsed[0]
-    if not dimensions:
+    if not dimensions and not allow_fixed:
         raise ValueError(
             "All hyperparameters are fixed, so there is nothing to be searched. Use "
             f"{owner} directly or give at least one interval or list of options."

@@ -217,6 +217,12 @@ def get_task_profile(model: Any) -> TaskProfile:
     >>> get_task_profile(PLSRegressor()).name
     'regression'
     """
+    if model is not None and getattr(model, "model", model) is None:
+        raise ValueError(
+            f"This {type(model).__name__} has no model. Give one, e.g. Tuner(PLSRegressor()). A "
+            "tuner without a model can only be given to a data fusion class, in the argument "
+            "'tuner'."
+        )
     if isinstance(model, type):
         raise TypeError(
             f"Expected a model, got the class {model.__name__}. Create an instance: {model.__name__}()."

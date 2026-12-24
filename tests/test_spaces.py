@@ -209,6 +209,11 @@ def test_interval_without_a_default_number_of_points_cannot_be_enumerated():
         grid({"tol": (1e-4, 1e-2, "log")})
 
 
+def test_name_of_the_model_is_not_used_outside_data_fusion():
+    with pytest.raises(ValueError, match=r"space=\{'C': 1\}.*data fusion"):
+        resolve({"SVMRegressor": {"C": 1}})
+
+
 def test_probe_values_stay_inside_continuous_intervals():
     low, high = probe_values(Real(0, 100))
     assert 0 < low < 1e-3 and 99.9 < high < 100
