@@ -9,7 +9,9 @@ import joblib
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.signal import savgol_filter
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.preprocessing import FunctionTransformer
 
 from auto_datafusion import (
     MSC,
@@ -72,7 +74,10 @@ def test_ranking_has_all_metrics_in_the_right_order(result):
     assert (table["n_sources"] == table["combination"].str.count(r"\+") + 1).all()
     assert ((table["kind"] == "source") == (table["n_sources"] == 1)).all()
     best_source = table.loc[table["kind"] == "source", "RMSE_cv"].min()
-    np.testing.assert_allclose(table["improvement"], 100 * (1 - table["RMSE_cv"] / best_source))
+    np.testing.assert_allclose(table["improvement_pct"], 100 * (1 - table["RMSE_cv"] / best_source))
+    assert set(table["reference_source"]) == {
+        table.loc[(table["kind"] == "source") & (table["RMSE_cv"] == best_source), "combination"].item()
+    }
     fused = table[table["kind"] == "fusion"]["combination"].iloc[0]
     assert "+".join(result.best_combination) == fused and result.best is result[fused]
 
@@ -80,9 +85,10 @@ def test_ranking_has_all_metrics_in_the_right_order(result):
 def test_without_test_data(sources):
     X, y, new, _ = sources
     without = LowLevelFusion(**QUIET).run(X, y)
-    assert not [column for column in without.ranking if column.endswith("_pred")]
+    figures = [f"{figure}_pred" for figure in FIGURES]
+    assert not set(figures) & set(without.ranking) and (without.ranking["n_pred"] == 0).all()
     unknown = LowLevelFusion(**QUIET).run(X, y, new)
-    assert not [column for column in unknown.ranking if column.endswith("_pred")]
+    assert not set(figures) & set(unknown.ranking) and (unknown.ranking["n_pred"] == 20).all()
     table = unknown.predictions.query("set == 'pred'")
     assert len(table) == 7 * 20 and table["y_true"].isna().all() and table["y_pred"].notna().all()
 
@@ -131,7 +137,7 @@ def test_features_describe_the_columns_of_the_estimator(sources, results):
     assert low.features["variable"].dtype == float
 
     mid = results["mid"]["a", "b"].model
-    counts = results["mid"].n_components
+    counts = results["mid"].n_scores
     assert mid.features["column"].tolist() == [
         f"{name}:LV{k}" for name in ("a", "b") for k in range(1, counts[name] + 1)
     ]
@@ -204,11 +210,12 @@ def test_weights_exist_only_for_linear_combinations(sources, results):
 
 
 def test_attributes_of_each_level(results):
-    assert results["mid"].n_components and results["low"].n_components is None
-    assert results["high"].n_components is None and results["mid"].source_selection is None
+    assert results["mid"].n_scores and results["low"].n_scores is None
+    assert results["high"].n_scores is None and results["mid"].source_selection is None
     assert len(results["high"].source_selection) == 3
     assert set(results["high"].source_selection.columns) >= {
-        "source", "candidate", "model", "preprocessing", "selected", "best_params", "RMSE_cv", "R2_pred",
+        "target", "source", "candidate", "model", "hyperparameters", "preprocessing", "selected",
+        "best_params", "RMSE_cv", "R2_pred",
     }  # fmt: skip
 
 
@@ -350,7 +357,7 @@ def test_too_many_scores_for_linear_regression_is_a_failure():
     X = {name: latent @ np.linalg.qr(rng.normal(size=(4, 4)))[0] for name in "abc"}
     with pytest.warns(UserWarning, match=r"\(a\+b\+c\)\. First reason: MLRRegressor requires fewer"):
         result = MidLevelFusion(cv=3, **QUIET).run(X, latent @ [1, -1, 2, 3])
-    assert result.n_components == {"a": 4, "b": 4, "c": 4}
+    assert result.n_scores == {"a": 4, "b": 4, "c": 4}
     assert len(result.fusions) == 3 and result.failures["combination"].tolist() == ["a+b+c"]
     assert "n_samples = 10 and n_features = 12" in result.failures["message"].item()
 
@@ -430,7 +437,7 @@ def test_summary(sources, results):
     X, y, *_ = sources
     useless = LowLevelFusion(combinations=[("a", "c")], **QUIET).run({**X, "a": X["c"] * 2, "b": X["b"]}, y)
     assert "NO FUSION WAS BETTER than the source b alone" in repr(useless)
-    assert useless.ranking["improvement"].iloc[-1] < 0
+    assert useless.ranking["improvement_pct"].iloc[-1] < 0
 
 
 def test_messages(sources, caplog):
@@ -484,24 +491,145 @@ def test_compare_levels(results, sources):
     table = compare_levels(*results.values())
     assert len(table) == 21 and table["RMSE_cv"].is_monotonic_increasing
     for level, result in results.items():
-        part = table[table["level"] == level].reset_index(drop=True)
-        expected = result.ranking.drop(columns="improvement").reset_index(drop=True)
+        part = table[table["run"] == level].reset_index(drop=True)
+        expected = result.ranking.drop(columns=["improvement_pct", "reference_source"]).reset_index(drop=True)
         pd.testing.assert_frame_equal(part[expected.columns], expected)
     with pytest.raises(ValueError, match="at least 2 results"):
         compare_levels(results["low"])
     with pytest.raises(TypeError, match="without a list"):
         compare_levels(list(results.values()), results["low"])
     shorter = LowLevelFusion(**QUIET).run({n: t[:40] for n, t in X.items()}, y[:40], new, y_new)
+    with pytest.raises(ValueError, match=r"different samples.*pd\.Series\(y_cal, name='clay'\)"):
+        compare_levels(results["mid"], shorter)
     with pytest.raises(ValueError, match="different samples"):
-        compare_levels(results["low"], shorter)
-    with pytest.raises(ValueError, match="different samples"):
-        compare_levels(results["low"], LowLevelFusion(**QUIET).run(X, y))
+        compare_levels(results["mid"], LowLevelFusion(**QUIET).run(X, y))
     other = LowLevelFusion(verbose=0, random_state=1).run(X, y, new, y_new)
     with pytest.warns(UserWarning, match="different folds"):
         compare_levels(results["mid"], other)
     absolute = LowLevelFusion(tuner=Tuner(criterion="maecv"), **QUIET).run(X, y, new, y_new)
     with pytest.raises(ValueError, match="different criteria"):
         compare_levels(results["mid"], absolute)
+
+
+def test_compare_levels_requires_the_same_target(sources):
+    X, y, *_ = sources
+    fusion = LowLevelFusion(MLRRegressor(), combinations=[("b", "c")], **QUIET)
+    clay = fusion.run(X, y.rename("clay"))
+    shorter = fusion.run({name: table[:40] for name, table in X.items()}, y[:40].rename("clay"))
+    with pytest.raises(ValueError, match=r"different targets \(clay, pH\)"):
+        compare_levels({"a": clay, "b": fusion.run(X, (y / 10).rename("pH"))})
+    with pytest.warns(UserWarning, match="different samples") as caught:
+        table = compare_levels({"all": clay, "part": shorter})
+    assert len(caught) == 1 and caught[0].filename == __file__
+    assert set(table["run"]) == {"all", "part"}
+    with pytest.raises(ValueError, match="has no name"):
+        compare_levels({"a": clay, "b": fusion.run(X, y / 10)})
+    assert len(compare_levels({"a": clay, "b": fusion.run(X, y)})) == 2 * 4  # Equal values.
+
+
+def test_compare_levels_requires_distinct_names(results, recwarn):
+    low = results["low"]
+    with pytest.raises(ValueError, match=r"2 results named 'low'.*dictionary"):
+        compare_levels(low, results["mid"], low)
+    assert set(compare_levels({"first": low, "second": low})["run"]) == {"first", "second"}
+    with pytest.raises(TypeError, match="names of the results"):
+        compare_levels({1: low, 2: low})
+    with pytest.raises(TypeError, match="ModelResult"):
+        compare_levels(low, low.best)
+    assert not recwarn.list
+
+
+# --------------------------------------------------------------------------------- identification
+SAVGOL = {
+    window: FunctionTransformer(savgol_filter, kw_args={"window_length": window, "polyorder": 1})
+    for window in (3, 5)
+}
+
+
+@pytest.fixture(scope="module")
+def configured(sources):
+    """Fusions with a different model and different steps in each source."""
+    X, y, *test = sources
+    y = y.rename("clay")
+    models = {
+        "a": PLSRegressor(2, preprocessing=SAVGOL[3]),
+        "b": SVMRegressor(kernel="linear", C=5, epsilon=0.2),
+        "c": PLSRegressor(1, preprocessing=[SAVGOL[5], SNV()]),
+    }
+    options = {"preprocessing": {"b": AutoScaler(ddof=0)}, "tuner": None, **QUIET}
+    final = RFRegressor(n_estimators=5, max_depth=3)
+    return {
+        "low": LowLevelFusion(final, **options).run(X, y, *test),
+        "mid": MidLevelFusion(final, **options).run(X, y, *test),
+        "high": HighLevelFusion(final, models, **options).run(X, y, *test),
+    }
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_each_row_states_the_model_that_produced_it(configured, level, sources):
+    result, new = configured[level], sources[2]
+    predictions = result.predictions.query("set == 'pred'").groupby("combination")
+    for _, row in result.ranking.iterrows():
+        single = row["kind"] == "source"
+        entry = result[row["combination"]]
+        # The class stated is that of the object whose predictions are in the table.
+        final = entry.model if single else entry.model.final_model_
+        assert row["model"] == type(final).__name__
+        data = new[row["combination"]] if single else new
+        rows = predictions.get_group(row["combination"])
+        np.testing.assert_allclose(rows["y_pred"], entry.model.predict(data))
+        assert set(rows["model"]) == {row["model"]} and set(rows["kind"]) == {row["kind"]}
+        assert row["target"] == "clay" and row["level"] == ("" if single else level)
+        assert (row["n_cal"], row["n_pred"], row["n_folds"], row["random_state"]) == (50, 20, 5, 0)
+        names = row["combination"].split("+")
+        assert row["n_variables"] == sum(new[name].shape[1] for name in names)
+        if not single:
+            assert row["hyperparameters"].startswith("n_estimators=5, max_depth=3")
+            assert row["n_fused_variables"] == final.estimator_.n_features_in_
+        assert row["optimized"] == ""
+
+
+def test_configuration_of_each_source_is_stated(configured):
+    ranking = configured["high"].ranking.set_index("combination")
+    smooth = "savgol_filter(window_length={}, polyorder=1)"
+    a, b, c = smooth.format(3), "AutoScaler(ddof=0)", f"{smooth.format(5)} -> SNV()"
+    assert ranking.at["a", "source_preprocessing"] == f"a: {a}"
+    assert ranking.at["a+b+c", "source_preprocessing"] == f"a: {a}; b: {b}; c: {c}"
+    assert ranking.at["b+c", "source_models"] == (
+        "b: SVMRegressor(kernel=linear, C=5, epsilon=0.2); c: PLSRegressor(n_components=1)"
+    )
+    assert ranking.at["b", "hyperparameters"] == "kernel=linear, C=5, epsilon=0.2"
+    assert ranking.at["a+b", "fused_preprocessing"] == "AutoScaler()"
+    assert (ranking.loc[["a", "b", "c"], ["source_models", "fused_preprocessing"]] == "").all(axis=None)
+    assert ranking["oof"].dropna().all() and ranking["oof"].isna().sum() == 3
+    data = configured["high"].metadata
+    assert data["source_preprocessing"] == {"a": [a], "b": [b], "c": c.split(" -> ")}
+    assert data["source_models"]["a"] == "PLSRegressor(n_components=2)" and data["target"] == "clay"
+    assert "0x" not in str(data["arguments"]) and "savgol_filter" in str(data["arguments"])
+    assert "0x" not in repr(configured["high"].best)
+    text = repr(configured["high"]["a+b"])
+    assert "High-level fusion: a+b | target: clay" in text
+    assert f"a: PLSRegressor(n_components=2) | preprocessing: {a}" in text
+
+
+def test_level_does_not_change_the_columns(configured):
+    columns = [list(result.ranking) for result in configured.values()]
+    assert columns[0] == columns[1] == columns[2] and len(columns[0]) == 47
+    for table in ("metrics", "predictions"):
+        names = ["target", "kind", "level", "combination", "model"]
+        assert all(list(getattr(r, table))[:5] == names for r in configured.values())
+
+
+def test_failures_are_identified(sources):
+    X, y, *_ = sources
+    X = {**X, "a": X["a"] * 0 + 1000 + np.arange(50)[:, None]}
+    fusion = HighLevelFusion(source_models=Fragile(n_estimators=5), tuner=None, **QUIET)
+    with pytest.warns(UserWarning, match="4 models could not be trained"):
+        table = fusion.run(X, y.rename("clay")).failures
+    names = ["target", "level", "combination", "model", "stage", "error", "message"]
+    assert table.columns.tolist() == names
+    assert set(table["target"]) == {"clay"} and set(table["level"]) == {"high"}
+    assert table["model"].tolist() == ["Fragile", *["MLRRegressor"] * 3]
 
 
 # ------------------------------------------------------------------------- the idea of the fusion

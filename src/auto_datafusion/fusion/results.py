@@ -17,6 +17,9 @@ by a :class:`~auto_datafusion.results.ModelResult`, exactly as those of
      |-- sources["xrf"]  --> ModelResult of the individual model
      |-- ["xrf", "nir"]  --> ModelResult of the fused model, whose .model is a FusedModel
 
+Every row of the tables states the target, the kind (``source`` or ``fusion``), the level, the
+combination and the model that produced it, so that rows remain identified after tables are joined.
+
 How the best combination is chosen
 ----------------------------------
 The combination with the smallest cross-validation error is selected (``criterion`` of the tuner,
@@ -46,13 +49,21 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ..results import ModelResult, SavedResult, to_basic
+from ..results import ModelResult, SavedResult, chain_text, to_basic
 from ._checks import label_of, suggestion
 
 __all__ = ["FusionResult", "compare_levels"]
 
 # Figure of merit that corresponds to each criterion.
 _FIGURES = {"rmsecv": "RMSE", "maecv": "MAE"}
+
+# Columns of the ranking that may be undefined in some rows, with types that accept it.
+_COLUMN_TYPES = {
+    "oof": "boolean",
+    **dict.fromkeys(
+        ["n_variables", "n_fused_variables", "n_cal", "n_pred", "n_folds", "random_state"], "Int64"
+    ),
+}
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -70,11 +81,11 @@ class FusionResult(SavedResult):
     fusions : dict of tuple to ModelResult
         Fused model of each combination.
     metadata : dict
-        Settings needed to understand and reproduce the result: level, arguments, preprocessing,
-        folds, seed, versions of the libraries and elapsed time.
+        Settings needed to understand and reproduce the result: target, level, arguments,
+        preprocessing, folds, seed, versions of the libraries and elapsed time.
     failures : pandas.DataFrame
-        Models that could not be fitted: ``combination``, ``stage``, ``error`` and ``message``. Empty
-        when everything succeeded.
+        Models that could not be fitted: ``target``, ``level``, ``combination``, ``model``, ``stage``,
+        ``error`` and ``message``. Empty when everything succeeded.
     source_selection : pandas.DataFrame or None
         High level only. One row per source and candidate of ``source_models``, with figures of
         merit, hyperparameters and the column ``selected``.
@@ -82,21 +93,25 @@ class FusionResult(SavedResult):
         High level with ``MLRRegressor`` only. Intercept and weight of each source in each
         combination, in the original unit of the target:
         ``y = intercept + sum(weight * prediction of the source)``.
-    n_components : dict of str to int or None
+    n_scores : dict of str to int or None
         Mid level only. Number of scores that each source provides.
 
     Attributes
     ----------
     metrics : pandas.DataFrame
-        One row per model and set (``cal``, ``cv``, ``pred``) with all figures of merit.
+        One row per model and set (``cal``, ``cv``, ``pred``) with all figures of merit, preceded by
+        ``target``, ``kind``, ``level``, ``combination`` and ``model``.
     ranking : pandas.DataFrame
-        One row per model, from the smallest to the largest cross-validation error, with the
-        figures of merit of all sets (``RMSE_cv``, ``R2_pred``, ...). ``improvement`` is the
-        percentage by which the cross-validation error is smaller than that of the best single
-        source; a negative value means that the fusion was not advantageous.
+        One row per model, from the smallest to the largest cross-validation error, with its
+        identification, its settings and the figures of merit of all sets (``RMSE_cv``,
+        ``R2_pred``, ...). ``model`` is the class that provides the predictions of the row,
+        ``hyperparameters`` contains its values and ``optimized`` the names of those selected by the
+        search. ``improvement_pct`` is the percentage by which the cross-validation error is smaller
+        than that of the best single source, stated in ``reference_source``; a negative value means
+        that the fusion was not advantageous.
     predictions : pandas.DataFrame
-        One row per prediction: ``combination``, ``kind``, ``sample``, ``set``, ``y_true`` and
-        ``y_pred``.
+        One row per prediction: the same identification followed by the columns of
+        :attr:`ModelResult.predictions <auto_datafusion.results.ModelResult>`.
     best_combination : tuple of str
         Fusion with the smallest cross-validation error.
     best : ModelResult
@@ -122,15 +137,14 @@ class FusionResult(SavedResult):
     failures: pd.DataFrame
     source_selection: pd.DataFrame | None = None
     weights: pd.DataFrame | None = None
-    n_components: dict[str, int] | None = None
+    n_scores: dict[str, int] | None = None
     metrics: pd.DataFrame = field(init=False)
     ranking: pd.DataFrame = field(init=False)
     predictions: pd.DataFrame = field(init=False)
 
     def __post_init__(self) -> None:
         """Assemble the tables from the individual results."""
-        entries = [((name,), "source", result) for name, result in self.sources.items()]
-        entries += [(names, "fusion", result) for names, result in self.fusions.items()]
+        entries = [*self.sources.values(), *self.fusions.values()]
         object.__setattr__(self, "metrics", _gather(entries, "metrics"))
         object.__setattr__(self, "predictions", _gather(entries, "predictions"))
         figure = f"{_FIGURES[self.metadata['criterion']]}_cv"
@@ -214,7 +228,7 @@ class FusionResult(SavedResult):
             "failures": self.failures.to_dict(orient="records"),
             "source_selection": _records(self.source_selection),
             "weights": _records(self.weights),
-            "n_components": self.n_components,
+            "n_scores": self.n_scores,
             "models": {
                 label_of(names): {
                     "best_params": result.best_params,
@@ -231,11 +245,12 @@ class FusionResult(SavedResult):
         """Return a readable summary."""
         data, table = self.metadata, self.ranking
         figure = f"{_FIGURES[data['criterion']]}_cv"
-        steps = " -> ".join(data["fused_preprocessing"]) or "none"
+        steps = chain_text(data["fused_preprocessing"])
+        named = f" | target: {data['target']}" if data["target"] else ""
         tested = f" and {data['n_samples_test']} test" if data["n_samples_test"] else ""
         lines = [
             f"{data['class']} | {len(data['sources'])} sources | {data['n_samples_cal']} "
-            f"calibration{tested} samples",
+            f"calibration{tested} samples{named}",
             f"  Final model: {data['final_model']} | fused preprocessing: {steps}",
             f"  Cross-validation: {data['n_folds']} folds, seed {data['random_state']}",
             f"  Best fusion: {label_of(self.best_combination)} | {figure} "
@@ -258,7 +273,7 @@ class FusionResult(SavedResult):
             for column in ("RMSE_cal", "RMSE_cv", "MAE_cv", "R2_cv", "RMSE_pred", "R2_pred")
             if column in table and (column != "MAE_cv" or figure == "MAE_cv")
         ]
-        columns = ["combination", "kind", "improvement", *shown]
+        columns = ["combination", "kind", "model", "improvement_pct", *shown]
         text = table[columns].head(12).to_string(float_format=lambda value: f"{value:.4g}")
         if len(table) > 12:
             text += f"\n... and {len(table) - 12} more; see ranking"
@@ -266,34 +281,38 @@ class FusionResult(SavedResult):
 
     def _improvement_of_the_best(self) -> float:
         """Return the improvement of the best fusion."""
-        return float(self.ranking.loc[self.ranking["kind"] == "fusion", "improvement"].iloc[0])
+        return float(self.ranking.loc[self.ranking["kind"] == "fusion", "improvement_pct"].iloc[0])
 
 
-def compare_levels(*results: FusionResult) -> pd.DataFrame:
+def compare_levels(*results: Any) -> pd.DataFrame:
     """Join the rankings of several fusions, such as the three levels, in a single table.
 
     Parameters
     ----------
-    *results : FusionResult
-        Results obtained with the same calibration and test samples.
+    *results : FusionResult or dict of str to FusionResult
+        Results obtained with the same target, calibration samples and test samples. Two fusions of
+        the same level require names, given in a single dictionary:
+        ``compare_levels({"high, oof": first, "high, no oof": second})``.
 
     Returns
     -------
     pandas.DataFrame
-        Rankings joined and ordered by the cross-validation error, with the additional columns
-        ``level`` and ``final_model``.
+        Rankings joined and ordered by the cross-validation error. The additional column ``run``
+        contains the name of each result, which by default is its level.
 
     Raises
     ------
     ValueError
-        If the samples, their reference values or the criteria differ, in which case the errors
-        cannot be compared.
+        If the targets or the criteria differ, in which case the errors cannot be compared; if the
+        samples differ and the target has no name; or if two results have the same name.
+    TypeError
+        If an argument is not the result of a fusion.
 
     Warns
     -----
     UserWarning
-        If the folds differ. Part of the difference between the errors is then due to the folds. Use
-        the same ``cv`` and ``random_state`` in all fusions.
+        If the samples or the folds differ. Part of the difference between the errors is then due to
+        them. Use the same data, ``cv`` and ``random_state`` in all fusions.
 
     Examples
     --------
@@ -303,42 +322,119 @@ def compare_levels(*results: FusionResult) -> pd.DataFrame:
     >>> settings = {"random_state": 0, "verbose": 0}
     >>> low = LowLevelFusion(**settings).run(data.X, data.y)
     >>> high = HighLevelFusion(**settings).run(data.X, data.y)
-    >>> sorted(compare_levels(low, high)["level"].unique())
+    >>> sorted(compare_levels(low, high)["run"].unique())
     ['high', 'low']
     """
-    if len(results) < 2:
-        raise ValueError(f"compare_levels requires at least 2 results, got {len(results)}.")
-    for result in results:
-        if not isinstance(result, FusionResult):
+    runs = named_results(results, "compare_levels", (FusionResult,), "the objects returned by run")
+    if len(runs) < 2:
+        raise ValueError(f"compare_levels requires at least 2 results, got {len(runs)}.")
+    names = [name for name, _ in runs]
+    repeated = next((name for name in names if names.count(name) > 1), None)
+    if repeated is not None:
+        raise ValueError(
+            f"There are {names.count(repeated)} results named {repeated!r}, whose rows could not be "
+            "distinguished. Give a name to each one with a dictionary: compare_levels({'first': a, "
+            "'second': b})."
+        )
+    first = runs[0][1]
+    _check_comparable([result for _, result in runs])
+    tables = []
+    for name, result in runs:
+        # The improvement refers to the sources of each result, not to those of the joined table.
+        table = result.ranking.drop(columns=["improvement_pct", "reference_source"])
+        table.insert(0, "run", name)
+        tables.append(table)
+    joined = pd.concat(tables, ignore_index=True)
+    return _ordered(joined, f"{_FIGURES[first.metadata['criterion']]}_cv")
+
+
+def named_results(
+    results: tuple[Any, ...], function: str, accepted: tuple[type, ...], expected: str
+) -> list[tuple[str, Any]]:
+    """Return the results given to a function that joins them, each one with its name.
+
+    Parameters
+    ----------
+    results : tuple
+        Positional arguments of the function: results, or one dictionary ``{name: result}``.
+    function : str
+        Name of the function, for the messages.
+    accepted : tuple of type
+        Classes accepted.
+    expected : str
+        Description of these classes, for the messages.
+
+    Returns
+    -------
+    list of tuple
+        Pairs of name and result. Without a dictionary, the name is the level of the fusion, or
+        ``"individual"`` for the result of a single source.
+
+    Raises
+    ------
+    TypeError
+        If an argument is not a result or if a name is not a text.
+
+    Examples
+    --------
+    >>> from auto_datafusion.fusion.results import FusionResult, named_results
+    >>> named_results(({},), "compare_levels", (FusionResult,), "the objects returned by run")
+    []
+    """
+    if len(results) == 1 and isinstance(results[0], Mapping):
+        runs = list(results[0].items())
+        for name, _ in runs:
+            if not isinstance(name, str) or not name.strip():
+                raise TypeError(f"The names of the results must be non-empty texts, got {name!r}.")
+    else:
+        runs = [(None, result) for result in results]
+    named = []
+    for name, result in runs:
+        if not isinstance(result, accepted):
             raise TypeError(
-                "compare_levels requires the objects returned by run, got "
-                f"{type(result).__name__}. Write compare_levels(low, mid, high), without a list."
+                f"{function} requires {expected}, got {type(result).__name__}. Write "
+                f"{function}(low, mid, high), without a list, or give a dictionary with a name for "
+                "each result."
             )
+        named.append((name or result.metadata["level"] or "individual", result))
+    return named
+
+
+def _check_comparable(results: list[FusionResult]) -> None:
+    """Refuse results whose errors have different meanings and warn about different conditions."""
     first = results[0]
-    criterion = first.metadata["criterion"]
-    for result in results[1:]:
-        if not _samples(first).equals(_samples(result)):
+    targets = list(dict.fromkeys(result.metadata["target"] for result in results))
+    known = [name for name in targets if name is not None]
+    if len(known) > 1:
+        raise ValueError(
+            f"The results predict different targets ({', '.join(known)}), so their errors cannot be "
+            "compared. Compare the results of one target at a time."
+        )
+    if any(result.metadata["criterion"] != first.metadata["criterion"] for result in results):
+        raise ValueError(
+            "The results were ordered by different criteria. Use the same criterion in all fusions."
+        )
+    if not all(_samples(first).equals(_samples(result)) for result in results[1:]):
+        if None in targets:
             raise ValueError(
-                "The results were obtained with different samples or reference values, so their "
-                "errors cannot be compared. Use the same X_cal, y_cal, X_test and y_test."
+                "The results were obtained with different samples or reference values, and y has no "
+                "name that confirms that the target is the same. Give it a name before the fusion: "
+                "y_cal = pd.Series(y_cal, name='clay')."
             )
-        if result.metadata["criterion"] != criterion:
-            raise ValueError("The results were ordered by different criteria.")
-    if any(result.metadata["fold_of_sample"] != first.metadata["fold_of_sample"] for result in results):
+        warnings.warn(
+            "The results were obtained with different samples or reference values, which accounts for "
+            "part of the difference between their errors. Use the same X_cal, y_cal, X_test and "
+            "y_test in all fusions.",
+            UserWarning,
+            stacklevel=3,
+        )
+    elif not all(_folds(first).equals(_folds(result)) for result in results[1:]):
         warnings.warn(
             "The results were obtained with different folds, which accounts for part of the "
             "difference between their errors. Use the same cv and random_state in all fusions.",
             UserWarning,
-            stacklevel=2,
+            stacklevel=3,
         )
-    tables = []
-    for result in results:
-        table = result.ranking.drop(columns="improvement")
-        table.insert(0, "level", result.metadata["level"])
-        table.insert(1, "final_model", result.metadata["final_model"])
-        tables.append(table)
-    joined = pd.concat(tables, ignore_index=True)
-    return _ordered(joined, f"{_FIGURES[criterion]}_cv")
 
 
 def _samples(result: FusionResult) -> pd.DataFrame:
@@ -347,14 +443,20 @@ def _samples(result: FusionResult) -> pd.DataFrame:
     return table.loc[table["set"] != "cv", ["sample", "set", "y_true"]].reset_index(drop=True)
 
 
-def _gather(entries: list[tuple[tuple[str, ...], str, ModelResult]], name: str) -> pd.DataFrame:
+def _folds(result: FusionResult) -> pd.Series:
+    """Return the fold in which each calibration sample was held out."""
+    table = result.best.predictions
+    return table.loc[table["set"] == "cv", "fold"].reset_index(drop=True)
+
+
+def _gather(entries: list[ModelResult], name: str) -> pd.DataFrame:
     """Join one table of all models, stating to which model each row belongs."""
     tables = []
-    for combination, kind, result in entries:
+    for result in entries:
         table = getattr(result, name)
         table = table.reset_index() if name == "metrics" else table.copy()
-        table.insert(0, "combination", label_of(combination))
-        table.insert(1, "kind", kind)
+        for position, (column, value) in enumerate(result._identification().items()):
+            table.insert(position, column, value)
         tables.append(table)
     return pd.concat(tables, ignore_index=True)
 
@@ -391,20 +493,43 @@ def flatten_metrics(result: ModelResult) -> dict[str, float]:
     }
 
 
-def _rank(entries: list[tuple[tuple[str, ...], str, ModelResult]], figure: str) -> pd.DataFrame:
+def describe_results(results: list[ModelResult]) -> pd.DataFrame:
+    """Return one row per model with its identification, its settings and its figures of merit.
+
+    Parameters
+    ----------
+    results : list of ModelResult
+        Results of individual or fused models.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Rows in the order received. Texts that do not apply are empty.
+
+    Examples
+    --------
+    >>> from auto_datafusion import PLSRegressor, fit_report
+    >>> from auto_datafusion.datasets import load_recipe
+    >>> from auto_datafusion.fusion.results import describe_results
+    >>> data = load_recipe("small_sample")
+    >>> result = fit_report(PLSRegressor(2), data.X["source_1"], data.y, random_state=0, source="nir")
+    >>> describe_results([result])[["combination", "model", "hyperparameters"]].values.tolist()
+    [['nir', 'PLSRegressor', 'n_components=2']]
+    """
+    rows = [{**result._description(), **flatten_metrics(result)} for result in results]
+    return pd.DataFrame(rows).astype(_COLUMN_TYPES)
+
+
+def _rank(entries: list[ModelResult], figure: str) -> pd.DataFrame:
     """Order the models by the cross-validation error and compare them with the best source."""
-    rows = [
-        {
-            "combination": label_of(combination),
-            "kind": kind,
-            "n_sources": len(combination),
-            **flatten_metrics(result),
-        }
-        for combination, kind, result in entries
-    ]
-    table = pd.DataFrame(rows)
-    reference = table.loc[table["kind"] == "source", figure].min()  # NaN without any source.
-    table.insert(3, "improvement", 100 * (1 - table[figure] / reference))
+    table = describe_results(entries)
+    singles = table.loc[table["kind"] == "source"].sort_values(figure, kind="stable")
+    reference = singles[figure].iloc[0] if len(singles) else np.nan
+    position = table.columns.get_loc("random_state") + 1
+    table.insert(position, "improvement_pct", 100 * (1 - table[figure] / reference))
+    table.insert(
+        position + 1, "reference_source", singles["combination"].iloc[0] if len(singles) else ""
+    )
     return _ordered(table, figure)
 
 

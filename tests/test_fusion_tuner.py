@@ -362,7 +362,7 @@ def test_criterion_governs_every_choice(sources, searches):
         for _, group in result.source_selection.groupby("source"):
             assert group.loc[group["selected"], figure].item() == group[figure].min()
         best_source = table.loc[table["kind"] == "source", figure].min()
-        np.testing.assert_allclose(table["improvement"], 100 * (1 - table[figure] / best_source))
+        np.testing.assert_allclose(table["improvement_pct"], 100 * (1 - table[figure] / best_source))
         results[criterion] = table["combination"].tolist()
     assert results["rmsecv"] != results["maecv"]
 
@@ -440,7 +440,7 @@ def test_one_standard_error_applies_to_pls(linear):
     result = MidLevelFusion(tuner=Tuner(search=search), **QUIET).run(X, linear.y)
     for name, table in X.items():
         direct = fit_report(Tuner(PLS, search=search, **QUIET), table, linear.y)
-        assert result.n_components[name] == direct.best_params["n_components"]
+        assert result.n_scores[name] == direct.best_params["n_components"]
 
 
 # ------------------------------------------------------------------------ forms of source_models
@@ -530,7 +530,7 @@ def test_another_extractor_requires_no_change_in_the_package(sources):
     tuner = Tuner(space={"PCRRegressor": {"n_components": (1, 3)}})
     result = MidLevelFusion(extractor=PCRRegressor(), tuner=tuner, **QUIET).run(X, y, new)
     assert set(result.sources["a"].search_history["n_components"]) == {1, 2, 3}
-    counts = result.n_components
+    counts = result.n_scores
     scores = {n: PCA(counts[n], svd_solver="full").fit(X[n].to_numpy()) for n in PAIR}
     fused, other = (
         np.hstack([scores[n].transform(part[n].to_numpy()) for n in PAIR]) for part in (X, new)

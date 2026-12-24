@@ -106,7 +106,8 @@ def test_replicates_kept_together_do_not_influence_each_other(sources, fusion):
     changed[pair] += 0.3 * y.std()
     settings = {"cv": PredefinedSplit(numbers), "random_state": 0, "verbose": 0}
     before, after = (fusion(**settings).run(X, target) for target in (y, changed))
-    assert before.metadata["fold_of_sample"] == numbers.tolist()
+    held = before.best.predictions.query("set == 'cv'")["fold"]
+    assert held.tolist() == (numbers + 1).tolist()
     assert selected(before) == selected(after)
     for kind in ("source",) if fusion is HighLevelFusion else ("source", "fusion"):
         difference = (held_out(after, kind) - held_out(before, kind)).abs()
@@ -133,7 +134,7 @@ def test_test_set_never_influences_the_models(sources, fusion):
         fusion(random_state=0, verbose=0).run(X, y, *test)
         for test in ((), (new, y_new), (other, -y_new))
     ]
-    columns = ["combination", "improvement", "RMSE_cv", "RMSE_cal", "R2_cv"]
+    columns = ["combination", "improvement_pct", "RMSE_cv", "RMSE_cal", "R2_cv"]
     for result in results[1:]:
         pd.testing.assert_frame_equal(result.ranking[columns], results[0].ranking[columns])
 

@@ -97,7 +97,7 @@ from ._checks import (
     label_of,
 )
 from ._optimization import FixedFolds, Settings, SharedTuner
-from ._run import Run
+from ._run import FAILURE_COLUMNS, Run
 from ._stages import FitMemory, SourceStage
 from .model import FusedModel
 from .results import FusionResult
@@ -196,7 +196,8 @@ class BaseFusion(BaseEstimator):
             ``{"xrf": X1, "nir": X2}``. At least 2 sources are required. Row *i* must be the same
             sample in all of them. Names must not contain ``+`` or ``:``.
         y_cal : array-like of shape (n_samples,)
-            Calibration target.
+            Calibration target. The name of a Series, or of the only column of a DataFrame, identifies
+            the target in all tables of the result, e.g. ``pd.Series(values, name="clay")``.
         X_test : dict of str to array-like, optional
             Test data, with the same sources and variables. Without them, there are no figures of
             merit of the set ``pred``.
@@ -239,9 +240,7 @@ class BaseFusion(BaseEstimator):
                 sources=run.sources,
                 fusions=fusions,
                 metadata=self._describe(run, seconds),
-                failures=pd.DataFrame(
-                    run.failures, columns=["combination", "stage", "error", "message"]
-                ),
+                failures=pd.DataFrame(run.failures, columns=FAILURE_COLUMNS),
                 **extras,
             )
             if run.failures:
@@ -484,10 +483,11 @@ class BaseFusion(BaseEstimator):
                     )
                 except Exception as error:
                     note = f"{type(model).__name__}: " if len(models) > 1 else ""
-                    run.fail((name,), "source", error, note)
+                    run.fail((name,), "source", model, error, note)
                     run.causes[name] = error
                     continue
                 row = {
+                    "target": run.target_name or "",
                     "source": name,
                     "candidate": number,
                     "model": type(model).__name__,
@@ -524,7 +524,7 @@ class BaseFusion(BaseEstimator):
                     training, fused, joined, test, run, started, **self._identity(fused, joined)
                 )
             except Exception as error:
-                run.fail(combination, "combination", error)
+                run.fail(combination, "combination", run.final, error)
                 last = error
                 continue
             fusions[combination] = result
@@ -641,9 +641,6 @@ class BaseFusion(BaseEstimator):
 
     def _describe(self, run: Run, seconds: float) -> dict[str, Any]:
         """Gather what is needed to understand and reproduce the fusion."""
-        fold_of_sample = np.empty(run.target.size, dtype=int)
-        for number, (_, held_out) in enumerate(run.settings.folds):
-            fold_of_sample[held_out] = number
         sources, combinations = self._count_optimizations(run)
         # At the low level, the steps of the fused matrix are not part of those of the sources.
         separate = self.level != "low"
@@ -671,7 +668,6 @@ class BaseFusion(BaseEstimator):
             "n_samples_cal": int(run.target.size),
             "n_samples_test": len(run.test_labels),
             "n_folds": len(run.settings.folds),
-            "fold_of_sample": fold_of_sample.tolist(),
             "random_state": run.settings.random_state,
             "ddof": int(run.ddof),
             "n_optimizations": {"sources": sources, "combinations": combinations},

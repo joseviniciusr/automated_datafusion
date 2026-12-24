@@ -75,7 +75,8 @@ data = make_multisource_regression(
 )
 X_cal = {name: table[:100] for name, table in data.X.items()}     # {"xrf": 100 x 60, "nir": ..., "vis": ...}
 X_test = {name: table[100:] for name, table in data.X.items()}
-y_cal, y_test = data.y[:100], data.y[100:]
+y = data.y.rename("clay")                                         # the name identifies the target in all tables
+y_cal, y_test = y[:100], y[100:]
 
 result = LowLevelFusion(random_state=0).run(X_cal, y_cal, X_test, y_test)
 
@@ -90,21 +91,21 @@ The summary contains one row per model, from the smallest to the largest error o
 <!-- table: summary -->
 
 ```text
-LowLevelFusion | 3 sources | 100 calibration and 30 test samples
+LowLevelFusion | 3 sources | 100 calibration and 30 test samples | target: clay
   Final model: PLSRegressor | fused preprocessing: AutoScaler()
   Cross-validation: 5 folds, seed 0
   Best fusion: xrf+nir+vis | RMSE_cv 0.9941
   55.3 % below the best single source (xrf)
 
-      combination    kind  improvement  RMSE_cal  RMSE_cv  R2_cv  RMSE_pred  R2_pred
+      combination    kind         model  improvement_pct  RMSE_cal  RMSE_cv  R2_cv  RMSE_pred  R2_pred
 rank
-1     xrf+nir+vis  fusion         55.3    0.4638   0.9941 0.8778      1.109   0.7506
-2         xrf+nir  fusion        19.42     1.399    1.792 0.6027      1.346    0.633
-3         xrf+vis  fusion        13.43     1.657    1.925 0.5415      1.616   0.4705
-4         nir+vis  fusion        8.038     1.802    2.045 0.4826      1.686   0.4243
-5             xrf  source            0     1.908    2.224 0.3882       1.84   0.3137
-6             vis  source        -9.68     2.306    2.439  0.264      2.295 -0.06719
-7             nir  source       -11.81     2.394    2.487 0.2352      2.108  0.09981
+1     xrf+nir+vis  fusion  PLSRegressor             55.3    0.4638   0.9941 0.8778      1.109   0.7506
+2         xrf+nir  fusion  PLSRegressor            19.42     1.399    1.792 0.6027      1.346    0.633
+3         xrf+vis  fusion  PLSRegressor            13.43     1.657    1.925 0.5415      1.616   0.4705
+4         nir+vis  fusion  PLSRegressor            8.038     1.802    2.045 0.4826      1.686   0.4243
+5             xrf  source  PLSRegressor                0     1.908    2.224 0.3882       1.84   0.3137
+6             vis  source  PLSRegressor            -9.68     2.306    2.439  0.264      2.295 -0.06719
+7             nir  source  PLSRegressor           -11.81     2.394    2.487 0.2352      2.108  0.09981
 ```
 
 <!-- end of table -->
@@ -565,7 +566,7 @@ conclusions. An error is raised only if all combinations fail.
 ```text
 FusionResult
  |-- metrics, ranking, predictions, best_combination, best, failures, metadata
- |-- source_selection, weights (high level) | n_components (mid level)
+ |-- source_selection, weights (high level) | n_scores (mid level)
  |-- result["xrf"]          -> ModelResult of the individual model
  |-- result["xrf", "nir"]   -> ModelResult of the fused model
                                  |-- .model -> FusedModel
@@ -575,20 +576,20 @@ FusionResult
 
 | Attribute | Content |
 |---|---|
-| `ranking` | one row per model, from the smallest to the largest RMSECV: `combination`, `kind`, `n_sources`, `improvement` and **all** figures of merit of the three sets (`RMSE_cv`, `R2_pred`, ...) |
-| `metrics` | one row per model and set (`cal`, `cv`, `pred`), with all [figures of merit](metrics.md) |
-| `predictions` | one row per prediction: `combination`, `kind`, `sample`, `set`, `y_true`, `y_pred` |
+| `ranking` | one row per model, from the smallest to the largest RMSECV: [identification, settings](#columns-of-the-ranking) and **all** figures of merit of the three sets (`RMSE_cv`, `R2_pred`, ...) |
+| `metrics` | one row per model and set (`cal`, `cv`, `pred`): `target`, `kind`, `level`, `combination`, `model` and all [figures of merit](metrics.md) |
+| `predictions` | one row per prediction: the same identification and the [columns of `ModelResult`](results.md#predictions) |
 | `best_combination`, `best` | sources of the best fusion and its `ModelResult` |
 | `sources`, `fusions` | dictionaries with the `ModelResult` of each source and of each combination |
-| `failures` | models that could not be trained: `combination`, `stage`, `error`, `message`; empty if there are none |
-| `metadata` | level, all arguments, preprocessing, folds, seed, number of optimizations, versions and time |
+| `failures` | models that could not be trained: `target`, `level`, `combination`, `model`, `stage`, `error`, `message`; empty if there are none |
+| `metadata` | target, level, all arguments, preprocessing, folds, seed, number of optimizations, versions and time |
 | `source_selection` | high level: one row per source and candidate, with figures of merit, hyperparameters and `selected` |
 | `weights` | high level with MLR: intercept and weight of each source, one row per combination |
-| `n_components` | mid level: number of scores of each source |
+| `n_scores` | mid level: number of scores of each source |
 
-- **`kind`** is `source` or `fusion`.
-- **`improvement`** is the percentage by which the RMSECV is smaller than that of the best single source. A negative
-  value means that the fusion was not worthwhile. If no fusion is better than the best source, the printed summary says so.
+- **`improvement_pct`** is the percentage by which the RMSECV is smaller than that of the best single source, whose name is in
+  `reference_source`. A negative value means that the fusion was not worthwhile. If no fusion is better than the best source, the
+  printed summary says so.
 - **The sources on their own**, with which the fusions are compared, are evaluated in the way of each level:
 
   | Level | Model of `result["xrf"]` |
@@ -600,6 +601,30 @@ FusionResult
 - **`weights`** are in the original unit of `y`, whatever the preprocessing:
   `y = intercept + sum of (weight × prediction of the source)`.
 - Attributes that do not apply to the level are `None`.
+
+### Columns of the ranking
+
+Every row can be understood on its own, even after the table is joined to others:
+
+| Column | Content |
+|---|---|
+| `target` | name of `y`: that of the Series or of the only column of the DataFrame; empty if it has none |
+| `kind`, `level` | `source` or `fusion`; `low`, `mid` or `high`, empty for the sources on their own |
+| `combination`, `n_sources` | sources used, e.g. `xrf+nir` |
+| `model` | class that provides the predictions of the row: the final model of a fusion, or the model of the source |
+| `hyperparameters` | values of this model, optimized or not |
+| `optimized` | names of those selected by a search |
+| `source_models` | mid and high levels: model of each source, with its values |
+| `source_preprocessing` | steps of each source in the order of execution, with their arguments |
+| `fused_preprocessing` | steps of the fused matrix; empty for the sources |
+| `oof` | high level: whether held-out predictions were fused |
+| `n_variables`, `n_fused_variables` | variables of the sources, and columns that the final model receives |
+| `n_cal`, `n_pred`, `n_folds`, `random_state` | samples of calibration and test, folds and seed |
+| `improvement_pct`, `reference_source` | comparison with the best single source |
+
+The target is identified if `y` has a name, e.g. `y_cal = pd.Series(values, name="clay")`.
+
+### Methods
 
 | Method | Use |
 |---|---|
@@ -708,11 +733,18 @@ from auto_datafusion import MidLevelFusion, compare_levels
 mid = MidLevelFusion(**settings).run(X_cal, y_cal, X_test, y_test)
 high = HighLevelFusion(**settings).run(X_cal, y_cal, X_test, y_test)
 table = compare_levels(result, mid, high)
-print(table[["level", "combination", "RMSE_cv", "RMSE_pred"]].head())
+print(table[["run", "combination", "model", "RMSE_cv", "RMSE_pred"]].head())
 ```
 
-Use the same `cv` and `random_state` in all fusions, otherwise part of the difference is due to the folds, and a warning
-is issued. Different samples are an error.
+The column `run` contains the level of each result. Two fusions of the same level need names, which are given in a dictionary:
+`compare_levels({"high, oof": first, "high, no oof": second})`.
+
+| Situation | Answer |
+|---|---|
+| targets with different names, or different criteria | error: the errors cannot be compared |
+| the same target, but different samples | warning |
+| `y` without a name and different samples or values | error, which requests the name of the target |
+| different folds | warning: part of the difference is due to the folds; use the same `cv` and `random_state` |
 
 The following example has three complementary sources, 100 calibration and 200 test samples, and the default settings:
 

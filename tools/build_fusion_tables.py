@@ -457,7 +457,7 @@ def levels() -> str:
     fusions = (LowLevelFusion, MidLevelFusion, HighLevelFusion)
     table = compare_levels(*(fusion(**QUIET).run(*parts) for fusion in fusions))
     rows = [
-        [rank, row.level, row.combination, float(row.RMSE_cv), float(row.RMSE_pred)]
+        [rank, row.run, row.combination, float(row.RMSE_cv), float(row.RMSE_pred)]
         for rank, row in zip(table.index, table.itertuples(), strict=True)
     ]
     return markdown(["Rank", "Level", "Combination", "RMSECV", "RMSEP"], rows)

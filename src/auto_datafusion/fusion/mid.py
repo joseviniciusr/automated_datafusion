@@ -31,7 +31,7 @@ Examples
 >>> data = load_recipe("small_sample")
 >>> result = MidLevelFusion(random_state=0, verbose=0).run(data.X, data.y)
 >>> model = result["source_1", "source_2"].model
->>> len(model.features) == sum(result.n_components.values())
+>>> len(model.features) == sum(result.n_scores.values())
 True
 """
 
@@ -160,7 +160,7 @@ class MidLevelFusion(BaseFusion):
     >>> from auto_datafusion.datasets import load_recipe
     >>> data = load_recipe("reference_linear")
     >>> result = MidLevelFusion(random_state=0, verbose=0).run(data.X, data.y)
-    >>> sorted(result.n_components)
+    >>> sorted(result.n_scores)
     ['source_1', 'source_2', 'source_3']
 
     A random forest as the final model. Only the number of latent variables is optimized, because the
@@ -259,7 +259,7 @@ class MidLevelFusion(BaseFusion):
 
     def _extras(self, run: Run, fusions: dict[tuple[str, ...], ModelResult]) -> dict[str, Any]:
         """Report the number of scores of each source."""
-        return {"n_components": {name: self._width(name, run) for name in run.trainings}}
+        return {"n_scores": {name: self._width(name, run) for name in run.trainings}}
 
     @staticmethod
     def _width(name: str, run: Run) -> int:

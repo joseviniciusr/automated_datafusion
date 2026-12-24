@@ -136,6 +136,10 @@ need.
 **Different indexes of `X` and `y` are always an error**, even if they contain the same labels in another order.
 Aligning them silently could leave predictions undefined or paired with other samples.
 
+**Every row identifies the model that produced it.** Tables are often joined, filtered and copied to other programs. A row states the
+target, the sources, the level, the class that provides the prediction, its hyperparameters and all steps with their arguments,
+without depending on the name of the file or on the order of the rows.
+
 **Optimized and fixed values are separated.** `best_params` contains only what a search selected, `metadata["parameters"]` all values, and
 `metadata["space"]` the intervals. A value that was chosen by the user is thus never reported as the outcome of an optimization.
 

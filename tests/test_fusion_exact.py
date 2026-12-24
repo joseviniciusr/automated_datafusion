@@ -109,7 +109,7 @@ def test_mid_level(sources, tuner):
     result = MidLevelFusion(tuner=tuner, **given, **QUIET).run(X, y, new, y_new)
     best = {name: best_pls(X[name], y, **limits(name, searched)) for name in X}
     chosen = {name: k for name, (k, _) in best.items()}
-    assert result.n_components == chosen
+    assert result.n_scores == chosen
     for name in X:
         assert result[name].metrics.at["cv", "RMSE"] == pytest.approx(best[name][1])
         assert (result[name].search_history is not None) == searched

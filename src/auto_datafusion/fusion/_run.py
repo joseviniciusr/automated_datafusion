@@ -23,7 +23,10 @@ from ._checks import SourceLayout, clean_message, label_of
 from ._optimization import Settings, SharedTuner
 from ._stages import FitMemory
 
-__all__ = ["Run"]
+__all__ = ["FAILURE_COLUMNS", "Run"]
+
+# Columns of the table of failures, which exist even when it is empty.
+FAILURE_COLUMNS = ["target", "level", "combination", "model", "stage", "error", "message"]
 
 
 @dataclass
@@ -67,11 +70,16 @@ class Run:
             return None
         return self.layout.join(self.test_blocks, combination)
 
-    def fail(self, combination: Sequence[str], stage: str, error: Exception, note: str = "") -> None:
+    def fail(
+        self, combination: Sequence[str], stage: str, model: BaseModel, error: Exception, note: str = ""
+    ) -> None:
         """Register a model that could not be fitted."""
         self.failures.append(
             {
+                "target": self.target_name or "",
+                "level": self.level,
                 "combination": label_of(combination),
+                "model": type(model).__name__,
                 "stage": stage,
                 "error": type(error).__name__,
                 "message": note + clean_message(error),

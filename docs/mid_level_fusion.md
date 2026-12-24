@@ -23,7 +23,7 @@ y_cal, y_test = data.y[:100], data.y[100:]
 
 settings = {"random_state": 0, "verbose": 0}
 result = MidLevelFusion(**settings).run(X_cal, y_cal, X_test, y_test)
-print(result.n_components)                          # number of scores of each source
+print(result.n_scores)                              # number of scores of each source
 print(result["xrf", "nir"].model.features)          # xrf:LV1, xrf:LV2, ..., nir:LV1, ...
 ```
 
@@ -123,7 +123,7 @@ fusion = MidLevelFusion(
     preprocessing={"xrf": PoissonScaler(), "nir": SNV()},     # NIR: first SNV, then AutoScaler
     **settings,
 )
-print(fusion.run(X_cal, y_cal).n_components)
+print(fusion.run(X_cal, y_cal).n_scores)
 ```
 
 ## Another interval of latent variables
@@ -134,7 +134,7 @@ The interval belongs to the `space` of the tuner, and applies to all PLS models 
 from auto_datafusion import Tuner
 
 wider = MidLevelFusion(tuner=Tuner(space={"PLSRegressor": {"n_components": (1, 15)}}), **settings)
-print(wider.run(X_cal, y_cal).n_components)
+print(wider.run(X_cal, y_cal).n_scores)
 ```
 
 To use numbers that you already know, turn the search off for PLS with an empty entry. Each source then uses the number of its
@@ -146,7 +146,7 @@ known = MidLevelFusion(
     tuner=Tuner(space={"PLSRegressor": {}}),
     **settings,
 )
-print(known.run(X_cal, y_cal).n_components)         # {'xrf': 4, 'nir': 3}
+print(known.run(X_cal, y_cal).n_scores)             # {'xrf': 4, 'nir': 3}
 ```
 
 ## Interpretation
