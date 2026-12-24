@@ -98,6 +98,12 @@ class RFRegressor(RegressorMixin, BaseModel):
         "max_features": "real",
         "bootstrap": "categorical",
     }
+    main_parameters: ClassVar[tuple[str, ...]] = (
+        "n_estimators",
+        "max_depth",
+        "min_samples_leaf",
+        "max_features",
+    )
     default_n_iter: ClassVar[int] = 30
 
     def __init__(

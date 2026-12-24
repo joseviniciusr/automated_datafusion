@@ -86,6 +86,7 @@ class PLSRegressor(RegressorMixin, TransformerMixin, BaseModel):
     """
 
     parameter_kinds: ClassVar[dict[str, str]] = {"n_components": "integer"}
+    main_parameters: ClassVar[tuple[str, ...]] = ("n_components",)
     exhaustive_search_only: ClassVar[bool] = True
 
     def __init__(self, n_components: int = 2, preprocessing: Any = None):

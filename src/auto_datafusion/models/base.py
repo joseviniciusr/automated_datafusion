@@ -22,9 +22,10 @@ Adding another model
 1. Create a subclass whose constructor only stores its arguments, ``preprocessing`` included.
 2. Declare ``parameter_kinds``, i.e. whether each hyperparameter is ``"real"``, ``"integer"`` or
    ``"categorical"``.
-3. Implement ``default_space`` and ``_make_estimator``. Continuous intervals must state the number
+3. Declare ``main_parameters``, the hyperparameters that are always shown in the results.
+4. Implement ``default_space`` and ``_make_estimator``. Continuous intervals must state the number
    of ``points`` that represent them in an exhaustive search.
-4. Export the class in ``models/__init__.py`` and add it to the list of models of the tests.
+5. Export the class in ``models/__init__.py`` and add it to the list of models of the tests.
 
 The tuner, the reports and the common tests then work without modification.
 
@@ -49,18 +50,19 @@ import numpy as np
 from sklearn.base import BaseEstimator
 from sklearn.utils.validation import check_is_fitted
 
+from .._logging import format_params
 from .._validation import check_X, check_X_y
-from ..preprocessing import PreprocessingChain
+from ..preprocessing import PreprocessingChain, changed_arguments
 from ..tasks import get_task_profile
 
-__all__ = ["BaseModel"]
+__all__ = ["BaseModel", "describe_model", "reported_parameters"]
 
 
 class BaseModel(BaseEstimator):
     """Abstract model made of preprocessing steps and one estimator.
 
-    Subclasses define the constructor, :attr:`parameter_kinds`, :meth:`default_space` and
-    ``_make_estimator``.
+    Subclasses define the constructor, :attr:`parameter_kinds`, :attr:`main_parameters`,
+    :meth:`default_space` and ``_make_estimator``.
 
     Attributes
     ----------
@@ -85,6 +87,10 @@ class BaseModel(BaseEstimator):
 
     #: Type of each hyperparameter: "real", "integer" or "categorical".
     parameter_kinds: ClassVar[dict[str, str]] = {}
+
+    #: Hyperparameters that are always shown in the results. The others are shown only when their
+    #: values differ from the default ones.
+    main_parameters: ClassVar[tuple[str, ...]] = ()
 
     #: Whether the only hyperparameter is an integer with few values. In this case the tuner
     #: always tries all of them, whatever the search strategy requested.
@@ -197,6 +203,18 @@ class BaseModel(BaseEstimator):
         """Name the hyperparameters that have no effect when combined with the others."""
         return ()
 
+    def _reported_parameters(self, inactive: Any = None) -> dict[str, Any]:
+        """Return the hyperparameters that describe the model, without those that have no effect."""
+        current = self.get_params(deep=False)
+        standard = type(self)().get_params(deep=False)
+        hidden = self._inactive_parameters(current) if inactive is None else inactive
+        return {
+            name: current[name]
+            for name in self.parameter_kinds
+            if name not in hidden
+            and (name in self.main_parameters or current[name] != standard[name])
+        }
+
     def _check_hyperparameters(self) -> None:
         """Verify the hyperparameters with the rules of scikit-learn, without fitting."""
         try:
@@ -211,3 +229,54 @@ class BaseModel(BaseEstimator):
         """Validate and preprocess new data."""
         check_is_fitted(self, "estimator_")
         return self.preprocessing_.transform(check_X(self, X, reset=False))
+
+
+def reported_parameters(model: Any) -> dict[str, Any]:
+    """Return the hyperparameters that identify a model in tables and messages.
+
+    Parameters
+    ----------
+    model : estimator
+        Model of this package or of another library.
+
+    Returns
+    -------
+    dict
+        The main hyperparameters and those that differ from the default ones. Those without effect,
+        such as ``gamma`` with the linear kernel, are omitted. For models of other libraries, only the
+        ones that differ.
+
+    Examples
+    --------
+    >>> from auto_datafusion import SVMRegressor
+    >>> from auto_datafusion.models.base import reported_parameters
+    >>> reported_parameters(SVMRegressor(kernel="linear", C=5, tol=0.01))
+    {'kernel': 'linear', 'C': 5, 'epsilon': 0.1, 'tol': 0.01}
+    """
+    if isinstance(model, BaseModel):
+        return model._reported_parameters()
+    changed = changed_arguments(model)
+    return {name: value for name, value in changed.items() if name != "random_state"}
+
+
+def describe_model(model: Any) -> str:
+    """Write a model with the hyperparameters that identify it.
+
+    Parameters
+    ----------
+    model : estimator
+        Model of this package or of another library.
+
+    Returns
+    -------
+    str
+        Text such as ``"PLSRegressor(n_components=4)"``.
+
+    Examples
+    --------
+    >>> from auto_datafusion import MLRRegressor, PLSRegressor
+    >>> from auto_datafusion.models.base import describe_model
+    >>> describe_model(PLSRegressor(4)), describe_model(MLRRegressor())
+    ('PLSRegressor(n_components=4)', 'MLRRegressor()')
+    """
+    return f"{type(model).__name__}({format_params(reported_parameters(model))})"

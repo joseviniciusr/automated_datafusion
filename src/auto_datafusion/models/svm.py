@@ -116,6 +116,14 @@ class SVMRegressor(RegressorMixin, BaseModel):
         "tol": "real",
         "max_iter": "integer",
     }
+    main_parameters: ClassVar[tuple[str, ...]] = (
+        "kernel",
+        "C",
+        "epsilon",
+        "gamma",
+        "degree",
+        "coef0",
+    )
 
     def __init__(
         self,

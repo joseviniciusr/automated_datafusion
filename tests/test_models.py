@@ -25,6 +25,7 @@ from auto_datafusion import (
     Tuner,
     fit_report,
 )
+from auto_datafusion.models.base import describe_model
 
 MODELS = [
     PLSRegressor(3),
@@ -303,3 +304,19 @@ def test_limit_of_iterations_prevents_endless_fits(small):
     X, y = small
     with pytest.warns(ConvergenceWarning):
         SVMRegressor(kernel="linear", C=1e6, max_iter=50).fit(X, y)
+
+
+@pytest.mark.parametrize(
+    "model, expected",
+    [
+        (PLSRegressor(4), "PLSRegressor(n_components=4)"),
+        (MLRRegressor(), "MLRRegressor()"),
+        (SVMRegressor(kernel="linear", C=5), "SVMRegressor(kernel=linear, C=5, epsilon=0.1)"),
+        (SVMRegressor(preprocessing=SNV()), "SVMRegressor(kernel=rbf, C=1, epsilon=0.1, gamma=scale)"),
+        (SVR(C=3), "SVR(C=3)"),
+        (RandomForestRegressor(random_state=0), "RandomForestRegressor()"),
+    ],
+    ids=str,
+)
+def test_description_of_a_model(model, expected):
+    assert describe_model(model) == expected
