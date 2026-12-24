@@ -16,18 +16,21 @@ from auto_datafusion import (
     SNV,
     AutoScaler,
     MeanCenter,
+    MLRRegressor,
     PLSRegressor,
     PoissonScaler,
     RandomSearch,
     RFRegressor,
     SVMRegressor,
     Tuner,
+    fit_report,
 )
 
 MODELS = [
     PLSRegressor(3),
     SVMRegressor(C=10),
     RFRegressor(n_estimators=10, random_state=0),
+    MLRRegressor(),
 ]
 
 
@@ -50,6 +53,8 @@ def _expected_failures(estimator):
         SVMRegressor(),
         SVMRegressor(preprocessing=[AutoScaler()]),
         RFRegressor(n_estimators=5),
+        MLRRegressor(),
+        MLRRegressor(preprocessing=[AutoScaler()]),
         Tuner(PLSRegressor(), cv=2, verbose=0, random_state=0),
         Tuner(SVMRegressor(), search=RandomSearch(2), cv=2, verbose=0, random_state=0),
     ],
@@ -79,6 +84,38 @@ def test_pls_components_equal_separate_models(linear, preprocessing):
     if preprocessing is None:
         original = PLSRegression(12, scale=False).fit(X[:80], y[:80]).predict(X[80:]).ravel()
         np.testing.assert_allclose(path[:, -1], original)
+
+
+def test_linear_regression_solves_the_normal_equations(small):
+    X, y = small
+    model = MLRRegressor().fit(X, y)
+    design = np.c_[np.ones(40), X]
+    expected = np.linalg.solve(design.T @ design, design.T @ y)
+    np.testing.assert_allclose(model.estimator_.intercept_, expected[0])
+    np.testing.assert_allclose(model.estimator_.coef_, expected[1:])
+    np.testing.assert_allclose(model.predict(X), design @ expected)
+    # Scaling changes the coefficients, not the predictions.
+    scaled = MLRRegressor(AutoScaler()).fit(X, y)
+    np.testing.assert_allclose(scaled.predict(X), model.predict(X))
+    np.testing.assert_allclose(scaled.estimator_.coef_, expected[1:] * X.std(axis=0, ddof=1))
+
+
+def test_linear_regression_requires_more_samples_than_variables(small, fits):
+    X, y = small
+    MLRRegressor().fit(X[:7], y[:7])
+    with pytest.raises(ValueError, match="n_samples = 6 and n_features = 6.*PLSRegressor"):
+        MLRRegressor().fit(X[:6], y[:6])
+    assert len(fits) == 1
+    # Seven samples are enough for the final model, but the smallest training fold has four.
+    with pytest.raises(ValueError, match="n_samples = 4 and n_features = 6"):
+        fit_report(MLRRegressor(), X[:7], y[:7], cv=3)
+    assert len(fits) == 1
+
+
+def test_linear_regression_cannot_be_tuned(small):
+    for space in (None, {"C": 1}):
+        with pytest.raises(ValueError, match="no hyperparameters.*fit_report"):
+            Tuner(MLRRegressor(), space=space, verbose=0).fit(*small)
 
 
 # --------------------------------------------------------------------------- interpretation

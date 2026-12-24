@@ -12,6 +12,7 @@ Model               Method                                         Searched by d
 ``SVMRegressor``    support vector machine (epsilon-SVR)           kernel, C, epsilon, gamma
 ``RFRegressor``     random forest                                  max_features, max_depth,
                                                                    min_samples_leaf
+``MLRRegressor``    multiple linear regression                     nothing, it cannot be tuned
 ==================  =============================================  =========================
 
 Position in the architecture
@@ -23,8 +24,9 @@ another model.
 """
 
 from .base import BaseModel
+from .mlr import MLRRegressor
 from .pls import PLSRegressor
 from .rf import RFRegressor
 from .svm import SVMRegressor
 
-__all__ = ["BaseModel", "PLSRegressor", "SVMRegressor", "RFRegressor"]
+__all__ = ["BaseModel", "PLSRegressor", "SVMRegressor", "RFRegressor", "MLRRegressor"]

@@ -556,6 +556,11 @@ def resolve_space(
         raise TypeError(
             f"space must be a dictionary such as {{'C': (0.1, 100, 'log')}}, got {space!r}."
         )
+    if not model.parameter_kinds:
+        raise ValueError(
+            f"{owner} has no hyperparameters, so there is nothing to be optimized. Use it "
+            f"directly, e.g. fit_report({owner}(), X, y)."
+        )
     valid = [name for name in model.get_params(deep=False) if name not in _NOT_SEARCHABLE]
     defaults = model.default_space()
     for name in given:

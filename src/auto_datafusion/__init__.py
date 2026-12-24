@@ -13,7 +13,7 @@ Module                 Content
 =====================  =====================================================================
 ``preprocessing``      MeanCenter, AutoScaler, ParetoScaler, PoissonScaler, MinMaxScaler,
                        FrobeniusScaler, MSC and SNV
-``models``             PLSRegressor, SVMRegressor and RFRegressor
+``models``             PLSRegressor, SVMRegressor, RFRegressor and MLRRegressor
 ``tuning``             Tuner, which optimizes hyperparameters
 ``search``             RandomSearch, GridSearch and GeneticSearch
 ``spaces``             notation of the search spaces
@@ -48,7 +48,7 @@ from importlib.metadata import PackageNotFoundError, version
 
 from .datasets import SourceSpec, list_recipes, load_recipe, make_multisource_regression
 from .metrics import RegressionMetrics, compute_regression_metrics
-from .models import PLSRegressor, RFRegressor, SVMRegressor
+from .models import MLRRegressor, PLSRegressor, RFRegressor, SVMRegressor
 from .preprocessing import (
     MSC,
     SNV,
@@ -80,6 +80,7 @@ __all__ = [
     "PLSRegressor",
     "SVMRegressor",
     "RFRegressor",
+    "MLRRegressor",
     "Tuner",
     "RandomSearch",
     "GridSearch",
