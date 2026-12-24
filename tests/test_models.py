@@ -268,6 +268,17 @@ def test_invalid_order_is_reported_by_the_model(small):
         PLSRegressor(2, [MeanCenter(), PoissonScaler()]).fit(*small)
 
 
+def test_data_without_variation(small):
+    """PLS has no direction to follow; the other models return a constant prediction."""
+    X, y = small
+    constant = np.full_like(X, 3.0)
+    for model in (PLSRegressor(1), Tuner(PLSRegressor(), verbose=0)):
+        with pytest.raises(ValueError, match="PLSRegressor cannot be fitted, because X is constant"):
+            model.fit(constant, y)
+    for model in (SVMRegressor(), RFRegressor(n_estimators=5), MLRRegressor()):
+        assert np.ptp(model.fit(constant, y).predict(X)) == 0
+
+
 def test_limit_of_iterations_prevents_endless_fits(small):
     X, y = small
     with pytest.warns(ConvergenceWarning):

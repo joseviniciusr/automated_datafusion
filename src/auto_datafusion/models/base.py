@@ -112,6 +112,7 @@ class BaseModel(BaseEstimator):
         chain = PreprocessingChain(self.preprocessing)
         processed = chain.fit_transform(features, target)
         self._check_size(*processed.shape)
+        self._check_variation(processed)
         self.estimator_ = self._make_estimator().fit(processed, target)
         self.preprocessing_ = chain
         self.preprocessing_steps_ = chain.names
@@ -187,6 +188,9 @@ class BaseModel(BaseEstimator):
                     f"{type(self).__name__} received {name}={getattr(self, name)}, but its maximum "
                     f"is {limit} for n_samples = {n_samples} and n_features = {n_features}."
                 )
+
+    def _check_variation(self, X: np.ndarray) -> None:
+        """Refuse preprocessed data without variation, in models that cannot be fitted to them."""
 
     @staticmethod
     def _inactive_parameters(params: dict[str, Any]) -> tuple[str, ...]:

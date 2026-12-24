@@ -196,6 +196,14 @@ class PLSRegressor(RegressorMixin, TransformerMixin, BaseModel):
         """Create the estimator without internal scaling."""
         return PLSRegression(n_components=self.n_components, scale=False)
 
+    def _check_variation(self, X: np.ndarray) -> None:
+        """Require at least one variable that varies, without which there are no latent variables."""
+        if len(X) > 1 and not np.ptp(X, axis=0).any():
+            raise ValueError(
+                "PLSRegressor cannot be fitted, because X is constant: after preprocessing, each "
+                "variable has the same value in all samples."
+            )
+
     def _after_fit(self, X: np.ndarray, y: np.ndarray) -> None:
         """Store the sums of squares of the centered calibration data."""
         self._y_mean = float(y.mean())
