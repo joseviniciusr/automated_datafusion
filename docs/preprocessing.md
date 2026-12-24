@@ -134,3 +134,6 @@ derivative = FunctionTransformer(
 model = PLSRegressor(3, preprocessing=[derivative, MeanCenter()]).fit(X, y)
 print(model.preprocessing_steps_)
 ```
+
+In the results, the steps are written with the arguments that differ from the default ones, such as
+`savgol_filter(window_length=11, polyorder=2, deriv=1) -> MeanCenter()`, so that two windows are never confused.

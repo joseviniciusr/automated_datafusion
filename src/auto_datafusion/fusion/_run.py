@@ -48,6 +48,8 @@ class Run:
     criterion: Criterion
     ddof: int
     memory: FitMemory
+    level: str = ""
+    target_name: str | None = None
     candidates: dict[str, list[BaseModel]] = field(default_factory=dict)
     trainings: dict[str, Training] = field(default_factory=dict)
     sources: dict[str, ModelResult] = field(default_factory=dict)

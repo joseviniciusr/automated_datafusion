@@ -91,7 +91,7 @@ The summary contains one row per model, from the smallest to the largest error o
 
 ```text
 LowLevelFusion | 3 sources | 100 calibration and 30 test samples
-  Final model: PLSRegressor | fused preprocessing: AutoScaler
+  Final model: PLSRegressor | fused preprocessing: AutoScaler()
   Cross-validation: 5 folds, seed 0
   Best fusion: xrf+nir+vis | RMSE_cv 0.9941
   55.3 % below the best single source (xrf)
@@ -510,7 +510,7 @@ The initial messages show the fixed values in use:
 | Strategy and reason for stopping | `result["xrf"].metadata` | `result["xrf", "nir"].metadata` |
 
 `best_params` contains only what was selected by a search; without optimization, it is empty and `search_history` is `None`. All
-values in use, optimized or not, are in `metadata["parameters"]`.
+values in use, optimized or not, are in `metadata["parameters"]`, and the intervals are in `metadata["space"]`.
 
 ## Verifications before training
 

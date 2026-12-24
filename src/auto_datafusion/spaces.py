@@ -126,6 +126,7 @@ __all__ = [
     "resolve_space",
     "kept_values",
     "describe_use",
+    "to_notation",
     "unit_dependent_values",
     "probe_values",
 ]
@@ -695,6 +696,51 @@ def describe_use(model: Any, space: ResolvedSpace) -> str:
     if space.unused:
         parts.append(f"without effect: {', '.join(space.unused)}")
     return " | ".join(parts)
+
+
+def to_notation(dimension: Any, enumerated: bool = False) -> Any:
+    """Write a dimension in the notation of ``space``, to be stored in the results.
+
+    Parameters
+    ----------
+    dimension : Real, Integer, Choice or External
+        Dimension of a resolved space.
+    enumerated : bool, default=False
+        Whether the search was exhaustive, in which case an interval represented by some points is
+        written as the list of these points.
+
+    Returns
+    -------
+    tuple, list or str
+        Interval, options, or the description of an object of another library.
+
+    Examples
+    --------
+    >>> from auto_datafusion.spaces import Real, to_notation
+    >>> interval = Real(0.1, 10, log=True, points=3)
+    >>> to_notation(interval), to_notation(interval, enumerated=True)
+    ((0.1, 10, 'log'), [0.1, 1.0, 10.0])
+    """
+    if enumerated and not (isinstance(dimension, Integer) and dimension.points is None):
+        return dimension.to_list()
+    value = dimension.value if isinstance(dimension, External) else dimension
+    if isinstance(value, Choice):
+        return list(value.options)
+    if isinstance(value, genetic_space.Categorical):
+        return list(value.choices)
+    if isinstance(value, Integer):
+        return value.low, value.high
+    if isinstance(value, genetic_space.Integer):
+        return value.lower, value.upper
+    if isinstance(value, Real):
+        return (value.low, value.high, "log") if value.log else (value.low, value.high)
+    if isinstance(value, genetic_space.Continuous):
+        limits = (value.lower, value.upper)
+        return (*limits, "log") if value.distribution == "log-uniform" else limits
+    name = getattr(getattr(value, "dist", None), "name", type(value).__name__)
+    arguments = [*map(repr, getattr(value, "args", ()))]
+    arguments += [f"{key}={item!r}" for key, item in getattr(value, "kwds", {}).items()]
+    return f"{name}({', '.join(arguments)})"
 
 
 def unit_dependent_values(model: Any, space: Mapping[str, Any] | None) -> dict[str, Any]:

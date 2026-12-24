@@ -420,7 +420,7 @@ def test_metadata_allow_the_result_to_be_reproduced(sources):
     pd.testing.assert_frame_equal(first.ranking, again.ranking)
     data = first["a", "c"].metadata
     assert (data["level"], data["combination"], data["random_state"]) == ("high", ["a", "c"], seed)
-    assert (data["n_features"], data["n_fused_features"]) == (13, 2)
+    assert (data["n_variables"], data["n_fused_variables"]) == (13, 2)
 
 
 # --------------------------------------------------------------------------------------- summary

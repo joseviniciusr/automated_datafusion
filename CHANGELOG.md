@@ -14,6 +14,7 @@ First version of the package. It covers regression with individual models and wi
   the model.
 - Verification of arguments and data before the first fit.
 - Preprocessing classes, `SNV` among them, that learn from calibration and are applied to new data.
-- `fit_report`, `ModelResult` and `load_result`.
+- `fit_report`, `ModelResult` and `load_result`, with the target, the source, the folds, the residuals, the search space and all
+  hyperparameters of each result.
 - Generator of synthetic data from several sources and five ready-made recipes.
 - Tests, documentation and a tool that verifies whether the tests detect known defects.

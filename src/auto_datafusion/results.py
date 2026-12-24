@@ -26,6 +26,31 @@ Set       Predictions                                                 Meaning
 
 A ``cal`` error much smaller than the ``cv`` error indicates overfitting.
 
+Identification of each result
+-----------------------------
+``metadata`` states what was predicted, from which data and by which model, always with the same keys.
+Those that do not apply are ``None``:
+
+=========================  =========================================================================
+Key                        Content
+=========================  =========================================================================
+``target``                 name of ``y``, if it is a named Series or a column of a DataFrame
+``kind``                   ``"source"`` for one source alone, ``"fusion"`` for several
+``level``, ``oof``         level of the fusion, and whether held-out predictions were fused (high)
+``combination``            sources used
+``model``                  class of the model that provides the predictions
+``source_models``          model of each source, at the mid and high levels
+``parameters``             **all** hyperparameters of the model, optimized or not
+``space``                  what was ``searched``, with the intervals, and what was ``fixed``
+``preprocessing``          steps of a single source, with their arguments
+``source_preprocessing``   steps of each source of a fusion
+``fused_preprocessing``    steps of the fused matrix
+``n_variables``            variables before any preprocessing
+``n_fused_variables``      columns that the final model of a fusion receives
+=========================  =========================================================================
+
+``best_params`` contains only the hyperparameters that were selected by a search.
+
 Order of the verifications
 --------------------------
 Everything that can be verified is verified before the first model is fitted: the settings, the
@@ -43,7 +68,7 @@ Examples
 >>> list(result.metrics.index)
 ['cal', 'cv', 'pred']
 >>> result.predictions.columns.tolist()
-['sample', 'set', 'y_true', 'y_pred']
+['sample', 'position', 'set', 'fold', 'y_true', 'y_pred', 'residual']
 """
 
 from __future__ import annotations
@@ -62,15 +87,34 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 
-from ._logging import Reporter
+from ._logging import Reporter, format_params
 from ._validation import check_ddof, check_test_set, check_X_y, located
-from .models.base import BaseModel
+from .models.base import BaseModel, describe_model, reported_parameters
 from .preprocessing import PreprocessingChain
-from .search import held_out_predictions
+from .search import GridSearch, held_out_predictions
+from .spaces import kept_values, to_notation
 from .tasks import Folds, TaskProfile, get_task_profile, make_folds, resolve_seed
 from .tuning import Tuner
 
 __all__ = ["ModelResult", "fit_report", "load_result"]
+
+# Keys that identify a result, in the order of presentation, with the values of a single source.
+_NOT_APPLICABLE = {
+    "target": None,
+    "kind": "source",
+    "level": None,
+    "combination": None,
+    "oof": None,
+    "model": None,
+    "source_models": None,
+    "parameters": None,
+    "preprocessing": None,
+    "source_preprocessing": None,
+    "fused_preprocessing": None,
+    "n_variables": None,
+    "n_fused_variables": None,
+    "seconds": None,
+}
 
 # Libraries whose versions may affect a saved model.
 _LIBRARIES = (
@@ -126,8 +170,10 @@ class ModelResult(SavedResult):
     metrics : pandas.DataFrame
         Figures of merit, one row per set (``cal``, ``cv``, ``pred``).
     predictions : pandas.DataFrame
-        One row per prediction: ``sample`` (label of the index or position), ``set``, ``y_true`` and
-        ``y_pred``.
+        One row per prediction: ``sample`` (label of the index or position), ``position`` (row of
+        the sample in its set, from 0), ``set``, ``fold`` (from 1, only in the set ``cv``: the fold in
+        which the sample was held out), ``y_true``, ``y_pred`` and ``residual``
+        (``y_true - y_pred``, whose mean is the ``Bias``).
     model : BaseModel
         Final model, fitted with all calibration samples.
     best_params : dict
@@ -136,8 +182,9 @@ class ModelResult(SavedResult):
     search_history : pandas.DataFrame or None
         Candidates evaluated by the tuner.
     metadata : dict
-        Settings needed to understand and reproduce the result: model, parameters, preprocessing in
-        order of execution, folds, seed, search and versions of the libraries.
+        Settings needed to understand and reproduce the result: target, source, model, parameters,
+        preprocessing in order of execution, folds, seed, search and versions of the libraries. The
+        keys are described in :mod:`auto_datafusion.results`.
 
     Examples
     --------
@@ -175,23 +222,107 @@ class ModelResult(SavedResult):
         return to_basic(content)
 
     def __repr__(self) -> str:
-        """Return a readable summary."""
+        """Return a readable summary, which states what was fused or which source was used."""
         data = self.metadata
-        steps = " -> ".join(data["preprocessing"]) or "none"
-        lines = [
-            f"{data['model']} ({data['task']})",
-            f"  Preprocessing: {steps}",
-            f"  Calibration: {data['n_samples_cal']} samples x {data['n_features']} features",
+        named = [f"target: {data['target']}"] if data["target"] else []
+        test = f" | test: {data['n_samples_test']} samples" if data["n_samples_test"] else ""
+        model = describe_model(self._final_model)
+        if data["kind"] == "fusion":
+            title = f"{data['level'].capitalize()}-level fusion: {'+'.join(data['combination'])}"
+            lines = [" | ".join([title, *named])]
+            for name, steps in data["source_preprocessing"].items():
+                used = [data["source_models"][name]] if data["source_models"] else []
+                lines.append(f"  {name}: " + " | ".join([*used, f"preprocessing: {chain_text(steps)}"]))
+            lines += [
+                f"  Fused matrix: {data['n_fused_variables']} columns | preprocessing: "
+                f"{chain_text(data['fused_preprocessing'])}",
+                f"  Final model: {model}",
+            ]
+            size = f"{data['n_samples_cal']} samples"
+        else:
+            source = [f"source: {data['combination'][0]}"] if data["combination"] else []
+            lines = [
+                " | ".join([model, *source, *named]),
+                f"  Preprocessing: {chain_text(data['preprocessing'])}",
+            ]
+            size = f"{data['n_samples_cal']} samples x {data['n_variables']} variables"
+        lines += [
+            f"  Calibration: {size}{test}",
             f"  Cross-validation: {data['n_folds']} folds, seed {data['random_state']}",
         ]
-        if self.best_params:
-            chosen = ", ".join(
-                f"{name}={value:.4g}" if isinstance(value, float) else f"{name}={value}"
-                for name, value in self.best_params.items()
-            )
-            lines.append(f"  Best parameters ({data['search']}): {chosen}")
+        if data["search"]:
+            lines.append(f"  Optimized: {', '.join(self.best_params)} ({data['search']})")
         table = self.metrics.to_string(float_format=lambda value: f"{value:.4g}")
         return "\n".join(lines) + "\n\n" + table
+
+    @property
+    def _final_model(self) -> Any:
+        """Model that provides the predictions, which in a fusion is the final one."""
+        return getattr(self.model, "final_model_", self.model)
+
+    def _identification(self) -> dict[str, Any]:
+        """Return the columns that identify the result in the tables that join several of them."""
+        data = self.metadata
+        return {
+            "target": data["target"] or "",
+            "kind": data["kind"],
+            "level": data["level"] or "",
+            "combination": "+".join(data["combination"] or []),
+            "model": data["model"],
+        }
+
+    def _description(self) -> dict[str, Any]:
+        """Return the identification and the settings, one value per column of the rankings."""
+        data = self.metadata
+        single = data["kind"] == "source"
+        name = "+".join(data["combination"] or [])
+        steps = {name: data["preprocessing"]} if single else data["source_preprocessing"]
+        identification = self._identification()
+        model = identification.pop("model")
+        return {
+            **identification,
+            "n_sources": len(data["combination"] or [""]),
+            "model": model,
+            "hyperparameters": format_params(reported_parameters(self._final_model)),
+            "optimized": ", ".join(self.best_params),
+            "source_models": _by_source(data["source_models"] or {}),
+            "source_preprocessing": _by_source({k: chain_text(v) for k, v in steps.items()}),
+            "fused_preprocessing": "" if single else chain_text(data["fused_preprocessing"]),
+            "oof": data["oof"],
+            "n_variables": data["n_variables"],
+            "n_fused_variables": data["n_fused_variables"],
+            "n_cal": data["n_samples_cal"],
+            "n_pred": data["n_samples_test"],
+            "n_folds": data["n_folds"],
+            "random_state": data["random_state"],
+        }
+
+
+def chain_text(steps: Sequence[str]) -> str:
+    """Write the steps of a preprocessing in the order of execution.
+
+    Parameters
+    ----------
+    steps : sequence of str
+        Descriptions of the steps.
+
+    Returns
+    -------
+    str
+        Steps separated by arrows, or ``"none"``.
+
+    Examples
+    --------
+    >>> from auto_datafusion.results import chain_text
+    >>> chain_text(["SNV()", "MeanCenter()"]), chain_text([])
+    ('SNV() -> MeanCenter()', 'none')
+    """
+    return " -> ".join(steps) or "none"
+
+
+def _by_source(texts: Mapping[str, str]) -> str:
+    """Join one text per source; the name is omitted when the source has none."""
+    return "; ".join(f"{name}: {text}" if name else text for name, text in texts.items())
 
 
 def fit_report(
@@ -203,6 +334,7 @@ def fit_report(
     cv: Any = None,
     random_state: int | None = None,
     ddof: int = 1,
+    source: str | None = None,
 ) -> ModelResult:
     """Fit a model and gather predictions and figures of merit of all sets.
 
@@ -214,7 +346,8 @@ def fit_report(
     X_cal : array-like of shape (n_samples, n_features)
         Calibration data, before preprocessing.
     y_cal : array-like of shape (n_samples,)
-        Calibration target.
+        Calibration target. The name of a Series, or of the only column of a DataFrame, identifies the
+        target in the result.
     X_test : array-like of shape (n_test, n_features), optional
         Test data.
     y_test : array-like of shape (n_test,), optional
@@ -225,6 +358,9 @@ def fit_report(
         Seed of the folds, and of the model if it needs one. A tuner uses its own seed.
     ddof : {1, 0}, default=1
         Delta degrees of freedom of the standard deviation used by the RPD.
+    source : str, optional
+        Name of the technique or of the data, e.g. ``"xrf"``, which identifies the result when it is
+        joined to others. It must not contain ``+`` or ``:``.
 
     Returns
     -------
@@ -248,11 +384,13 @@ def fit_report(
     >>> from auto_datafusion.datasets import load_recipe
     >>> data = load_recipe("small_sample")
     >>> tuner = Tuner(PLSRegressor(), random_state=0, verbose=0)
-    >>> result = fit_report(tuner, data.X["source_1"], data.y)
-    >>> list(result.best_params)
-    ['n_components']
+    >>> result = fit_report(tuner, data.X["source_1"], data.y, source="xrf")
+    >>> list(result.best_params), result.metadata["combination"]
+    (['n_components'], ['xrf'])
     """
     check_ddof(ddof)
+    if source is not None:
+        check_source_name(source)
     if X_test is None and y_test is not None:
         raise ValueError("y_test was given without X_test.")
     get_task_profile(model)
@@ -282,7 +420,42 @@ def fit_report(
     if X_test is not None:
         predicted = final.predict(X_test)
         sets.append(("pred", sample_labels(X_test, y_test, predicted.size), reference, predicted))
-    return summarize(training, sets, ddof)
+    identity = {
+        "target": target_name(y_cal),
+        "combination": None if source is None else [source],
+        "preprocessing": list(getattr(final, "preprocessing_", PreprocessingChain()).descriptions),
+    }
+    return summarize(training, sets, ddof, identity)
+
+
+def check_source_name(name: Any) -> None:
+    """Refuse names of sources that would make the tables ambiguous.
+
+    Parameters
+    ----------
+    name : object
+        Name given by the user.
+
+    Returns
+    -------
+    None
+        Nothing is returned when the name is valid.
+
+    Raises
+    ------
+    ValueError
+        If the name is not a text, is empty or contains ``+`` or ``:``.
+
+    Examples
+    --------
+    >>> from auto_datafusion.results import check_source_name
+    >>> check_source_name("xrf")
+    """
+    if not isinstance(name, str) or not name.strip() or set("+:") & set(name):
+        raise ValueError(
+            "The names of the sources must be texts without '+' or ':', which are used to identify "
+            f"combinations and columns, got {name!r}."
+        )
 
 
 @dataclass(frozen=True)
@@ -381,6 +554,7 @@ def train(
             "best_score": fitted.best_score_,
             "stop_reason": fitted.stop_reason_,
             "space_scale": dict(fitted.space_scale_),
+            "space": _describe_space(fitted),
         }
         return Training(
             model=fitted.best_model_,
@@ -407,8 +581,22 @@ def train(
         n_features=features.shape[1],
         best_params={},
         search_history=None,
-        search={"search": None},
+        search=dict.fromkeys(
+            ("search", "criterion", "best_score", "stop_reason", "space_scale", "space")
+        ),
     )
+
+
+def _describe_space(tuner: Tuner) -> dict[str, dict[str, Any]]:
+    """Return the intervals actually searched and the values kept during the search."""
+    exhaustive = isinstance(tuner.search_used_, GridSearch)
+    space = tuner.space_
+    return {
+        "searched": {
+            name: to_notation(dimension, exhaustive) for name, dimension in space.dimensions.items()
+        },
+        "fixed": kept_values(tuner.model, space),
+    }
 
 
 def rehearse(
@@ -480,6 +668,7 @@ def summarize(
     training: Training,
     sets: Sequence[tuple[str, list[Any], np.ndarray | None, np.ndarray]],
     ddof: int = 1,
+    identity: Mapping[str, Any] | None = None,
 ) -> ModelResult:
     """Gather predictions, figures of merit and settings in a standardized result.
 
@@ -492,6 +681,8 @@ def summarize(
         are unknown) and the predictions.
     ddof : {1, 0}, default=1
         Delta degrees of freedom of the standard deviation used by the RPD.
+    identity : mapping, optional
+        Values of the keys of ``metadata`` that identify the result. The others are ``None``.
 
     Returns
     -------
@@ -510,37 +701,45 @@ def summarize(
     }
     table = pd.DataFrame.from_dict(metrics, orient="index")
     table.index.name = "set"
-    predictions = pd.concat(
-        [
-            pd.DataFrame(
-                {
-                    "sample": labels,
-                    "set": name,
-                    "y_true": np.full(predicted.size, np.nan) if reference is None else reference,
-                    "y_pred": predicted,
-                }
-            )
-            for name, labels, reference, predicted in sets
-        ],
-        ignore_index=True,
-    )
+    parts = []
+    for name, labels, reference, predicted in sets:
+        folds = np.zeros(predicted.size, dtype=int)
+        if name == "cv":
+            for number, (_, held_out) in enumerate(training.folds, start=1):
+                folds[held_out] = number
+        known = np.full(predicted.size, np.nan) if reference is None else reference
+        part = pd.DataFrame(
+            {
+                "sample": labels,
+                "position": np.arange(predicted.size),
+                "set": name,
+                "fold": pd.array(folds, dtype="Int64"),
+                "y_true": known,
+                "y_pred": predicted,
+                "residual": known - predicted,
+            }
+        )
+        part["fold"] = part["fold"].mask(part["fold"] == 0)
+        parts.append(part)
+    predictions = pd.concat(parts, ignore_index=True)
     final = training.model
     parameters = final.get_params(deep=False)
     parameters.pop("preprocessing", None)
     metadata = {
+        **_NOT_APPLICABLE,
         "model": type(final).__name__,
         "task": training.profile.name,
         "parameters": parameters,
-        "preprocessing": list(getattr(final, "preprocessing_steps_", [])),
         "n_samples_cal": int(sizes["cal"]),
         "n_samples_test": int(sizes.get("pred", 0)),
-        "n_features": int(training.n_features),
+        "n_variables": int(training.n_features),
         "n_folds": len(training.folds),
         "random_state": training.random_state,
         "ddof": int(ddof),
         **training.search,
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "versions": library_versions(),
+        **(identity or {}),
     }
     return ModelResult(
         table, predictions, final, training.best_params, training.search_history, metadata
@@ -564,6 +763,8 @@ def load_result(path: str | Path) -> Any:
     ------
     TypeError
         If the file does not contain a result of this package.
+    ValueError
+        If the result was saved by a version of this package that used another format.
 
     Warns
     -----
@@ -594,6 +795,11 @@ def load_result(path: str | Path) -> Any:
     if not isinstance(result, SavedResult):
         raise TypeError(
             f"{path} contains {type(result).__name__}, not a ModelResult or a FusionResult."
+        )
+    if "target" not in result.metadata:
+        raise ValueError(
+            f"{path} was saved by a previous version of this package, whose results had another "
+            "format. Execute the analysis again and save the new result."
         )
     current = library_versions()
     saved = result.metadata["versions"]
@@ -638,6 +844,34 @@ def sample_labels(X: Any, y: Any, count: int) -> list[Any]:
         if isinstance(data, (pd.DataFrame, pd.Series)):
             return list(data.index)
     return list(range(count))
+
+
+def target_name(y: Any) -> str | None:
+    """Return the name of the target, if the object that contains it has one.
+
+    Parameters
+    ----------
+    y : object
+        Target given by the user.
+
+    Returns
+    -------
+    str or None
+        Name of a Series or of the only column of a DataFrame; ``None`` for arrays and lists.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from auto_datafusion.results import target_name
+    >>> target_name(pd.Series([20.1, 35.4], name="clay")), target_name([20.1, 35.4])
+    ('clay', None)
+    """
+    name = None
+    if isinstance(y, pd.Series):
+        name = y.name
+    elif isinstance(y, pd.DataFrame) and y.shape[1] == 1:
+        name = y.columns[0]
+    return None if name is None or str(name).strip() == "" else str(name)
 
 
 def library_versions() -> dict[str, str | None]:
@@ -691,6 +925,8 @@ def to_basic(value: Any) -> Any:
         return to_basic(value.tolist())
     if isinstance(value, np.generic):
         value = value.item()
+    if value is pd.NA:
+        return None
     if value is None or isinstance(value, (str, bool, int)):
         return value
     if isinstance(value, float):

@@ -16,6 +16,7 @@ from auto_datafusion.spaces import (
     describe_use,
     probe_values,
     resolve_space,
+    to_notation,
     unit_dependent_values,
 )
 
@@ -173,6 +174,31 @@ def test_values_that_depend_on_the_unit_of_the_target():
     assert unit_dependent_values(SVMRegressor(C=7), {"gamma": (1, 2)}) == {"epsilon": 0.1}
     assert unit_dependent_values(svm, {"C": 1.0, "epsilon": (1, 2)}) == {}
     assert unit_dependent_values(RFRegressor(), {"max_depth": (1, 2)}) == {}
+
+
+@pytest.mark.parametrize(
+    ("dimension", "expected"),
+    [
+        (Real(1, 2), (1, 2)),
+        (Real(1, 2, log=True, points=3), (1, 2, "log")),
+        (Integer(1, 9, points=3), (1, 9)),
+        (Choice((None, 4), grid=(None,)), [None, 4]),
+        (External(loguniform(1, 10)), "loguniform(1, 10)"),
+        (External(randint(low=2, high=5)), "randint(low=2, high=5)"),
+        (External(genetic.Continuous(1, 3, distribution="log-uniform")), (1, 3, "log")),
+        (External(genetic.Continuous(1, 3)), (1, 3)),
+        (External(genetic.Integer(2, 4)), (2, 4)),
+        (External(genetic.Categorical(["a", "b"])), ["a", "b"]),
+    ],
+)
+def test_notation_stored_in_the_results(dimension, expected):
+    assert to_notation(dimension) == expected
+
+
+def test_notation_of_an_exhaustive_search_lists_the_points():
+    assert to_notation(Real(1, 3, points=3), enumerated=True) == [1, 2, 3]
+    assert to_notation(Choice((None, 4), grid=(None,)), enumerated=True) == [None]
+    assert to_notation(Integer(1, 9), enumerated=True) == (1, 9)
 
 
 # -------------------------------------------------------------------------------- defaults

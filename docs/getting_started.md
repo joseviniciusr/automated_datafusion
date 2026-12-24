@@ -105,7 +105,7 @@ from auto_datafusion import fit_report, load_result
 
 result = fit_report(tuner, X_cal, y_cal, X_test, y_test)
 print(result.metrics)                 # rows cal, cv and pred
-print(result.predictions.head())      # sample, set, y_true, y_pred
+print(result.predictions.head())      # sample, set, fold, y_true, y_pred, residual, ...
 
 result.save("svm.joblib")
 restored = load_result("svm.joblib")

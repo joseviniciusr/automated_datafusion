@@ -8,10 +8,15 @@ import joblib
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.signal import savgol_filter
+from sklearn.model_selection import PredefinedSplit
+from sklearn.preprocessing import FunctionTransformer
 
 from auto_datafusion import (
     SNV,
     AutoScaler,
+    HighLevelFusion,
+    MLRRegressor,
     PLSRegressor,
     RandomSearch,
     RFRegressor,
@@ -21,6 +26,7 @@ from auto_datafusion import (
     fit_report,
     load_result,
 )
+from auto_datafusion.results import target_name
 
 
 @pytest.fixture(scope="module")
@@ -65,7 +71,7 @@ def test_result_of_the_tuner(tuned):
     assert tuned.metadata["parameters"] == tuned.metadata["parameters"] | tuned.best_params
     assert tuned.metadata["parameters"]["kernel"] == "rbf"
     assert len(tuned.search_history) == 6
-    assert tuned.metadata["preprocessing"] == ["SNV", "AutoScaler"]
+    assert tuned.metadata["preprocessing"] == ["SNV()", "AutoScaler()"]
     assert tuned.metadata["search"] == "RandomSearch(n_iter=6)"
 
 
@@ -112,6 +118,85 @@ def test_arrays_are_identified_by_position(small):
     assert result.metadata["n_folds"] == 4
 
 
+# -------------------------------------------------------------------------- identification
+def test_columns_of_the_predictions(sets):
+    X_cal, y_cal, *_ = sets
+    numbers = np.arange(80) * 7 % 4
+    result = fit_report(PLSRegressor(2), *sets, cv=PredefinedSplit(numbers), random_state=0)
+    table = result.predictions
+    names = ["sample", "position", "set", "fold", "y_true", "y_pred", "residual"]
+    assert table.columns.tolist() == names
+    held = table[table["set"] == "cv"]
+    assert held["fold"].tolist() == (numbers + 1).tolist()
+    assert table.loc[table["set"] != "cv", "fold"].isna().all()
+    for name, rows in table.groupby("set"):
+        assert rows["position"].tolist() == list(range(len(rows)))
+        assert rows["residual"].mean() == pytest.approx(result.metrics.at[name, "Bias"], abs=1e-12)
+    # The predictions of a fold are those of a model trained without it.
+    inside = numbers != 2
+    model = PLSRegressor(2).fit(X_cal[inside], y_cal[inside])
+    np.testing.assert_allclose(held.loc[held["fold"] == 3, "y_pred"], model.predict(X_cal[~inside]))
+
+
+def test_name_of_the_target(small):
+    values = small[1]
+    assert target_name(pd.Series(values, name="clay")) == "clay"
+    assert target_name(pd.DataFrame({"pH": values})) == "pH"
+    assert target_name(pd.Series(values, name=7)) == "7"
+    unnamed = (values, values.tolist(), pd.Series(values), pd.Series(values, name=" "))
+    assert [target_name(y) for y in unnamed] == [None] * 4
+    result = fit_report(PLSRegressor(2), small[0], pd.DataFrame({"pH": values}), random_state=0)
+    assert result.metadata["target"] == "pH" and "target: pH" in repr(result)
+    assert "target" not in repr(fit_report(PLSRegressor(2), *small, random_state=0))
+
+
+def test_name_of_the_source(small, fits):
+    result = fit_report(PLSRegressor(2), *small, random_state=0, source="xrf")
+    assert result.metadata["combination"] == ["xrf"] and "source: xrf" in repr(result)
+    fits.clear()
+    for name in ("xrf+nir", "a:b", "", 3):
+        with pytest.raises(ValueError, match="without '\\+' or ':'"):
+            fit_report(PLSRegressor(2), *small, source=name)
+    assert not fits
+
+
+def test_metadata_always_have_the_same_keys(tuned, sets, sources):
+    fusion = HighLevelFusion(random_state=0, verbose=0).run(*sources)
+    plain = fit_report(MLRRegressor(), sets[0].iloc[:, :3], sets[1], random_state=0)
+    others = [plain, fusion["a"], fusion.best]
+    assert all(list(other.metadata) == list(tuned.metadata) for other in others)
+    assert plain.metadata["space"] is None and plain.metadata["search"] is None
+    assert (plain.metadata["kind"], plain.metadata["n_variables"]) == ("source", 3)
+
+
+def test_space_in_the_metadata_is_the_one_searched(tuned, sets):
+    space = tuned.metadata["space"]
+    assert list(space["searched"]) == ["C", "epsilon", "gamma"] and space["fixed"] == {"kernel": "rbf"}
+    deviation = sets[1].std(ddof=1)
+    np.testing.assert_allclose(space["searched"]["C"][:2], [0.1 * deviation, 100 * deviation])
+    for name, (low, high, scale) in space["searched"].items():
+        tried = tuned.search_history[name].astype(float)
+        assert scale == "log" and low <= tried.min() < tried.max() <= high
+    again = Tuner(
+        SVMRegressor(preprocessing=[SNV(), AutoScaler()]),
+        RandomSearch(6),
+        {**space["fixed"], **space["searched"]},
+        random_state=0,
+        verbose=0,
+    )
+    repeated = fit_report(again, *sets)
+    assert repeated.best_params == pytest.approx(tuned.best_params)
+
+
+def test_steps_with_different_arguments_are_distinguished(sets):
+    texts = []
+    for window in (5, 11):
+        smooth = FunctionTransformer(savgol_filter, kw_args={"window_length": window, "polyorder": 2})
+        result = fit_report(PLSRegressor(2, preprocessing=smooth), *sets, random_state=0)
+        texts += result.metadata["preprocessing"]
+    assert texts == [f"savgol_filter(window_length={w}, polyorder=2)" for w in (5, 11)]
+
+
 # ----------------------------------------------------------------------------- persistence
 def test_saved_result_predicts_the_same_in_another_process(tuned, sets, tmp_path):
     path = tuned.save(tmp_path / "result.joblib")
@@ -140,6 +225,13 @@ def test_other_files_are_refused(tmp_path):
         load_result(tmp_path / "other.joblib")
 
 
+def test_files_of_another_format_are_explained(sets, tmp_path):
+    result = fit_report(PLSRegressor(2), *sets, random_state=0)
+    del result.metadata["target"]
+    with pytest.raises(ValueError, match="previous version.*Execute the analysis again"):
+        load_result(result.save(tmp_path / "old.joblib"))
+
+
 def test_conversion_to_json(tuned, sets):
     content = json.loads(json.dumps(tuned.to_dict(), allow_nan=False))
     assert content["metrics"]["pred"]["RMSE"] == tuned.metrics.loc["pred", "RMSE"]
@@ -151,7 +243,7 @@ def test_conversion_to_json(tuned, sets):
 
 def test_representation_summarizes_the_result(tuned):
     text = repr(tuned)
-    for piece in ("SVMRegressor", "SNV -> AutoScaler", "80 samples", "C=", "pred"):
+    for piece in ("SVMRegressor", "SNV() -> AutoScaler()", "80 samples", "kernel=rbf", "pred"):
         assert piece in text
 
 

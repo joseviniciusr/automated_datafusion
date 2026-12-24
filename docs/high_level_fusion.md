@@ -232,7 +232,7 @@ including those that were not selected:
 ```python
 candidates = [PLSRegressor(), SVMRegressor(C=10, preprocessing=AutoScaler())]
 chosen = HighLevelFusion(source_models=candidates, tuner=tuner, random_state=0, verbose=0).run(X_cal, y_cal)
-print(chosen.source_selection[["source", "model", "RMSE_cv", "selected"]])
+print(chosen.source_selection[["source", "model", "hyperparameters", "RMSE_cv", "selected"]])
 ```
 
 ### A list does not guarantee the best fusion

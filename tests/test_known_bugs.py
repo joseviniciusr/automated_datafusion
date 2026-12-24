@@ -31,7 +31,8 @@ def test_samples_are_not_silently_misaligned(small):
     frame = pd.DataFrame(X, index=labels)
     result = fit_report(PLSRegressor(3), frame, pd.Series(y, index=labels), random_state=0)
     calibration = result.predictions.query("set == 'cal'")
-    assert not result.predictions.isna().any().any()
+    assert not result.predictions.drop(columns="fold").isna().any().any()
+    assert (result.predictions["fold"].isna() == (result.predictions["set"] != "cv")).all()
     np.testing.assert_allclose(calibration["y_true"], y)
     np.testing.assert_allclose(calibration["y_pred"], result.model.predict(frame), rtol=1e-12)
 

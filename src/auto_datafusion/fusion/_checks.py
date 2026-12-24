@@ -31,6 +31,7 @@ from .._logging import PACKAGE_FOLDER
 from .._validation import check_same_index, check_X, check_y, located
 from ..models.base import BaseModel
 from ..preprocessing import as_steps
+from ..results import check_source_name
 from ..tasks import get_task_profile
 from ..tuning import Tuner
 
@@ -333,11 +334,7 @@ def check_calibration(
             "fit_report."
         )
     for name in names:
-        if not isinstance(name, str) or not name.strip() or set("+:") & set(name):
-            raise ValueError(
-                f"The names of the sources must be texts without '+' or ':', which are used to "
-                f"identify combinations and columns, got {name!r}."
-            )
+        check_source_name(name)
     layout = SourceLayout(names)
     blocks: dict[str, np.ndarray] = {}
     for name in names:

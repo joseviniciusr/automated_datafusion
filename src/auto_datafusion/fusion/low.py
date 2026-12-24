@@ -40,7 +40,7 @@ Examples
 >>> from auto_datafusion.datasets import load_recipe
 >>> data = load_recipe("small_sample")
 >>> result = LowLevelFusion(random_state=0, verbose=0).run(data.X, data.y)
->>> result["source_1", "source_2"].metadata["n_features"] == sum(x.shape[1] for x in data.X.values())
+>>> result["source_1", "source_2"].metadata["n_variables"] == sum(x.shape[1] for x in data.X.values())
 True
 """
 

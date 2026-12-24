@@ -234,8 +234,8 @@ def test_frobenius_acts_on_each_source(sources, fusion):
         matrix = model.fused_matrix(X)
         variances = matrix.var(axis=0, ddof=1).groupby(model.features["source"].to_numpy()).sum()
         np.testing.assert_allclose(variances, 1)
-    assert result.metadata["fused_preprocessing"] == ["FrobeniusScaler"]
-    assert result.best.metadata["preprocessing"] == ["FrobeniusScaler"]
+    assert result.metadata["fused_preprocessing"] == ["FrobeniusScaler()"]
+    assert result.best.metadata["fused_preprocessing"] == ["FrobeniusScaler()"]
 
 
 def test_frobenius_after_a_step_that_changes_the_columns_is_refused(sources):

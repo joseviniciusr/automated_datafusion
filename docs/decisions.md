@@ -136,6 +136,9 @@ need.
 **Different indexes of `X` and `y` are always an error**, even if they contain the same labels in another order.
 Aligning them silently could leave predictions undefined or paired with other samples.
 
+**Optimized and fixed values are separated.** `best_params` contains only what a search selected, `metadata["parameters"]` all values, and
+`metadata["space"]` the intervals. A value that was chosen by the user is thus never reported as the outcome of an optimization.
+
 **Tables distinguish `R2` and `r2_pearson`.** They answer different questions, and names that differ only by a
 capital letter, such as `R2` and `r2`, are easily confused.
 

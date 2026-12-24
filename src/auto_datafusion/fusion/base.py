@@ -62,17 +62,19 @@ import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, clone
 
-from .._logging import Reporter
+from .._logging import Reporter, format_params
 from .._validation import check_ddof, located
-from ..models.base import BaseModel, describe_model
-from ..preprocessing import PreprocessingChain
+from ..models.base import BaseModel, describe_model, reported_parameters
+from ..preprocessing import PreprocessingChain, describe_value
 from ..results import (
     ModelResult,
     Training,
+    chain_text,
     library_versions,
     rehearse,
     sample_labels,
     summarize,
+    target_name,
     train,
 )
 from ..search import preserved_random_state
@@ -342,6 +344,8 @@ class BaseFusion(BaseEstimator):
             criterion=profile.get_criterion(shared.criterion),
             ddof=ddof,
             memory=FitMemory(),
+            level=self.level,
+            target_name=target_name(y_cal),
             candidates=candidates,
         )
         self._rehearse_all(run, problems)
@@ -468,7 +472,16 @@ class BaseFusion(BaseEstimator):
                 try:
                     estimator = run.shared.assign(model, run.settings, run.layout.widths[name])
                     training = self._train(estimator, data, run)
-                    result = self._report(training, training.model, data, test, run, started)
+                    result = self._report(
+                        training,
+                        training.model,
+                        data,
+                        test,
+                        run,
+                        started,
+                        combination=[name],
+                        preprocessing=training.model.preprocessing_.descriptions,
+                    )
                 except Exception as error:
                     note = f"{type(model).__name__}: " if len(models) > 1 else ""
                     run.fail((name,), "source", error, note)
@@ -478,7 +491,8 @@ class BaseFusion(BaseEstimator):
                     "source": name,
                     "candidate": number,
                     "model": type(model).__name__,
-                    "preprocessing": " -> ".join(result.metadata["preprocessing"]) or "none",
+                    "hyperparameters": format_params(reported_parameters(training.model)),
+                    "preprocessing": chain_text(result.metadata["preprocessing"]),
                     "selected": False,
                     "best_params": result.best_params,
                     "result": result,
@@ -506,27 +520,14 @@ class BaseFusion(BaseEstimator):
             try:
                 training, fused = self._fit(combination, run)
                 joined, test = run.joined(combination), run.joined_test(combination)
-                result = self._report(training, fused, joined, test, run, started)
+                result = self._report(
+                    training, fused, joined, test, run, started, **self._identity(fused, joined)
+                )
             except Exception as error:
                 run.fail(combination, "combination", error)
                 last = error
                 continue
-            steps = fused.fused_preprocessing_
-            fusions[combination] = dataclasses.replace(
-                result,
-                metadata={
-                    **result.metadata,
-                    "preprocessing": [] if steps is None else steps.names,
-                    "source_preprocessing": {
-                        name: [] if chain is None else chain.names
-                        for name, chain in fused.source_preprocessing_.items()
-                    },
-                    "n_features": joined.shape[1],
-                    "n_fused_features": int(training.model.preprocessing_.n_features_out_),
-                    "level": self.level,
-                    "combination": list(combination),
-                },
-            )
+            fusions[combination] = result
             run.reporter.info(
                 f"Combination {position}/{len(run.combinations)} {label_of(combination)}: "
                 f"{self._summary(training, result, run)}"
@@ -536,6 +537,22 @@ class BaseFusion(BaseEstimator):
                 f"No combination could be fitted. The last error was: {clean_message(last)}"
             ) from last
         return fusions
+
+    def _identity(self, fused: FusedModel, joined: pd.DataFrame) -> dict[str, Any]:
+        """Return the keys of the metadata that exist only in a fusion."""
+        models = {name: describe_model(model) for name, model in fused.source_models_.items()}
+        steps = {name: _descriptions(chain) for name, chain in fused.source_preprocessing_.items()}
+        return {
+            "kind": "fusion",
+            "level": self.level,
+            "combination": list(fused.combination),
+            "oof": bool(self.oof) if self.level == "high" else None,
+            "source_models": models or None,
+            "source_preprocessing": steps,
+            "fused_preprocessing": _descriptions(fused.fused_preprocessing_),
+            "n_variables": joined.shape[1],
+            "n_fused_variables": int(fused.final_model_.preprocessing_.n_features_out_),
+        }
 
     def _stage_model(self, combination: tuple[str, ...], encoders: list, method: str, run: Run) -> Any:
         """Return the final model whose preprocessing includes the calculations of the sources."""
@@ -585,18 +602,28 @@ class BaseFusion(BaseEstimator):
         )
 
     def _report(
-        self, training: Training, model: Any, data: Any, test: Any, run: Run, started: float
+        self,
+        training: Training,
+        model: Any,
+        data: Any,
+        test: Any,
+        run: Run,
+        started: float,
+        **identity: Any,
     ) -> ModelResult:
-        """Predict all sets and gather the figures of merit of a model."""
+        """Predict all sets and gather the figures of merit of a model.
+
+        ``identity`` contains the keys of the metadata that state what was fused and by which model.
+        """
         sets = [
             ("cal", run.labels, run.target, model.predict(data)),
             ("cv", run.labels, run.target, training.held_out),
         ]
         if test is not None:
             sets.append(("pred", run.test_labels, run.reference, model.predict(test)))
-        result = summarize(training, sets, run.ddof)
-        metadata = {**result.metadata, "seconds": time.perf_counter() - started}
-        return dataclasses.replace(result, model=model, metadata=metadata)
+        identity |= {"target": run.target_name, "seconds": time.perf_counter() - started}
+        result = summarize(training, sets, run.ddof, identity)
+        return dataclasses.replace(result, model=model)
 
     @staticmethod
     def _score(result: ModelResult, run: Run) -> float:
@@ -618,21 +645,28 @@ class BaseFusion(BaseEstimator):
         for number, (_, held_out) in enumerate(run.settings.folds):
             fold_of_sample[held_out] = number
         sources, combinations = self._count_optimizations(run)
-        chain = PreprocessingChain(run.fused_steps)
+        # At the low level, the steps of the fused matrix are not part of those of the sources.
+        separate = self.level != "low"
+        steps = {
+            name: run.sources[name].metadata["preprocessing"]
+            if separate and name in run.sources
+            else _descriptions(PreprocessingChain(given))
+            for name, given in run.source_steps.items()
+        }
+        models = {name: describe_model(result.model) for name, result in run.sources.items()}
         return {
+            "target": run.target_name,
             "level": self.level,
             "class": type(self).__name__,
             "sources": list(run.layout.names),
             "combinations": [label_of(combination) for combination in run.combinations],
             "final_model": type(run.final).__name__,
+            "source_models": models if separate else None,
             "arguments": {
-                name: " ".join(repr(value).split())
-                for name, value in self.get_params(deep=False).items()
+                name: describe_value(value) for name, value in self.get_params(deep=False).items()
             },
-            "source_preprocessing": {
-                name: PreprocessingChain(steps).names for name, steps in run.source_steps.items()
-            },
-            "fused_preprocessing": chain.names,
+            "source_preprocessing": steps,
+            "fused_preprocessing": _descriptions(PreprocessingChain(run.fused_steps)),
             "criterion": run.criterion.name,
             "n_samples_cal": int(run.target.size),
             "n_samples_test": len(run.test_labels),
@@ -645,6 +679,11 @@ class BaseFusion(BaseEstimator):
             "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "versions": library_versions(),
         }
+
+
+def _descriptions(chain: PreprocessingChain | None) -> list[str]:
+    """Return the steps of a chain with their arguments; empty if it was turned off."""
+    return [] if chain is None else chain.descriptions
 
 
 def _rephrased(error: Exception, context: str) -> Exception:
