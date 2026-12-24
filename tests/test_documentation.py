@@ -82,7 +82,7 @@ def test_docstrings_match_the_signatures(name):
         signature = [] if item.__init__ is object.__init__ else inspect.signature(item).parameters
     else:
         signature = inspect.signature(item).parameters
-    if name.endswith((".BaseModel", ".SearchStrategy", ".SavedResult")):
+    if name.endswith((".BaseModel", ".SearchStrategy", ".BaseFusion", ".SavedResult")):
         signature = []  # Abstract classes without a constructor of their own.
     expected = [parameter for parameter in signature if parameter not in ("self", "cls")]
     assert _documented_names(_section(docstring, "Parameters")) == expected

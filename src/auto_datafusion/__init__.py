@@ -19,6 +19,7 @@ Module                 Content
 ``spaces``             notation of the search spaces
 ``metrics``            figures of merit
 ``results``            fit_report, ModelResult and load_result
+``fusion``             LowLevelFusion, MidLevelFusion, HighLevelFusion and compare_levels
 ``datasets``           synthetic data with known ground truth
 ``tasks``              rules of each type of problem, regression at present
 =====================  =====================================================================
@@ -29,6 +30,7 @@ Typical workflow
 2. Choose a model and its preprocessing steps. **They are executed in the order of the list.**
 3. Optionally wrap the model in a :class:`Tuner`.
 4. Call :func:`fit_report` to obtain calibration, cross-validation and test results together.
+5. With several sources, use one of the fusion classes, which evaluate all combinations.
 
 Examples
 --------
@@ -47,6 +49,14 @@ Examples
 from importlib.metadata import PackageNotFoundError, version
 
 from .datasets import SourceSpec, list_recipes, load_recipe, make_multisource_regression
+from .fusion import (
+    FusedModel,
+    FusionResult,
+    HighLevelFusion,
+    LowLevelFusion,
+    MidLevelFusion,
+    compare_levels,
+)
 from .metrics import RegressionMetrics, compute_regression_metrics
 from .models import MLRRegressor, PLSRegressor, RFRegressor, SVMRegressor
 from .preprocessing import (
@@ -88,6 +98,12 @@ __all__ = [
     "fit_report",
     "ModelResult",
     "load_result",
+    "LowLevelFusion",
+    "MidLevelFusion",
+    "HighLevelFusion",
+    "FusionResult",
+    "FusedModel",
+    "compare_levels",
     "compute_regression_metrics",
     "RegressionMetrics",
     "make_multisource_regression",

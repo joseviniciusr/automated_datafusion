@@ -1,0 +1,669 @@
+"""Sequence of work shared by the three levels of fusion.
+
+Purpose
+-------
+:class:`BaseFusion` implements once everything that low-, mid- and high-level fusion have in common:
+verification of the arguments, folds, individual models, combinations, figures of merit and
+messages. The levels differ only in **what each source delivers** to the fused matrix.
+
+The four parts of a fusion
+--------------------------
+::
+
+    X (dictionary) --> [1] preprocessing of each source        preprocessing
+                   --> [2] what each source delivers           variables | scores | predictions
+                   --> [3] preprocessing of the fused matrix   fused_preprocessing
+                   --> [4] final model                         model
+
+Position in the architecture
+----------------------------
+Parts 1 to 3 are given to the final model as its preprocessing step. Whatever fits the model again,
+such as cross-validation, also fits them again, only with the training samples. The optimization is
+carried out by :class:`~auto_datafusion.tuning.Tuner` and the results are those of
+:func:`~auto_datafusion.results.fit_report`.
+
+What ``run`` does
+-----------------
+1. Verifies everything that can be verified. If there are mistakes, no model is trained.
+2. Reports the amount of work.
+3. Creates the folds once. All sources and combinations use the same ones.
+4. Optimizes and trains the model of each source, once.
+5. Trains each combination, reusing the outcome of the previous step.
+6. Gathers everything in a :class:`~auto_datafusion.fusion.results.FusionResult`.
+
+A combination that fails is registered in ``failures``, a warning is issued and the others continue.
+Ctrl+C always interrupts the whole work.
+
+Adding another way of fusing
+----------------------------
+Create a subclass that defines ``level``, the constructor and the methods ``_check_arguments``,
+``_source_candidates``, ``_rehearse`` and ``_fit``. The simplest example is
+:class:`~auto_datafusion.fusion.low.LowLevelFusion`.
+
+Examples
+--------
+>>> from auto_datafusion import HighLevelFusion, LowLevelFusion, MidLevelFusion
+>>> from auto_datafusion.fusion.base import BaseFusion
+>>> all(issubclass(each, BaseFusion) for each in (LowLevelFusion, MidLevelFusion, HighLevelFusion))
+True
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import inspect
+import time
+import warnings
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timezone
+from typing import Any, ClassVar
+
+import numpy as np
+import pandas as pd
+from sklearn.base import BaseEstimator, clone
+
+from .._logging import Reporter, format_params
+from .._validation import check_ddof, located
+from ..models.base import BaseModel
+from ..preprocessing import PreprocessingChain
+from ..results import (
+    ModelResult,
+    Training,
+    library_versions,
+    rehearse,
+    sample_labels,
+    summarize,
+    train,
+)
+from ..search import preserved_random_state
+from ..tasks import (
+    REGRESSION,
+    get_task_profile,
+    make_folds,
+    resolve_seed,
+)
+from ..tuning import Tuner
+from ._checks import (
+    Problems,
+    check_calibration,
+    check_combinations,
+    check_model,
+    check_steps,
+    check_test,
+    clean_message,
+    distribute,
+    label_of,
+)
+from ._optimization import FixedFolds, Settings, SharedTuner
+from ._run import Run
+from ._stages import FitMemory, SourceStage
+from .model import FusedModel
+from .results import FusionResult
+
+__all__ = ["BaseFusion"]
+
+_MANY_COMBINATIONS = 100
+# Errors that describe a mistake of the user; any other type reveals a defect of the package.
+_MISTAKES = (ValueError, TypeError, NotImplementedError)
+
+
+class BaseFusion(BaseEstimator):
+    """Abstract base of the data fusion classes.
+
+    Attributes
+    ----------
+    level : str
+        Level of the fusion: ``"low"``, ``"mid"`` or ``"high"``.
+
+    Examples
+    --------
+    >>> from auto_datafusion import MidLevelFusion
+    >>> MidLevelFusion.level
+    'mid'
+    """
+
+    level: ClassVar[str] = ""
+
+    def __getattr__(self, name: str) -> Any:
+        """Explain how a fusion is executed to those who look for the methods of a model.
+
+        Python calls this method only for names that do not exist.
+        """
+        text = f"{type(self).__name__!r} object has no attribute {name!r}"
+        if name in ("fit", "fit_predict", "predict", "score"):
+            text += (
+                ". A fusion is executed by result = fusion.run(X_cal, y_cal), and new samples are "
+                "predicted by result.predict(X_new)"
+            )
+        raise AttributeError(text)
+
+    def _store(self, **arguments: Any) -> None:
+        """Store the arguments, giving each object its own copies of the default ones.
+
+        Without the copies, all fusions created with the default values would share the same tuner
+        and the same models, and a change in one of them would affect the others.
+        """
+        parameters = inspect.signature(type(self).__init__).parameters
+        for name, value in arguments.items():
+            is_default = value is parameters[name].default and hasattr(value, "get_params")
+            setattr(self, name, clone(value) if is_default else value)
+
+    # ------------------------------------------------------------------- parts defined by a level
+    def _check_arguments(self, problems: Problems) -> None:
+        """Verify the arguments that exist only in this level."""
+
+    def _source_candidates(
+        self, names: Sequence[str], steps: dict[str, list[Any]], fused: list[Any], problems: Problems
+    ) -> dict[str, list[BaseModel]]:
+        """Return the candidate models of each source, with all their preprocessing steps."""
+        raise NotImplementedError
+
+    def _model_groups(self, candidates: dict[str, list[BaseModel]]) -> dict[str, list[BaseModel]]:
+        """Return the models of the fusion by argument, for the verification of the tuner."""
+        raise NotImplementedError
+
+    def _check_groups(self, candidates: dict[str, list[BaseModel]], shared: SharedTuner) -> None:
+        """Verify rules that involve several models of the sources."""
+
+    def _rehearse(self, combination: tuple[str, ...], run: Run) -> None:
+        """Verify a combination without training any model."""
+        raise NotImplementedError
+
+    def _fit(self, combination: tuple[str, ...], run: Run) -> tuple[Training, FusedModel]:
+        """Train the final model of a combination."""
+        raise NotImplementedError
+
+    def _notices(self, run: Run) -> list[str]:
+        """Return additional warnings of this level."""
+        return []
+
+    def _extras(self, run: Run, fusions: dict[tuple[str, ...], ModelResult]) -> dict[str, Any]:
+        """Return the attributes of the result that exist only in this level."""
+        return {}
+
+    # ------------------------------------------------------------------------------- execution
+    def run(
+        self, X_cal: Any, y_cal: Any, X_test: Any = None, y_test: Any = None, ddof: int = 1
+    ) -> FusionResult:
+        """Evaluate every source and every combination.
+
+        Parameters
+        ----------
+        X_cal : dict of str to array-like of shape (n_samples, n_features)
+            Calibration data: one matrix per source, before preprocessing, e.g.
+            ``{"xrf": X1, "nir": X2}``. At least 2 sources are required. Row *i* must be the same
+            sample in all of them. Names must not contain ``+`` or ``:``.
+        y_cal : array-like of shape (n_samples,)
+            Calibration target.
+        X_test : dict of str to array-like, optional
+            Test data, with the same sources and variables. Without them, there are no figures of
+            merit of the set ``pred``.
+        y_test : array-like of shape (n_test,), optional
+            Test target. Without it, the predictions of the test set are provided, but not their
+            figures of merit.
+        ddof : {1, 0}, default=1
+            Delta degrees of freedom of the standard deviation used by the RPD.
+
+        Returns
+        -------
+        FusionResult
+            Figures of merit, predictions and models of all sources and combinations.
+
+        Raises
+        ------
+        ValueError or TypeError
+            If data or settings are invalid. **No model has been trained at this point**, and
+            independent mistakes are listed together. Also if no combination could be fitted.
+
+        Notes
+        -----
+        The data and the objects given by the user are never modified, and the same fusion object
+        may be used with other data. The test set never influences any choice.
+        """
+        started = time.perf_counter()
+        # The context below restores the global generators. A seed drawn within it would be the same
+        # in all executions.
+        drawn = resolve_seed(None) if self.random_state is None else self.random_state
+        with Reporter(0, "").collected_warnings(), preserved_random_state():
+            run = self._prepare(X_cal, y_cal, X_test, y_test, ddof, drawn)
+            try:
+                self._train_sources(run)
+                fusions = self._train_combinations(run)
+                extras = self._extras(run, fusions)
+            finally:
+                run.memory.close()
+            seconds = time.perf_counter() - started
+            result = FusionResult(
+                sources=run.sources,
+                fusions=fusions,
+                metadata=self._describe(run, seconds),
+                failures=pd.DataFrame(
+                    run.failures, columns=["combination", "stage", "error", "message"]
+                ),
+                **extras,
+            )
+            if run.failures:
+                run.reporter.warn(run.failure_notice())
+            best = result.ranking[result.ranking["kind"] == "fusion"].iloc[0]
+            run.reporter.info(
+                f"Best fusion: {best['combination']} | {run.criterion.label} "
+                f"{self._score(result.best, run):.4g} | done in {run.reporter.elapsed}"
+            )
+        return result
+
+    def _prepare(
+        self, X_cal: Any, y_cal: Any, X_test: Any, y_test: Any, ddof: Any, random_state: Any
+    ) -> Run:
+        """Verify arguments and data, in this order, without training any model.
+
+        ``random_state`` is the seed given by the user or, in its absence, the one that was drawn.
+        """
+        problems = Problems("No model was trained.")
+        owner = type(self).__name__
+        reporter, seed, shared = Reporter(0, owner), 0, SharedTuner(self.tuner)
+        fused: list[Any] = []
+        with problems.isolated(), problems.record():
+            reporter = Reporter(self.verbose, owner)
+        with problems.record():
+            seed = resolve_seed(random_state)
+        with problems.record():
+            _check_n_jobs(self.n_jobs)
+        with problems.isolated(), problems.record():
+            check_ddof(ddof)
+        with problems.record():
+            default = inspect.signature(type(self).__init__).parameters["model"].default
+            self._check_final_model(default)
+        with problems.record():
+            fused = check_steps(self.fused_preprocessing, "fused_preprocessing")
+        shared.check(owner, problems)
+        before = len(problems)
+        with problems.isolated():
+            self._check_arguments(problems)
+        flawed = len(problems) > before
+
+        data = None
+        with problems.record():
+            data = check_calibration(X_cal, y_cal, problems)
+        if data is None:
+            problems.stop()
+        layout, blocks, target = data
+        names = layout.names
+        combinations: list[tuple[str, ...]] = []
+        with problems.isolated(), problems.record():
+            combinations = check_combinations(self.combinations, names)
+        steps = self._source_steps(names, problems)
+        test_blocks = reference = None
+        if len(blocks) == len(names):
+            before = len(problems)
+            with problems.isolated(), problems.record():
+                test_blocks, reference = check_test(layout, X_test, y_test, problems)
+            if len(problems) > before:
+                test_blocks = reference = None
+        folds: Any = []
+        if target is not None:
+            with problems.record():
+                folds = make_folds(self.cv, target[:, None], target, REGRESSION, seed)
+        before = len(problems)
+        with problems.isolated():
+            candidates = self._source_candidates(names, steps, fused, problems)
+        flawed = flawed or len(problems) > before
+        if problems.blocking:
+            problems.stop()  # The following verifications need what has been refused.
+
+        groups = self._model_groups(candidates)
+        shared.check_space(groups, problems)
+        if not flawed:  # Rules that involve all models of the sources.
+            shared.check_strategy(groups, problems)
+        if problems.blocking:
+            problems.stop()
+        if not flawed:
+            with problems.record():
+                self._check_groups(candidates, shared)
+
+        profile = get_task_profile(self.model)
+        run = Run(
+            reporter=reporter,
+            shared=shared,
+            final=self.model,
+            fused_steps=fused,
+            layout=layout,
+            blocks=blocks,
+            target=target,
+            labels=sample_labels(_first_table(X_cal), y_cal, target.size),
+            test_blocks=test_blocks,
+            test_labels=[] if test_blocks is None else sample_labels(
+                _first_table(X_test), y_test, next(iter(test_blocks.values())).shape[0]
+            ),
+            reference=reference,
+            combinations=combinations,
+            source_steps=steps,
+            settings=Settings(folds, seed, self.n_jobs, self.verbose),
+            profile=profile,
+            criterion=profile.get_criterion(shared.criterion),
+            ddof=ddof,
+            memory=FitMemory(),
+            candidates=candidates,
+        )
+        self._rehearse_all(run, problems)
+        problems.stop()
+        self._announce(run, groups)
+        return run
+
+    def _check_final_model(self, default: Any) -> None:
+        """Verify the final model, which has no preprocessing of its own."""
+        if isinstance(self.model, (list, tuple, Mapping)):
+            raise TypeError(
+                "model accepts a single model, used as the final model of all combinations, got "
+                f"{type(self.model).__name__}. To compare final models, run one fusion for each."
+            )
+        check_model(self.model, "model", default)
+        if self.model.preprocessing is not None:
+            name = type(self.model).__name__
+            raise ValueError(
+                f"The final model cannot have preprocessing steps of its own ({name} received "
+                f"{self.model.preprocessing!r}). Use {type(self).__name__}(model={name}(), "
+                "fused_preprocessing=...), whose steps are applied to the fused matrix."
+            )
+
+    def _source_steps(self, names: Sequence[str], problems: Problems) -> dict[str, list[Any]]:
+        """Return the preprocessing steps of each source."""
+        given = distribute(self.preprocessing, names, "preprocessing", False, problems)
+        separate = isinstance(self.preprocessing, Mapping)
+        steps: dict[str, list[Any]] = {name: [] for name in names}
+        for name, value in given.items():
+            with problems.record():
+                steps[name] = check_steps(
+                    value, f"preprocessing[{name!r}]" if separate else "preprocessing"
+                )
+        return steps
+
+    def _rehearse_all(self, run: Run, problems: Problems) -> None:
+        """Verify each model that is going to be trained, discarding temporary warnings.
+
+        The same warnings are issued later, when the models are actually trained. A mistake common to
+        several sources or combinations is reported only once.
+        """
+        folds = FixedFolds(run.settings.folds)
+        repeated: dict[tuple[str, str], list[tuple[str, Exception]]] = {}
+        failed: list[tuple[tuple[str, ...], Exception]] = []
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            for name, models in run.candidates.items():
+                data = run.layout.as_given(name, run.blocks[name])
+                for model in models:
+                    try:
+                        estimator = run.shared.assign(model, run.settings, run.layout.widths[name])
+                        chain = rehearse(estimator, data, run.target, folds, run.settings.random_state)
+                        if run.test_blocks is not None and chain is not None:
+                            with located("X_test"):
+                                chain.transform(run.test_blocks[name])
+                    except _MISTAKES as error:
+                        key = (type(model).__name__, clean_message(error))
+                        repeated.setdefault(key, []).append((name, error))
+            for (owner, _), cases in repeated.items():
+                names = list(dict.fromkeys(name for name, _ in cases))
+                text = f"source{'s' * (len(names) > 1)} {', '.join(map(repr, names))}, {owner}"
+                problems.add(_rephrased(cases[0][1], text))
+            if type(run.final).__name__ in {owner for owner, _ in repeated}:
+                return  # The combinations would only repeat the mistakes of the same model.
+            for combination in run.combinations:
+                if not all(run.candidates.get(name) for name in combination):
+                    continue  # The model of one of the sources has already been refused.
+                try:
+                    self._rehearse(combination, run)
+                except _MISTAKES as error:
+                    if clean_message(error) not in {message for _, message in repeated}:
+                        failed.append((combination, error))
+        if failed:
+            combination, error = failed[0]
+            others = f" (and {len(failed) - 1} more)" if len(failed) > 1 else ""
+            problems.add(_rephrased(error, f"combination {label_of(combination)}{others}"))
+
+    def _announce(self, run: Run, groups: dict[str, list[BaseModel]]) -> None:
+        """Report the amount of work and what is not going to be used."""
+        tested = f" and {len(run.test_labels)} test" if run.test_labels else ""
+        run.reporter.info(
+            f"{len(run.blocks)} sources | {run.target.size} calibration{tested} samples | "
+            f"{len(run.settings.folds)} folds | seed {run.settings.random_state}"
+        )
+        run.reporter.info("All checks passed")
+        first, second = self._count_optimizations(run)
+        run.reporter.info(
+            f"{len(run.combinations)} combination{'s' * (len(run.combinations) > 1)} | "
+            f"optimizations: {first} (sources) + {second} (combinations) = {first + second}"
+        )
+        messages, notices = run.shared.notices(groups)
+        messages += run.shared.limits(run.candidates, run.layout.widths, run.settings)
+        for message in messages:
+            run.reporter.info(message)
+        if len(run.combinations) > _MANY_COMBINATIONS:
+            notices.append(
+                f"{len(run.combinations)} combinations are going to be evaluated. To reduce the "
+                "time, list only those of interest in the argument 'combinations'."
+            )
+        for notice in [*notices, *self._notices(run)]:
+            run.reporter.warn(notice)
+
+    def _count_optimizations(self, run: Run) -> tuple[int, int]:
+        """Count the searches for hyperparameters of the sources and of the combinations."""
+
+        def is_tuned(model: Any) -> bool:
+            """Tell whether the model is optimized."""
+            return isinstance(run.shared.assign(model, run.settings), Tuner)
+
+        sources = sum(is_tuned(model) for models in run.candidates.values() for model in models)
+        return sources, len(run.combinations) * is_tuned(run.final)
+
+    # ------------------------------------------------------------------------ individual models
+    def _train_sources(self, run: Run) -> None:
+        """Optimize and train the model of each source, selecting among several candidates."""
+        for position, (name, models) in enumerate(run.candidates.items(), start=1):
+            data = run.layout.as_given(name, run.blocks[name])
+            test = None
+            if run.test_blocks is not None:
+                test = run.layout.as_given(name, run.test_blocks[name])
+            outcomes: list[tuple[float, Training, ModelResult, dict[str, Any]]] = []
+            for number, model in enumerate(models, start=1):
+                started = time.perf_counter()
+                try:
+                    estimator = run.shared.assign(model, run.settings, run.layout.widths[name])
+                    training = self._train(estimator, data, run)
+                    result = self._report(training, training.model, data, test, run, started)
+                except Exception as error:
+                    note = f"{type(model).__name__}: " if len(models) > 1 else ""
+                    run.fail((name,), "source", error, note)
+                    run.causes[name] = error
+                    continue
+                row = {
+                    "source": name,
+                    "candidate": number,
+                    "model": type(model).__name__,
+                    "preprocessing": " -> ".join(result.metadata["preprocessing"]) or "none",
+                    "selected": False,
+                    "best_params": result.best_params,
+                    "result": result,
+                }
+                run.selection.append(row)
+                outcomes.append((self._score(result, run), training, result, row))
+                run.reporter.info(
+                    f"Source {position}/{len(run.candidates)} {name}: "
+                    f"{self._summary(training, result, run)}"
+                )
+            if outcomes:
+                _, run.trainings[name], chosen, row = min(outcomes, key=lambda outcome: outcome[0])
+                row["selected"] = True
+                run.sources[name] = chosen
+                if len(models) > 1:
+                    run.reporter.info(f"Selected for {name}: {row['model']}")
+
+    # ----------------------------------------------------------------------------- combinations
+    def _train_combinations(self, run: Run) -> dict[tuple[str, ...], ModelResult]:
+        """Train all combinations; a failure does not prevent the others."""
+        fusions: dict[tuple[str, ...], ModelResult] = {}
+        last: Exception | None = None
+        for position, combination in enumerate(run.combinations, start=1):
+            started = time.perf_counter()
+            try:
+                training, fused = self._fit(combination, run)
+                joined, test = run.joined(combination), run.joined_test(combination)
+                result = self._report(training, fused, joined, test, run, started)
+            except Exception as error:
+                run.fail(combination, "combination", error)
+                last = error
+                continue
+            steps = fused.fused_preprocessing_
+            fusions[combination] = dataclasses.replace(
+                result,
+                metadata={
+                    **result.metadata,
+                    "preprocessing": [] if steps is None else steps.names,
+                    "source_preprocessing": {
+                        name: [] if chain is None else chain.names
+                        for name, chain in fused.source_preprocessing_.items()
+                    },
+                    "n_features": joined.shape[1],
+                    "n_fused_features": int(training.model.preprocessing_.n_features_out_),
+                    "level": self.level,
+                    "combination": list(combination),
+                },
+            )
+            run.reporter.info(
+                f"Combination {position}/{len(run.combinations)} {label_of(combination)}: "
+                f"{self._summary(training, result, run)}"
+            )
+        if not fusions:
+            raise ValueError(
+                f"No combination could be fitted. The last error was: {clean_message(last)}"
+            ) from last
+        return fusions
+
+    def _stage_model(self, combination: tuple[str, ...], encoders: list, method: str, run: Run) -> Any:
+        """Return the final model whose preprocessing includes the calculations of the sources."""
+        stage = SourceStage(
+            run.layout, combination, encoders, method, run.fused_steps, run.memory
+        )
+        return clone(run.final).set_params(preprocessing=[stage])
+
+    def _fit_staged(
+        self,
+        combination: tuple[str, ...],
+        encoders: list[Any],
+        method: str,
+        run: Run,
+        n_columns: int | None = None,
+    ) -> tuple[Training, FusedModel]:
+        """Train the final model together with the calculations of the sources."""
+        model = self._stage_model(combination, encoders, method, run)
+        estimator = run.shared.assign(model, run.settings, n_columns)
+        training = self._train(estimator, run.joined(combination), run)
+        stage = training.model.preprocessing_.steps_[0]
+        return training, FusedModel(training.model, stage, run.layout, self.level)
+
+    def _rehearse_surrogate(self, columns: np.ndarray, steps: list[Any], run: Run) -> None:
+        """Verify the final model with simulated columns, since the real ones require training."""
+        model = clone(run.final).set_params(preprocessing=steps)
+        estimator = run.shared.assign(model, run.settings, columns.shape[1])
+        folds = FixedFolds(run.settings.folds)
+        rehearse(estimator, columns, run.target, folds, run.settings.random_state)
+
+    def _trained(self, name: str, run: Run) -> Training:
+        """Return the individual model of a source, or explain why there is none."""
+        if name not in run.trainings:
+            cause = run.causes[name]
+            raise ValueError(
+                f"the model of the source {name!r} could not be trained: {clean_message(cause)}"
+            ) from cause
+        return run.trainings[name]
+
+    # ----------------------------------------------------------------------------------- shared
+    def _train(self, estimator: Any, data: Any, run: Run) -> Training:
+        """Train a model with the folds and the seed of the fusion."""
+        settings = run.settings
+        folds = FixedFolds(settings.folds)
+        return train(
+            estimator, data, run.target, folds, settings.random_state, n_jobs=settings.n_jobs
+        )
+
+    def _report(
+        self, training: Training, model: Any, data: Any, test: Any, run: Run, started: float
+    ) -> ModelResult:
+        """Predict all sets and gather the figures of merit of a model."""
+        sets = [
+            ("cal", run.labels, run.target, model.predict(data)),
+            ("cv", run.labels, run.target, training.held_out),
+        ]
+        if test is not None:
+            sets.append(("pred", run.test_labels, run.reference, model.predict(test)))
+        result = summarize(training, sets, run.ddof)
+        metadata = {**result.metadata, "seconds": time.perf_counter() - started}
+        return dataclasses.replace(result, model=model, metadata=metadata)
+
+    @staticmethod
+    def _score(result: ModelResult, run: Run) -> float:
+        """Return the cross-validation error that governs all choices."""
+        table = result.predictions[result.predictions["set"] == "cv"]
+        predicted = table["y_pred"].to_numpy()
+        return float(run.criterion.evaluate(run.target, predicted))
+
+    def _summary(self, training: Training, result: ModelResult, run: Run) -> str:
+        """Describe a trained model in one line."""
+        name = type(training.model).__name__
+        chosen = f"({format_params(result.best_params)})" if result.best_params else ""
+        text = f"{name}{chosen} | {run.criterion.label} {self._score(result, run):.4g}"
+        if "pred" in result.metrics.index:
+            text += f" | RMSEP {result.metrics.at['pred', 'RMSE']:.4g}"
+        return f"{text} | {result.metadata['seconds']:.1f}s"
+
+    def _describe(self, run: Run, seconds: float) -> dict[str, Any]:
+        """Gather what is needed to understand and reproduce the fusion."""
+        fold_of_sample = np.empty(run.target.size, dtype=int)
+        for number, (_, held_out) in enumerate(run.settings.folds):
+            fold_of_sample[held_out] = number
+        sources, combinations = self._count_optimizations(run)
+        chain = PreprocessingChain(run.fused_steps)
+        return {
+            "level": self.level,
+            "class": type(self).__name__,
+            "sources": list(run.layout.names),
+            "combinations": [label_of(combination) for combination in run.combinations],
+            "final_model": type(run.final).__name__,
+            "arguments": {
+                name: " ".join(repr(value).split())
+                for name, value in self.get_params(deep=False).items()
+            },
+            "source_preprocessing": {
+                name: PreprocessingChain(steps).names for name, steps in run.source_steps.items()
+            },
+            "fused_preprocessing": chain.names,
+            "criterion": run.criterion.name,
+            "n_samples_cal": int(run.target.size),
+            "n_samples_test": len(run.test_labels),
+            "n_folds": len(run.settings.folds),
+            "fold_of_sample": fold_of_sample.tolist(),
+            "random_state": run.settings.random_state,
+            "ddof": int(run.ddof),
+            "n_optimizations": {"sources": sources, "combinations": combinations},
+            "seconds": seconds,
+            "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "versions": library_versions(),
+        }
+
+
+def _rephrased(error: Exception, context: str) -> Exception:
+    """Return the same error, preceded by the place in which it occurred."""
+    kind = next(kind for kind in _MISTAKES if isinstance(error, kind))
+    new = kind(f"{context}: {clean_message(error)}")
+    new.__cause__ = error
+    return new
+
+
+def _check_n_jobs(value: Any) -> None:
+    """Require an integer other than zero, or ``None``."""
+    valid = isinstance(value, (int, np.integer)) and not isinstance(value, bool) and value != 0
+    if value is not None and not valid:
+        raise ValueError(f"n_jobs must be an integer such as 1, or -1 for all cores, got {value!r}.")
+
+
+def _first_table(X: Any) -> Any:
+    """Return the first DataFrame of a dictionary, which provides the labels of the samples."""
+    return next((data for data in X.values() if isinstance(data, pd.DataFrame)), None)
