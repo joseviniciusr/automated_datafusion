@@ -3,18 +3,34 @@
 Python library to build, optimize and evaluate machine learning models for spectra and other
 multivariate measurements, and to automate their **data fusion**.
 
-> **Status: under development.** Version 0.1 covers individual regression models. The automation of
-> low-, mid- and high-level fusion will be built on top of them.
+> **Status: under development.** Version 0.1 covers regression with individual models and with low-, mid- and high-level
+> fusion.
 
 ## What it offers
 
-- **Models:** partial least squares (PLS), support vector machine (SVM) and random forest (RF).
-- **Preprocessing:** mean centering, autoscaling, Pareto and Poisson scaling, MSC and SNV, learned
-  from calibration samples only and propagated to new data.
-- **Hyperparameter optimization:** random, exhaustive and genetic search, all based on the
-  cross-validation error (RMSECV or MAECV).
-- **Standardized results:** calibration, cross-validation and test metrics in a single object.
+- **Data fusion:** all combinations of sources at three levels, compared with each source alone.
+- **Models:** partial least squares (PLS), support vector machine (SVM), random forest (RF) and multiple linear regression
+  (MLR).
+- **Preprocessing:** mean centering, autoscaling, Pareto, Poisson, min-max and Frobenius scaling, MSC and SNV, learned from
+  calibration samples only and propagated to new data.
+- **Hyperparameter optimization:** random, exhaustive and genetic search, all based on the cross-validation error (RMSECV or
+  MAECV).
+- **Standardized results:** calibration, cross-validation and test metrics of every model in a single object.
+- **Verification first:** mistakes in arguments and data are reported before any model is trained.
 - **Synthetic data:** several sources with known ground truth, to test methods and to learn.
+
+## Levels of data fusion
+
+This repository adopts the following description of the three levels, whose terminology is reviewed by Borràs et al. (2015):
+
+| Level | Description | In this library |
+|---|---|---|
+| **Low** | the data of all techniques are concatenated and used by a single model | concatenated spectra, then PLS, SVM or RF |
+| **Mid** | relevant features of each technique are extracted and used by a single model | scores of a PLS with the best number of latent variables, then MLR, PLS, SVM or RF |
+| **High** | individual models are built for each technique, and their predictions are the explanatory variables of a fusion model | predictions of PLS, SVM or RF models, then MLR, PLS, SVM or RF |
+
+The MLR on the predictions of the individual models, which is the default of the high level, follows Granger and
+Ramanathan (1984): it has an intercept, and the weights do not have to add up to one.
 
 ## Installation
 
@@ -27,25 +43,57 @@ pip install -r requirements.txt     # exact versions used during development
 pip install --no-deps -e .
 ```
 
-## Example
+## Example: data fusion
 
 ```python
-from auto_datafusion import MeanCenter, PLSRegressor, SNV, Tuner, fit_report, load_recipe
+from auto_datafusion import HighLevelFusion, load_recipe
 
-# Synthetic data: three sources, 120 samples.
+# Synthetic data: 120 samples measured by three sources. With your own data: {"xrf": X1, "nir": X2}.
 data = load_recipe("reference_linear")
-X, y = data.X["source_2"], data.y
+X_cal = {name: table[:90] for name, table in data.X.items()}
+X_test = {name: table[90:] for name, table in data.X.items()}
+y_cal, y_test = data.y[:90], data.y[90:]
+
+result = HighLevelFusion(random_state=42).run(X_cal, y_cal, X_test, y_test)
+
+print(result)                    # ranking of all sources and combinations
+print(result.weights)            # weight of each source
+result.predict(X_test)           # best combination
+```
+
+With the default settings, the number of latent variables of each PLS is selected by cross-validation, the final model learns
+from predictions of samples that the individual models have not seen, and the best combination is the one with the smallest
+RMSECV. The test set is used only for external validation. `LowLevelFusion` and `MidLevelFusion` are used in the same way.
+
+The models and their optimization can be chosen freely:
+
+```python
+from auto_datafusion import AutoScaler, PLSRegressor, RandomSearch, SVMRegressor, Tuner
+
+fusion = HighLevelFusion(
+    source_models=[PLSRegressor(), SVMRegressor(preprocessing=AutoScaler())],   # the best of each source is used
+    tuner=Tuner(
+        search=RandomSearch(10),                                                # how to optimize all models
+        space={"SVMRegressor": {"kernel": "rbf"}},                              # optional limits for each model
+    ),
+    random_state=42,
+    verbose=0,
+)
+print(fusion.run(X_cal, y_cal).best_combination)
+```
+
+## Example: individual model
+
+```python
+from auto_datafusion import MeanCenter, SNV, fit_report
 
 # The preprocessing steps are executed in the order of the list: first SNV, then MeanCenter.
 model = PLSRegressor(preprocessing=[SNV(), MeanCenter()])
 tuner = Tuner(model, random_state=42)
 
-result = fit_report(tuner, X[:90], y[:90], X[90:], y[90:])
-print(result)
+report = fit_report(tuner, X_cal["source_2"], y_cal, X_test["source_2"], y_test)
+print(report)
 ```
-
-The number of latent variables is chosen by cross-validation of the 90 calibration samples. The
-other 30 samples are used only for external validation.
 
 ## Documentation
 
@@ -53,10 +101,20 @@ other 30 samples are used only for external validation.
 |---|---|
 | [Getting started](docs/getting_started.md) | the complete workflow in a few minutes |
 | [Concepts](docs/concepts.md) | sets, cross-validation, data leakage |
+| [Data fusion](docs/fusion.md) | levels, all arguments, optimization, results, interpretation |
+| [Low](docs/low_level_fusion.md), [mid](docs/mid_level_fusion.md) and [high](docs/high_level_fusion.md) level | how each level works, with numerical examples |
 | [All guides](docs/index.md) | preprocessing, models, tuning, results, synthetic data, architecture |
 | [Changelog](CHANGELOG.md) | changes of each version |
 
 Every class and function also has detailed documentation, available through `help()`.
+
+## References
+
+- E. Borràs, J. Ferré, R. Boqué, M. Mestres, L. Aceña, O. Busto. Data fusion methodologies for food and beverage
+  authentication and quality assessment – A review. *Analytica Chimica Acta* 891 (2015) 1–14.
+  [doi:10.1016/j.aca.2015.04.042](https://doi.org/10.1016/j.aca.2015.04.042)
+- C. W. J. Granger, R. Ramanathan. Improved methods of combining forecasts. *Journal of Forecasting* 3 (1984) 197–204.
+  [doi:10.1002/for.3980030207](https://doi.org/10.1002/for.3980030207)
 
 ## Author
 

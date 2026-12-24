@@ -2,12 +2,15 @@
 
 ## 0.1.0 (unreleased)
 
-First version of the package. It covers individual regression models.
+First version of the package. It covers regression with individual models and with data fusion.
 
 ### Added
 
-- Models `PLSRegressor`, `SVMRegressor` and `RFRegressor`, usable with or without optimization.
-- `Tuner`, with the strategies `RandomSearch`, `GridSearch` and `GeneticSearch`.
+- Data fusion at three levels: `LowLevelFusion`, `MidLevelFusion` and `HighLevelFusion`, with `FusionResult`, `FusedModel`
+  and `compare_levels`.
+- Models `PLSRegressor`, `SVMRegressor`, `RFRegressor` and `MLRRegressor`, usable with or without optimization.
+- `Tuner`, with the strategies `RandomSearch`, `GridSearch` (default grid for all models) and `GeneticSearch`.
+- Verification of arguments and data before the first fit.
 - Preprocessing classes, `SNV` among them, that learn from calibration and are applied to new data.
 - `fit_report`, `ModelResult` and `load_result`.
 - Generator of synthetic data from several sources and five ready-made recipes.
