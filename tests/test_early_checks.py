@@ -1,5 +1,7 @@
 """Mistakes are reported before any model is fitted, with an explanation."""
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -9,6 +11,7 @@ from sklearn_genetic import space as genetic
 from sklearn_genetic.schedules import ExponentialAdapter
 
 from auto_datafusion import (
+    SNV,
     AutoScaler,
     GeneticSearch,
     GridSearch,
@@ -21,6 +24,7 @@ from auto_datafusion import (
     Tuner,
     fit_report,
 )
+from auto_datafusion.preprocessing import _XTransformer
 
 RANDOM = RandomSearch(4)
 
@@ -122,3 +126,91 @@ def test_tuner_verifies_the_data_first(column, frames, fits):
 )
 def test_valid_settings_are_not_refused(tuner, frames):
     assert np.isfinite(tuner.fit(*frames[:2]).best_score_)
+
+
+# ----------------------------------------------------------------------------- fit_report
+class RefusesNegative(_XTransformer):
+    """Preprocessing step that is not suitable for negative values."""
+
+    def _learn(self, X):
+        pass
+
+    def _apply(self, X):
+        if (X < 0).any():
+            raise ValueError("negative value")
+        return X
+
+
+def _changed(X_test, y_test, change):
+    """Return a test set with one mistake."""
+    X_test, y_test = X_test.copy(), y_test.copy()
+    if change == "missing column":
+        X_test = X_test.iloc[:, 1:]
+    elif change == "exchanged columns":
+        X_test = X_test.iloc[:, ::-1]
+    elif change == "undefined value":
+        X_test.iloc[0, 0] = np.nan
+    elif change == "undefined target":
+        y_test.iloc[0] = np.nan
+    elif change == "fewer targets":
+        y_test = y_test[:-1]
+    elif change == "other order":
+        y_test = y_test[::-1]
+    elif change == "unsuitable for the preprocessing":
+        X_test.iloc[0, 0] = -1
+    return X_test, y_test
+
+
+@pytest.mark.parametrize("tuned", [True, False])
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("missing column", "^X_test: "),
+        ("exchanged columns", "(?s)^X_test: .*order"),
+        ("undefined value", r"^X_test: X contains 1 missing value \(NaN\), in sample 30, variable 1\.0\."),
+        ("undefined target", r"^y_test: y contains 1 missing value \(NaN\), in sample 30\."),
+        ("fewer targets", "^y_test: .*10 .* 9"),
+        ("other order", "X_test and y_test.*order"),
+        ("unsuitable for the preprocessing", "^X_test: .*RefusesNegative.*negative value"),
+    ],
+)
+def test_test_set_is_verified_first(tuned, change, message, frames, fits, readable):
+    model = SVMRegressor(preprocessing=RefusesNegative())
+    model = Tuner(model, RANDOM, verbose=0) if tuned else model
+    with pytest.raises(ValueError, match=message) as caught:
+        fit_report(model, *frames[:2], *_changed(*frames[2:], change))
+    assert fits == []
+    readable(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("model", "options", "message"),
+    [
+        (SVMRegressor(kernel="rfb"), {}, "Got 'rfb'"),
+        (RFRegressor(n_estimators=0), {}, "Got 0"),
+        (PLSRegressor(), {"ddof": 3}, "ddof"),
+        (PLSRegressor(6), {}, "n_components=6, but its maximum is 5"),
+        (PLSRegressor(), {"cv": 100}, "cv must"),
+        (PLSRegressor(), {"random_state": "a"}, "random_state"),
+        (Tuner(PLSRegressor()), {"cv": 4}, "Set them in the Tuner"),
+        (svm(space={"kernel": "rfb"}), {}, "Got 'rfb'"),
+    ],
+)
+def test_report_verifies_the_settings_first(model, options, message, frames, fits, readable):
+    with pytest.raises(ValueError, match=message) as caught:
+        fit_report(model, *frames, **options)
+    assert fits == []
+    readable(caught.value)
+
+
+@pytest.mark.filterwarnings("ignore:Solver terminated early")
+def test_verification_does_not_change_the_result_nor_repeat_warnings(frames):
+    model = Tuner(SVMRegressor(C=5, preprocessing=[SNV(), AutoScaler()]), RANDOM, random_state=0, verbose=0)
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        complete = fit_report(model, *frames)
+    ignored = [item for item in recorded if "are ignored" in str(item.message)]
+    assert len(ignored) == 1 and ignored[0].filename == __file__
+    with pytest.warns(UserWarning, match="are ignored"):
+        without_test = fit_report(model, *frames[:2])
+    pd.testing.assert_frame_equal(complete.metrics.loc[["cal", "cv"]], without_test.metrics)

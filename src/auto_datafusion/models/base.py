@@ -111,6 +111,7 @@ class BaseModel(BaseEstimator):
         features, target = check_X_y(self, X, y, reset=True)
         chain = PreprocessingChain(self.preprocessing)
         processed = chain.fit_transform(features, target)
+        self._check_size(*processed.shape)
         self.estimator_ = self._make_estimator().fit(processed, target)
         self.preprocessing_ = chain
         self.preprocessing_steps_ = chain.names
@@ -177,6 +178,15 @@ class BaseModel(BaseEstimator):
     def _space_limits(self, n_samples: int, n_features: int) -> dict[str, int]:
         """Return the largest admissible value of integers limited by the size of the data."""
         return {}
+
+    def _check_size(self, n_samples: int, n_features: int) -> None:
+        """Refuse hyperparameters that the size of the data does not allow."""
+        for name, limit in self._space_limits(n_samples, n_features).items():
+            if getattr(self, name) > limit:
+                raise ValueError(
+                    f"{type(self).__name__} received {name}={getattr(self, name)}, but its maximum "
+                    f"is {limit} for n_samples = {n_samples} and n_features = {n_features}."
+                )
 
     @staticmethod
     def _inactive_parameters(params: dict[str, Any]) -> tuple[str, ...]:
