@@ -18,16 +18,18 @@ Whatever is computed **across samples** must be learned from the calibration set
 reused unchanged for every other set. Otherwise the new data would lie in a different
 space, and the result for one sample would depend on the samples accompanying it.
 
-====================  ===============================================  =================
-Transformer           Learned during ``fit``                           Depends on the set
-====================  ===============================================  =================
-:class:`MeanCenter`    mean of each variable                            yes
-:class:`AutoScaler`    standard deviation; mean of the scaled variable  yes
-:class:`ParetoScaler`  its square root; mean of the scaled variable     yes
-:class:`PoissonScaler` root of the mean; mean of the scaled variable    yes
-:class:`MSC`           reference spectrum                               yes
-:class:`SNV`           nothing, each spectrum is handled by itself      no
-====================  ===============================================  =================
+========================  ===============================================  ==================
+Transformer               Learned during ``fit``                           Depends on the set
+========================  ===============================================  ==================
+:class:`MeanCenter`       mean of each variable                            yes
+:class:`AutoScaler`       standard deviation; mean of the scaled variable  yes
+:class:`ParetoScaler`     its square root; mean of the scaled variable     yes
+:class:`PoissonScaler`    root of the mean; mean of the scaled variable    yes
+:class:`MinMaxScaler`     minimum and range of each variable               yes
+:class:`FrobeniusScaler`  one scale; mean of each scaled variable          yes
+:class:`MSC`              reference spectrum                               yes
+:class:`SNV`              nothing, each spectrum is handled by itself      no
+========================  ===============================================  ==================
 
 The pattern is therefore always the same::
 
@@ -49,6 +51,11 @@ stages and differ only in the scale:
 
 For autoscaling and Pareto scaling, this is algebraically the same as subtracting the original
 mean and then dividing, since the mean of ``x / s`` is ``mean(x) / s``.
+
+:class:`FrobeniusScaler` follows the same stages with **a single scale for the whole matrix**.
+Differences between the variables are therefore preserved, while the matrix as a whole receives a
+total variance of 1. It is intended for matrices of different origins that are going to be joined.
+:class:`MinMaxScaler` subtracts the minimum of each variable and divides by its range.
 
 Order of the steps
 ------------------
@@ -88,7 +95,7 @@ Examples
 from __future__ import annotations
 
 import inspect
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 from scipy import sparse
@@ -102,6 +109,8 @@ __all__ = [
     "AutoScaler",
     "ParetoScaler",
     "PoissonScaler",
+    "MinMaxScaler",
+    "FrobeniusScaler",
     "MSC",
     "SNV",
     "PreprocessingChain",
@@ -367,6 +376,100 @@ class PoissonScaler(_ColumnScaler):
             )
         self.mean_ = mean
         return np.sqrt(mean)
+
+
+class MinMaxScaler(_XTransformer):
+    """Subtract from each variable its minimum and divide by its range.
+
+    Attributes
+    ----------
+    minimum_ : numpy.ndarray of shape (n_features,)
+        Calibration minimum of each variable.
+    scale_ : numpy.ndarray of shape (n_features,)
+        Calibration range (maximum minus minimum) of each variable; zero for constant variables.
+
+    Notes
+    -----
+    .. math:: x'_{ij} = \\frac{x_{ij} - \\min_j}{\\max_j - \\min_j}
+
+    Calibration values lie between 0 and 1. New data may lie outside this interval when they
+    exceed the calibration limits. This is correct: clipping them would hide that the model is
+    extrapolating.
+
+    The limits are defined by two samples only, so that a single extreme value compresses all the
+    others. :class:`AutoScaler` is less sensitive to this situation. Variables that are constant in
+    the calibration set are set to zero in every set.
+
+    Examples
+    --------
+    >>> from auto_datafusion.preprocessing import MinMaxScaler
+    >>> scaler = MinMaxScaler().fit([[2.0], [4.0], [6.0]])
+    >>> scaler.transform([[3.0], [8.0]]).ravel().tolist()
+    [0.25, 1.5]
+    """
+
+    def _learn(self, X: np.ndarray) -> None:
+        """Store the minimum and the range of each variable."""
+        self.minimum_ = X.min(axis=0)
+        self.scale_ = X.max(axis=0) - self.minimum_
+
+    def _apply(self, X: np.ndarray) -> np.ndarray:
+        """Express each value as a fraction of the calibration range."""
+        return _divide(X - self.minimum_, self.scale_)
+
+
+class FrobeniusScaler(_ColumnScaler):
+    """Give the whole matrix a total variance of 1 and center the result.
+
+    All variables are divided by the **same number**. The shape of the spectra and the differences
+    between intense and weak variables are preserved. What is removed is the difference between
+    matrices: a source with 700 variables or with large units no longer dominates another with 30
+    variables or with small units.
+
+    In data fusion, this transformer is applied to **each source separately**, both in the argument
+    ``preprocessing`` and in ``fused_preprocessing``.
+
+    Attributes
+    ----------
+    scale_ : float
+        Frobenius norm of the centered calibration matrix divided by ``sqrt(n - 1)``; zero if all
+        variables are constant.
+    center_ : numpy.ndarray of shape (n_features,)
+        Calibration mean of each scaled variable.
+
+    Notes
+    -----
+    .. math::
+        x'_{ij} = x_{ij} / s - c_j, \\qquad
+        s = \\frac{\\lVert X - \\bar{X} \\rVert_F}{\\sqrt{n - 1}}
+          = \\sqrt{\\sum_j s_j^2}
+
+    Here ``s_j`` is the standard deviation of variable *j* and ``c_j`` is the mean of the variable
+    already divided by ``s``. The sum of the variances of the scaled variables is 1.
+
+    With a single variable, the result equals that of :class:`AutoScaler`.
+
+    Examples
+    --------
+    Two variables with variances 9 and 16 are divided by ``sqrt(9 + 16) = 5``:
+
+    >>> import numpy as np
+    >>> from auto_datafusion.preprocessing import FrobeniusScaler
+    >>> X = np.array([[10.0, 1.0], [13.0, 5.0], [16.0, 9.0]])
+    >>> scaler = FrobeniusScaler().fit(X)
+    >>> float(scaler.scale_)
+    5.0
+    >>> scaler.transform(X).var(axis=0, ddof=1).round(2).tolist()
+    [0.36, 0.64]
+    """
+
+    #: Whether data fusion applies the step to each source, not to the fused matrix as a whole.
+    per_source: ClassVar[bool] = True
+
+    def _compute_scale(self, X: np.ndarray) -> np.ndarray:
+        """Return the root of the total variance."""
+        deviation = _column_deviation(X, 1, type(self).__name__)
+        return np.sqrt(np.sum(deviation**2))
 
 
 class MSC(_XTransformer):

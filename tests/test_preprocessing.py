@@ -5,12 +5,15 @@ import pandas as pd
 import pytest
 from scipy.signal import savgol_filter
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
+from sklearn.preprocessing import MinMaxScaler as SklearnMinMaxScaler
 
 from auto_datafusion.preprocessing import (
     MSC,
     SNV,
     AutoScaler,
+    FrobeniusScaler,
     MeanCenter,
+    MinMaxScaler,
     ParetoScaler,
     PoissonScaler,
     PreprocessingChain,
@@ -25,6 +28,8 @@ ALL = [
     ParetoScaler(center=False),
     PoissonScaler(),
     PoissonScaler(center=False),
+    MinMaxScaler(),
+    FrobeniusScaler(),
     MSC(),
     SNV(),
     SNV(ddof=0),
@@ -60,6 +65,7 @@ def test_auto_scaler_gives_zero_mean_and_unit_deviation(spectra, ddof):
         (AutoScaler(ddof=0), lambda X: X.std(axis=0)),
         (ParetoScaler(), lambda X: np.sqrt(X.std(axis=0, ddof=1))),
         (PoissonScaler(), lambda X: np.sqrt(X.mean(axis=0))),
+        (FrobeniusScaler(), lambda X: np.linalg.norm(X - X.mean(axis=0)) / np.sqrt(len(X) - 1)),
     ],
     ids=repr,
 )
@@ -116,6 +122,29 @@ def test_poisson_scaler_equalizes_counting_noise():
     np.testing.assert_allclose(PoissonScaler().fit_transform(counts).std(axis=0), 1, atol=0.03)
 
 
+def test_frobenius_scaler_gives_a_total_variance_of_one(spectra):
+    for data in (spectra, 1000 * spectra[:, :3] + 7, spectra[:, [0]]):
+        scaled = FrobeniusScaler().fit_transform(data)
+        assert scaled.var(axis=0, ddof=1).sum() == pytest.approx(1)
+        # The proportions between the variables are those of the original data.
+        ratio = scaled.std(axis=0) / data.std(axis=0)
+        np.testing.assert_allclose(ratio, ratio[0])
+    single = spectra[:, [0]]
+    np.testing.assert_allclose(
+        FrobeniusScaler().fit_transform(single), AutoScaler().fit_transform(single), atol=1e-12
+    )
+
+
+def test_min_max_scaler_matches_scikit_learn(spectra):
+    calibration, new = spectra[:20], np.vstack([spectra[20:], 2 * spectra.max(axis=0)])
+    scaler, original = MinMaxScaler().fit(calibration), SklearnMinMaxScaler().fit(calibration)
+    scaled = scaler.transform(calibration)
+    np.testing.assert_allclose(scaled.min(axis=0), 0, atol=1e-12)
+    np.testing.assert_allclose(scaled.max(axis=0), 1)
+    np.testing.assert_allclose(scaler.transform(new), original.transform(new))
+    assert scaler.transform(new).max() > 1.5  # New data are not clipped.
+
+
 def test_msc_matches_classical_regression(spectra):
     calibration, new = spectra[:20], spectra[20:]
     reference = calibration.mean(axis=0)
@@ -160,7 +189,17 @@ def test_result_of_a_sample_does_not_depend_on_its_companions(method, spectra):
 
 
 @pytest.mark.parametrize(
-    "method", [MeanCenter(), AutoScaler(), ParetoScaler(), PoissonScaler(), MSC()], ids=repr
+    "method",
+    [
+        MeanCenter(),
+        AutoScaler(),
+        ParetoScaler(),
+        PoissonScaler(),
+        MinMaxScaler(),
+        FrobeniusScaler(),
+        MSC(),
+    ],
+    ids=repr,
 )
 def test_new_data_use_calibration_values(method, spectra):
     """Fitting again to the new data must give something else, i.e. no silent refit."""
@@ -187,7 +226,9 @@ def test_input_is_preserved_and_container_is_irrelevant(method, spectra):
 
 
 # ---------------------------------------------------------------------------- edge cases
-@pytest.mark.parametrize("method", [AutoScaler(), ParetoScaler(), ParetoScaler(center=False)])
+@pytest.mark.parametrize(
+    "method", [AutoScaler(), ParetoScaler(), ParetoScaler(center=False), MinMaxScaler()]
+)
 @pytest.mark.parametrize("value", [0.0, 0.1, 1e6 + 0.1])
 def test_constant_channels_become_zero_in_every_set(method, value):
     calibration = np.c_[np.full(7, value), np.arange(7.0)]
@@ -211,9 +252,15 @@ def test_flat_spectra_are_reported_by_position():
         MSC().fit(data[:3]).transform(data)
 
 
-def test_single_sample_cannot_be_autoscaled():
+@pytest.mark.parametrize("method", [AutoScaler(), FrobeniusScaler()])
+def test_single_sample_cannot_be_scaled_by_its_deviation(method):
     with pytest.raises(ValueError, match="at least 2 samples"):
-        AutoScaler().fit([[1.0, 2.0]])
+        method.fit([[1.0, 2.0]])
+
+
+def test_constant_matrix_becomes_zero():
+    scaler = FrobeniusScaler().fit(np.full((4, 3), 0.1))
+    np.testing.assert_array_equal(scaler.transform([[5.0, 6.0, 7.0]]), 0)
 
 
 # --------------------------------------------------------------------- order of the steps
