@@ -116,7 +116,7 @@ def test_scaling_may_be_disabled():
 
 
 def test_defaults_agreed_for_each_model():
-    assert resolve(None, PLSRegressor()).dimensions == {"n_components": Integer(1, 15)}
+    assert resolve(None, PLSRegressor()).dimensions == {"n_components": Integer(1, 10)}
     assert set(resolve(None).dimensions) == {"kernel", "C", "epsilon", "gamma"}
     forest = resolve(None, RFRegressor()).dimensions
     assert set(forest) == {"max_features", "min_samples_leaf", "max_depth"}

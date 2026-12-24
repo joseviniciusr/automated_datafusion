@@ -36,7 +36,7 @@ Which strategy to use
 ==============  ===================================  ========================================
 Model           ``search=None``                      Alternatives
 ==============  ===================================  ========================================
-PLSRegressor    ``GridSearch()``                     none: other strategies are replaced
+PLSRegressor    ``GridSearch()``, 1 to 10 LVs        none: other strategies are replaced
 SVMRegressor    ``RandomSearch(n_iter=60)``          ``GeneticSearch``, ``GridSearch``
 RFRegressor     ``RandomSearch(n_iter=30)``          ``GeneticSearch``, ``GridSearch``
 ==============  ===================================  ========================================

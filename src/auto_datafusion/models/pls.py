@@ -23,7 +23,7 @@ Hyperparameter
 --------------
 The number of latent variables is the only hyperparameter. As it assumes few integer values, the
 :class:`~auto_datafusion.tuning.Tuner` always tries all of them. Latent variables are nested:
-a model with 15 LVs contains the models with 1 to 14 LVs. A single fit per fold therefore provides
+a model with 10 LVs contains the models with 1 to 9 LVs. A single fit per fold therefore provides
 the predictions of all candidates (see :meth:`PLSRegressor.predict_components`).
 
 Examples
@@ -94,14 +94,14 @@ class PLSRegressor(RegressorMixin, TransformerMixin, BaseModel):
 
     @classmethod
     def default_space(cls) -> dict[str, Any]:
-        """Return the default search space: 1 to 15 latent variables.
+        """Return the default search space: 1 to 10 latent variables.
 
         Returns
         -------
         dict
             Search space. The tuner lowers the upper limit when the folds are too small.
         """
-        return {"n_components": Integer(1, 15)}
+        return {"n_components": Integer(1, 10)}
 
     def transform(self, X: Any) -> np.ndarray:
         """Compute the scores of the samples on the latent variables.
