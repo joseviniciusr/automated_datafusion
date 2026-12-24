@@ -27,7 +27,8 @@ The exit code is 0 only if every defect is detected.
 Adding a defect
 ---------------
 Append a :class:`Defect` to ``DEFECTS`` with the excerpt of the code, its defective version and the
-test files expected to notice it. The excerpt must occur exactly once in the file.
+test files expected to notice it. A file may be followed by ``::`` and the name of a test, which
+saves time. The excerpt must occur exactly once in the file.
 """
 
 from __future__ import annotations
@@ -173,8 +174,8 @@ DEFECTS = [
     Defect(
         "preprocessing is learned from all samples",
         "tuning.py",
-        "                X=features,\n",
-        "                X=processed,\n",
+        "            X=features,\n",
+        "            X=processed,\n",
         TUN,
     ),
     Defect(
@@ -298,7 +299,7 @@ DEFECTS = [
     Defect(
         "cross-validated predictions are those of calibration",
         "results.py",
-        '("cv", labels, target, held_out)',
+        '("cv", labels, target, training.held_out)',
         '("cv", labels, target, final.predict(X_cal))',
         ("results",),
     ),
@@ -308,6 +309,354 @@ DEFECTS = [
         '            seen[spec.name] = []',
         '            seen[spec.name] = seen[specs[0].name]',
         ("datasets",),
+    ),
+    # Default grids and verifications before the first fit
+    Defect(
+        "the default grid has another value",
+        "models/svm.py",
+        'epsilon": Real(0.01, 0.5, log=True, scale="y_std", points=3)',
+        'epsilon": Real(0.01, 0.4, log=True, scale="y_std", points=3)',
+        ("spaces", "search::test_default_grid_of_the_svm_equals_scikit_learn"),
+    ),
+    Defect(
+        "the elimination of repetitions discards valid candidates",
+        "models/svm.py",
+        'return _UNUSED_BY_KERNEL.get(params["kernel"], ())',
+        'return ("gamma",)',
+        ("spaces", "search::test_default_grid_of_the_svm_equals_scikit_learn"),
+    ),
+    Defect(
+        "the default limit of latent variables is 15",
+        "models/pls.py",
+        "Integer(1, 10)",
+        "Integer(1, 15)",
+        ("spaces",),
+    ),
+    Defect(
+        "the test set is verified only after the training",
+        "results.py",
+        "    test, reference = check_test_set(layout, X_test, y_test)",
+        "    test, reference = X_test, y_test",
+        ("early_checks",),
+    ),
+    Defect(
+        "invalid options of a list are not verified",
+        "tuning.py",
+        "        _check_values(problem, strategy)\n",
+        "",
+        ("early_checks",),
+    ),
+    # New components
+    Defect(
+        "the frobenius scale divides by n",
+        "preprocessing.py",
+        "deviation = _column_deviation(X, 1, type(self).__name__)",
+        "deviation = _column_deviation(X, 0, type(self).__name__)",
+        PRE,
+    ),
+    Defect(
+        "linear regression accepts more variables than samples",
+        "models/mlr.py",
+        "        if n_features >= n_samples:",
+        "        if False:",
+        ("models::test_linear_regression_requires_more_samples_than_variables",),
+    ),
+    # Fusion: calculations
+    Defect(
+        "the sources are joined in another order",
+        "fusion/_checks.py",
+        "np.hstack([blocks[name] for name in combination])",
+        "np.hstack([blocks[name] for name in reversed(combination)])",
+        ("fusion_exact",),
+    ),
+    Defect(
+        "calculations of one fold are reused in another",
+        "fusion/_stages.py",
+        "key = (name, joblib.hash(encoder), _digest(block), target)",
+        "key = (name, joblib.hash(encoder))",
+        ("fusion_exact::test_mid_level",),
+    ),
+    Defect(
+        "the scores are learned from all samples",
+        "fusion/mid.py",
+        "encoders = [clone(self._trained(name, run).model) for name in combination]",
+        "from sklearn.frozen import FrozenEstimator\n"
+        "        encoders = [FrozenEstimator(self._trained(name, run).model) for name in combination]",
+        ("fusion_leakage",),
+    ),
+    Defect(
+        "with oof=False the models of the sources are not fitted again in each fold",
+        "fusion/high.py",
+        "encoders = [clone(training.model) for training in trainings.values()]",
+        "from sklearn.frozen import FrozenEstimator\n"
+        "            encoders = [FrozenEstimator(training.model) for training in trainings.values()]",
+        ("fusion_leakage",),
+    ),
+    Defect(
+        "the final model learns from predictions of samples already seen",
+        "fusion/high.py",
+        "{name: training.held_out for name, training in trainings.items()}",
+        "{name: training.model.predict(run.layout.as_given(name, run.blocks[name]))"
+        " for name, training in trainings.items()}",
+        ("fusion_exact::test_high_level",),
+    ),
+    Defect(
+        "oof=False is ignored",
+        "fusion/high.py",
+        "        if not self.oof:",
+        "        if False:",
+        ("fusion_exact::test_high_level",),
+    ),
+    Defect(
+        "frobenius treats the fused matrix as a single source",
+        "fusion/_stages.py",
+        'if getattr(step, "per_source", False) else step',
+        "if False else step",
+        ("fusion_exact::test_frobenius_acts_on_each_source",),
+    ),
+    Defect(
+        "sources alone do not receive the fused preprocessing",
+        "fusion/low.py",
+        "preprocessing=[*steps[name], *fused] or None",
+        "preprocessing=[*steps[name]] or None",
+        ("fusion_exact::test_low_level",),
+    ),
+    Defect(
+        "the optimizations use folds of their own",
+        "fusion/_optimization.py",
+        "cv=FixedFolds(settings.folds)",
+        "cv=len(settings.folds) + 1",
+        ("fusion_exact::test_low_level",),
+    ),
+    Defect(
+        "models that are not tuned use folds of their own",
+        "fusion/base.py",
+        "        folds = FixedFolds(settings.folds)\n        return train(",
+        "        folds = len(settings.folds) + 1\n        return train(",
+        ("fusion_exact::test_mid_level",),
+    ),
+    # Fusion: one tuner for all models
+    Defect(
+        "the tuner is ignored in the sources",
+        "fusion/base.py",
+        "run.layout.widths[name])\n                    training = self._train(estimator, data, run)",
+        "run.layout.widths[name])\n                    training = self._train(clone(model), data, run)",
+        ("fusion_tuner::test_number_of_optimizations",),
+    ),
+    Defect(
+        "the tuner is ignored in the combinations",
+        "fusion/base.py",
+        "estimator = run.shared.assign(model, run.settings, n_columns)",
+        "estimator = model",
+        ("fusion_tuner::test_number_of_optimizations",),
+    ),
+    Defect(
+        "the space reaches the wrong model",
+        "fusion/_optimization.py",
+        "return dict((space or {}).get(type(model).__name__, {}))",
+        "return dict(next(iter((space or {}).values()), {}))",
+        ("fusion_tuner::test_space_applies_only_to_the_model_it_names",),
+    ),
+    Defect(
+        "tuner=None still optimizes",
+        "fusion/_optimization.py",
+        "return bool(model.parameter_kinds) and (self.active or model.exhaustive_search_only)",
+        "return bool(model.parameter_kinds)",
+        ("fusion_tuner::test_number_of_optimizations",),
+    ),
+    Defect(
+        "tuner=None fixes the number of latent variables",
+        "fusion/_optimization.py",
+        "return bool(model.parameter_kinds) and (self.active or model.exhaustive_search_only)",
+        "return bool(model.parameter_kinds) and self.active",
+        ("fusion_tuner::test_number_of_optimizations",),
+    ),
+    Defect(
+        "values of the constructor are ignored without a warning",
+        "fusion/_optimization.py",
+        "                if ignored and model.exhaustive_search_only:",
+        "                ignored = {}\n                if ignored and model.exhaustive_search_only:",
+        (
+            "fusion_tuner::test_number_of_latent_variables_of_the_constructor_is_ignored_with_a_warning",
+            "fusion_tuner::test_other_values_of_the_constructor",
+        ),
+    ),
+    Defect(
+        "default objects are shared",
+        "fusion/base.py",
+        "setattr(self, name, clone(value) if is_default else value)",
+        "setattr(self, name, value)",
+        ("fusion_tuner::test_default_objects_are_not_shared",),
+    ),
+    Defect(
+        "the worst candidate of each source is selected",
+        "fusion/base.py",
+        "= min(outcomes, key=lambda outcome: outcome[0])",
+        "= max(outcomes, key=lambda outcome: outcome[0])",
+        ("fusion_tuner::test_list_selects_the_best_candidate_of_each_source",),
+    ),
+    Defect(
+        "the models of the dictionary are exchanged",
+        "fusion/high.py",
+        "given = {name: [model] for name, model in single.items()}",
+        "given = {n: [m] for n, m in zip(names, reversed(list(single.values())), strict=True)}",
+        ("fusion_tuner::test_dictionary_assigns_each_model_to_its_source",),
+    ),
+    Defect(
+        "the criterion does not govern the ranking",
+        "fusion/results.py",
+        '"maecv": "MAE"',
+        '"maecv": "RMSE"',
+        ("fusion_tuner::test_criterion_governs_every_choice",),
+    ),
+    # Fusion: verifications and outputs
+    Defect(
+        "the test set is not verified with the preprocessing steps",
+        "fusion/base.py",
+        "                                chain.transform(run.test_blocks[name])",
+        "                                pass",
+        ("fusion_checks::test_preprocessing_incompatible_with_the_test_set",),
+    ),
+    Defect(
+        "the interval of the final model is not verified",
+        "fusion/base.py",
+        "                    self._rehearse(combination, run)",
+        "                    pass",
+        ("fusion_checks::test_wrong_arguments_of_one_level",),
+    ),
+    Defect(
+        "only the first mistake is reported",
+        "fusion/_checks.py",
+        "        if len(messages) == 1:",
+        "        if messages:",
+        ("fusion_checks::test_independent_mistakes_are_listed_together",),
+    ),
+    Defect(
+        "all executions of a tuner without a seed use the same one",
+        "tuning.py",
+        "drawn = resolve_seed(None) if self.random_state is None else self.random_state",
+        "drawn = self.random_state",
+        ("tuning::test_each_execution_without_a_seed_draws_another_one",),
+    ),
+    Defect(
+        "all executions of a fusion without a seed use the same one",
+        "fusion/base.py",
+        "drawn = resolve_seed(None) if self.random_state is None else self.random_state",
+        "drawn = self.random_state",
+        ("fusion_tuner::test_each_execution_without_a_seed_draws_another_one",),
+    ),
+    Defect(
+        "a mistake in new data mentions the training",
+        "fusion/_checks.py",
+        "    problems = Problems()\n",
+        '    problems = Problems("No model was trained.")\n',
+        ("fusion_results::test_wrong_new_data",),
+    ),
+    Defect(
+        "the folds given by the user are ignored",
+        "fusion/base.py",
+        "folds = make_folds(self.cv, ",
+        "folds = make_folds(5, ",
+        ("fusion_leakage::test_replicates_kept_together_do_not_influence_each_other",),
+    ),
+    Defect(
+        "models that could not be trained are not reported",
+        "fusion/base.py",
+        "            if run.failures:",
+        "            if run.failures and self.verbose:",
+        ("fusion_results::test_failure_of_a_source_prevents_only_its_combinations",),
+    ),
+    Defect(
+        "a source without variation is accepted",
+        "fusion/_checks.py",
+        "if not np.ptp(blocks[name], axis=0).any():",
+        "if False:",
+        ("fusion_checks::test_wrong_data",),
+    ),
+    Defect(
+        "a source with one constant variable is refused",
+        "fusion/_checks.py",
+        "if not np.ptp(blocks[name], axis=0).any():",
+        "if not np.ptp(blocks[name], axis=0).all():",
+        ("fusion_checks::test_unusual_but_valid_settings_are_accepted",),
+    ),
+    Defect(
+        "a notice names the sources in the wrong order",
+        "fusion/low.py",
+        "{', '.join(dict.fromkeys(names))}",
+        "{', '.join(reversed(names))}",
+        ("fusion_results::test_scaling_that_the_autoscaler_undoes",),
+    ),
+    Defect(
+        "the place of a missing value is wrong",
+        "_validation.py",
+        "np.argwhere(invalid)[0]",
+        "np.argwhere(invalid)[-1]",
+        ("validation::test_message_about_a_table_states_where_the_mistake_is",),
+    ),
+    Defect(
+        "infinite values are accepted",
+        "_validation.py",
+        "invalid = ~np.isfinite(values)",
+        "invalid = np.isnan(values)",
+        ("validation::test_refused_features",),
+    ),
+    Defect(
+        "a message contains an internal name",
+        "fusion/_checks.py",
+        'str(error).replace(_Record.__name__, "the fusion")',
+        "str(error)",
+        ("fusion_checks::test_wrong_data",),
+    ),
+    Defect(
+        "a mistake in the models of the sources hides the others",
+        "fusion/base.py",
+        "        if problems.blocking:\n            problems.stop()  # The following",
+        "        if len(problems):\n            problems.stop()  # The following",
+        ("fusion_checks::test_mistake_in_one_part_does_not_hide_the_others",),
+    ),
+    Defect(
+        "the same mistake is repeated for each source",
+        "fusion/base.py",
+        "key = (type(model).__name__, clean_message(error))",
+        "key = (type(model).__name__, name + clean_message(error))",
+        ("fusion_checks::test_same_mistake_in_all_sources_is_reported_once",),
+    ),
+    Defect(
+        "the weights refer to the scaled predictions",
+        "fusion/high.py",
+        "            weights = solution[1:]",
+        "            weights = model.estimator_.coef_",
+        ("fusion_exact::test_high_level",),
+    ),
+    Defect(
+        "the ranking follows the test set",
+        "fusion/results.py",
+        'object.__setattr__(self, "ranking", _rank(entries, figure))',
+        'figure = "RMSE_pred" if "pred" in entries[0][2].metrics.index else figure\n'
+        '        object.__setattr__(self, "ranking", _rank(entries, figure))',
+        ("fusion_leakage::test_ranking_follows_cross_validation_and_not_the_test_set",),
+    ),
+    Defect(
+        "the description of the columns is not aligned with the estimator",
+        "fusion/model.py",
+        "            for variable in self._variables(name, width)",
+        "            for variable in reversed(self._variables(name, width))",
+        ("fusion_results::test_features_describe_the_columns_of_the_estimator",),
+    ),
+    Defect(
+        "a failure interrupts the other combinations",
+        "fusion/base.py",
+        '                run.fail(combination, "combination", error)',
+        "                raise",
+        ("fusion_results::test_failure_of_a_source_prevents_only_its_combinations",),
+    ),
+    Defect(
+        "the scaling undone by the autoscaler is not reported",
+        "fusion/low.py",
+        "        if position is None or not _only_columns(run.fused_steps[:position]):",
+        "        if True:",
+        ("fusion_results::test_scaling_that_the_autoscaler_undoes",),
     ),
 ]
 
@@ -336,7 +685,10 @@ def run_tests(folder: Path, tests: tuple[str, ...]) -> tuple[int, str]:
         return 2, location.stderr
     if not Path(location.stdout.strip()).is_relative_to(folder):
         raise RuntimeError("The tests would not use the modified copy of the package.")
-    files = [f"tests/test_{name}.py" for name in tests]
+    files = []
+    for name in tests:
+        file, _, test = name.partition("::")
+        files.append(f"tests/test_{file}.py" + (f"::{test}" if test else ""))
     options = ["-x", "-q", "--tb=no", "-p", "no:cacheprovider", "-m", "not slow"]
     done = subprocess.run(
         [sys.executable, "-m", "pytest", *options, *files],
