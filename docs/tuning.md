@@ -68,6 +68,9 @@ Three situations deserve attention:
   default of the library is used and a warning is issued.
 - **A space without anything to optimize is an error**, since a model with fixed values does not need a tuner.
 
+Whenever a value that you wrote is not used, a warning states why and how to keep it. All situations, for all models and for data
+fusion, are described in [What happens in each situation](#what-happens-in-each-situation).
+
 ### Notation
 
 | Notation | Meaning |
@@ -189,7 +192,8 @@ except ValueError as error:
 ## One tuner for several models
 
 In [data fusion](fusion.md#optimization), a single `Tuner` **without a model** serves all models of the fusion, and its
-`space` has one entry per model, to which the same rule applies. Outside a fusion, the model is required.
+`space` has one entry per model, to which the same rule applies. Outside a fusion, the model is required. The outcome of each
+configuration is listed in [Fusion with a tuner and with `space`](#fusion-with-a-tuner-and-with-space).
 
 ## Fitted attributes
 
@@ -212,6 +216,336 @@ In [data fusion](fusion.md#optimization), a single `Tuner` **without a model** s
   them fail.
 - Warnings repeated by many candidates are merged into one with the number of occurrences.
 - Messages use the standard `logging` module, logger `auto_datafusion`.
+
+## What happens in each situation
+
+This section lists, case by case, what is optimized, which values are used and how the package responds. Every numbered case is
+executed by the tests, which compare the outcome with the table.
+
+The cases assume 100 calibration samples and 5 folds. `X` has 20 variables, unless the case states another number. In the
+fusions, the source `xrf` has 20 variables and `nir` has 12.
+
+| Response | When | With `verbose=0` |
+|---|---|---|
+| – | the request is used as it was written | |
+| message | the package describes a decision of its own, taken by default | not shown |
+| **warning** | something that you wrote is ignored, replaced or reduced, or nobody chose a value that matters | shown |
+| **error** | the request is impossible or ambiguous; no model is fitted | shown |
+
+Each warning is issued once per execution and points to your line of code. The texts are shortened in the tables; the complete
+explanations, with the solutions, are in [the list of warnings](#list-of-warnings).
+
+### Where each value comes from
+
+The first rule that applies defines the value of a hyperparameter:
+
+1. **Without a tuner**, that is, a model given directly to `fit_report`, or `tuner=None` in a fusion: the value of the constructor, such
+   as `SVMRegressor(C=10)`. If it was not given, the default of the library.
+2. **With a tuner and without `space`**: the default space is optimized. Everything else comes from the constructor.
+3. **With a tuner and with `space`**: only what is written in `space`. An interval or a list is optimized, a single value is fixed,
+   and everything else comes from the constructor.
+
+| Model | Default space | Default search | Default of the library |
+|---|---|---|---|
+| PLS | `n_components` from 1 to 10 | all values | `n_components=2` |
+| SVM | `kernel`, `C`, `epsilon`, `gamma` | random, 60 candidates | `kernel="rbf"`, `C=1`, `epsilon=0.1`, `gamma="scale"` |
+| RF | `max_features`, `min_samples_leaf`, `max_depth` | random, 30 candidates | `n_estimators=100`, `max_features=1.0`, `min_samples_leaf=1`, `max_depth=None` |
+| MLR | – | – | – |
+
+A data fusion contains up to four choices. The first and the third are independent searches: what was selected for a source is not
+searched again in the combinations.
+
+| Order | What is chosen | With `tuner=None` |
+|---|---|---|
+| 1 | hyperparameters of the model of each source | does not occur |
+| 2 | best candidate of each source, if `source_models` is a list | **occurs** |
+| 3 | hyperparameters of the final model, in each combination | does not occur |
+| 4 | best combination | **occurs** |
+
+### Individual model without a tuner
+
+```python
+from auto_datafusion import PLSRegressor, fit_report
+
+fit_report(SVMRegressor(C=10, epsilon=0.2), X, y)
+```
+
+| # | Model | Values used | Response |
+|---|---|---|---|
+| 1 | `PLSRegressor(4)` | `n_components=4` | – |
+| 2 | `PLSRegressor()` | `n_components=2` | **warning**: `PLSRegressor is going to use n_components=2, the default of the library` |
+| 3 | `PLSRegressor(50)` | – | **error**: `n_components=50, but its maximum is 20` |
+| 4 | `SVMRegressor(C=10, epsilon=0.2)` | `C=10`, `epsilon=0.2`, `kernel="rbf"`, `gamma="scale"` | – |
+| 5 | `SVMRegressor(C=10)` | `C=10`, `epsilon=0.1` | **warning**: `SVMRegressor is going to use epsilon=0.1, the default of the library` |
+| 6 | `SVMRegressor()` | `C=1`, `epsilon=0.1` | **warning**: `SVMRegressor is going to use C=1, epsilon=0.1, the default of the library` |
+| 7 | `SVMRegressor(kernel="linear", C=10, epsilon=0.2, gamma=0.5)` | `C=10`, `epsilon=0.2` | **warning**: `gamma=0.5 set in SVMRegressor has no effect with kernel=linear` |
+| 8 | `SVMRegressor(C=10, epsilon=0.2, degree=5)` | `C=10`, `epsilon=0.2` | **warning**: `degree=5 set in SVMRegressor has no effect with kernel=rbf` |
+| 9 | `RFRegressor()` | `n_estimators=100`, `max_features=1.0`, `min_samples_leaf=1`, `max_depth=None` | – |
+| 10 | `RFRegressor(max_depth=5)` | `max_depth=5`, `n_estimators=100` | – |
+| 11 | `MLRRegressor()` | – | – |
+
+The random forest does not cause a warning because its default values are usually adequate and do not depend on the unit of `y`, unlike
+those of PLS and SVM.
+
+### Individual model with a tuner and without `space`
+
+```python
+fit_report(Tuner(SVMRegressor(C=10)), X, y)
+```
+
+| # | Model | Optimized | Values used | Response |
+|---|---|---|---|---|
+| 12 | `PLSRegressor()` | `n_components`, 1 to 10 | – | – |
+| 13 | `PLSRegressor()`, 6 variables | `n_components`, 1 to 6 | – | message: `n_components was limited to 6` |
+| 14 | `PLSRegressor(4)` | `n_components`, 1 to 10 | – | **warning**: `n_components=4 set in PLSRegressor will be ignored` |
+| 15 | `SVMRegressor()` | `kernel`, `C`, `epsilon`, `gamma` | – | – |
+| 16 | `SVMRegressor(C=10)` | `kernel`, `C`, `epsilon`, `gamma` | – | **warning**: `C=10 set in SVMRegressor will be ignored` |
+| 17 | `SVMRegressor(tol=0.01)` | `kernel`, `C`, `epsilon`, `gamma` | `tol=0.01` | – |
+| 18 | `SVMRegressor(degree=5)` | `kernel`, `C`, `epsilon`, `gamma` | – | **warning**: `degree=5 set in SVMRegressor has no effect with kernel=rbf or linear` |
+| 19 | `RFRegressor()` | `max_features`, `min_samples_leaf`, `max_depth` | `n_estimators=100` | – |
+| 20 | `RFRegressor(n_estimators=300)` | `max_features`, `min_samples_leaf`, `max_depth` | `n_estimators=300` | – |
+| 21 | `RFRegressor(max_depth=5)` | `max_features`, `min_samples_leaf`, `max_depth` | – | **warning**: `max_depth=5 set in RFRegressor will be ignored` |
+| 22 | `RFRegressor()`, 3 variables | `max_features`, `min_samples_leaf`, `max_depth` | – | message: `with 3 columns, all values of max_features in the space are equivalent to max_features=1` |
+| 23 | `MLRRegressor()` | – | – | **error**: `MLRRegressor has no hyperparameters` |
+
+### Individual model with a tuner and with `space`
+
+```python
+fit_report(Tuner(SVMRegressor(C=10), space={"epsilon": (0.01, 1, "log")}), X, y)
+```
+
+**SVM**
+
+| # | Model | `space` | Optimized | Values used | Response |
+|---|---|---|---|---|---|
+| 24 | `SVMRegressor(C=10)` | `{"epsilon": (0.01, 1, "log")}` | `epsilon` | `C=10`, `kernel="rbf"` | – |
+| 25 | `SVMRegressor()` | `{"epsilon": (0.01, 1, "log")}` | `epsilon` | `C=1`, `kernel="rbf"` | **warning**: `SVMRegressor is going to use C=1, the default of the library` |
+| 26 | `SVMRegressor()` | `{"epsilon": (0.01, 1, "log"), "C": 10}` | `epsilon` | `C=10` | – |
+| 27 | `SVMRegressor(C=5)` | `{"epsilon": (0.01, 1, "log"), "C": 10}` | `epsilon` | `C=10` | **warning**: `C=5 set in SVMRegressor will be replaced by C=10, fixed in space` |
+| 28 | `SVMRegressor(C=5, epsilon=0.2)` | `{"C": (1, 100, "log")}` | `C` | `epsilon=0.2` | **warning**: `C=5 set in SVMRegressor will be ignored, because space optimizes C` |
+| 29 | `SVMRegressor()` | `{"kernel": ["rbf", "linear"]}` | `kernel` | `C=1`, `epsilon=0.1` | **warning**: `SVMRegressor is going to use C=1, epsilon=0.1, the default of the library` |
+| 30 | `SVMRegressor(epsilon=0.2)` | `{"kernel": ["linear"], "C": [1, 10, 100]}` | `C` | `kernel="linear"`, `epsilon=0.2` | message: `all 3 combinations of the space, fewer than` |
+| 31 | `SVMRegressor()` | `{**SVMRegressor.default_space(), "kernel": "rbf"}` | `C`, `epsilon`, `gamma` | `kernel="rbf"` | – |
+| 32 | `SVMRegressor()` | `{**SVMRegressor.default_space(), "kernel": "linear"}` | `C`, `epsilon` | `kernel="linear"` | message: `without effect: gamma` |
+| 33 | `SVMRegressor(kernel="linear")` | `{"C": (1, 100, "log"), "epsilon": 0.2, "gamma": (0.01, 1)}` | `C` | `kernel="linear"`, `epsilon=0.2` | **warning**: `The space of the tuner contains gamma, which has no effect on SVMRegressor with kernel=linear` |
+| 34 | `SVMRegressor(kernel="linear")` | `{"gamma": (0.01, 1)}` | – | – | **error**: `There is nothing to be optimized: gamma has no effect with the other values` |
+| 35 | `SVMRegressor()` | `{"C": 10}` | – | – | **error**: `There is nothing to be optimized: space contains only fixed values` |
+| 36 | `SVMRegressor()` | `{}` | – | – | **error**: `There is nothing to be optimized: space is empty` |
+| 37 | `SVMRegressor()` | `{"c": (1, 10)}` | – | – | **error**: `Did you mean 'C'?` |
+
+A list with a single option is a fixed value.
+
+**PLS**
+
+| # | Model | `space` | Optimized | Response |
+|---|---|---|---|---|
+| 38 | `PLSRegressor()` | `{"n_components": (1, 20)}` | `n_components`, 1 to 20 | – |
+| 39 | `PLSRegressor()` | `{"n_components": [2, 4, 6]}` | `n_components`, 2 to 6 | – |
+| 40 | `PLSRegressor()` | `{"n_components": (1, 30)}` | `n_components`, 1 to 20 | **warning**: `n_components was limited to 20` |
+| 41 | `PLSRegressor()` | `{"n_components": (30, 40)}` | – | **error**: `No value of n_components is possible: its maximum is 20` |
+| 42 | `PLSRegressor(4)` | `{"n_components": (1, 5)}` | `n_components`, 1 to 5 | **warning**: `n_components=4 set in PLSRegressor will be ignored, because space optimizes n_components` |
+| 43 | `PLSRegressor()` | `{"n_components": 4}` | – | **error**: `use PLSRegressor(n_components=4) directly, without a tuner` |
+| 44 | `PLSRegressor()` | `{}` | – | **error**: `use PLSRegressor directly, without a tuner` |
+
+**RF and MLR**
+
+| # | Model | `space` | Optimized | Values used | Response |
+|---|---|---|---|---|---|
+| 45 | `RFRegressor(min_samples_leaf=3)` | `{"max_features": (0.1, 1.0)}` | `max_features` | `min_samples_leaf=3` | – |
+| 46 | `RFRegressor(min_samples_leaf=3)` | `{"max_features": (0.1, 1.0), "min_samples_leaf": 5}` | `max_features` | `min_samples_leaf=5` | **warning**: `min_samples_leaf=3 set in RFRegressor will be replaced by min_samples_leaf=5` |
+| 47 | `RFRegressor(max_depth=5)` | `{"max_depth": [4, 8, None], "min_samples_leaf": (1, 10)}` | `max_depth`, `min_samples_leaf` | `max_features=1.0` | **warning**: `max_depth=5 set in RFRegressor will be ignored, because space optimizes max_depth` |
+| 48 | `RFRegressor()` | `{**RFRegressor.default_space(), "n_estimators": (50, 300)}` | `max_features`, `min_samples_leaf`, `max_depth`, `n_estimators` | – | – |
+| 49 | `RFRegressor()` | `{**RFRegressor.default_space(), "max_depth": 4}` | `max_features`, `min_samples_leaf` | `max_depth=4` | – |
+| 50 | `RFRegressor()`, 3 variables | `{"max_features": (0.1, 0.5), "max_depth": [4, 8]}` | `max_features`, `max_depth` | – | **warning**: `RFRegressor: with 3 columns, all values of max_features in the space are equivalent to max_features=1` |
+| 51 | `RFRegressor()`, 3 variables | `{"max_features": [1, 2, 3]}` | `max_features` | – | message: `all 3 combinations of the space, fewer than` |
+| 52 | `MLRRegressor()` | `{"C": 10}` | – | – | **error**: `MLRRegressor has no hyperparameters` |
+
+### Strategy of an individual model
+
+```python
+fit_report(Tuner(SVMRegressor(epsilon=0.2), search=RandomSearch(20), space={"C": [1, 10, 50]}), X, y)
+```
+
+| # | Model | `search` | `space` | Candidates | Response |
+|---|---|---|---|---|---|
+| 53 | `PLSRegressor()` | `RandomSearch()` | omitted | 10 | **warning**: `PLSRegressor has a single integer hyperparameter (n_components), so RandomSearch was replaced` |
+| 54 | `PLSRegressor()` | `GeneticSearch()` | omitted | 10 | **warning**: `PLSRegressor has a single integer hyperparameter (n_components), so GeneticSearch was replaced` |
+| 55 | `PLSRegressor()` | `GridSearch(one_standard_error=True)` | omitted | 10 | – |
+| 56 | `SVMRegressor()` | `GridSearch(one_standard_error=True)` | omitted | – | **error**: `one_standard_error requires a model with a single integer hyperparameter, such as PLSRegressor` |
+| 57 | `SVMRegressor()` | omitted | omitted | 60 | – |
+| 58 | `RFRegressor()` | omitted | omitted | 30 | – |
+| 59 | `RFRegressor()` | `RandomSearch()` | omitted | 60 | – |
+| 60 | `SVMRegressor()` | `GridSearch()` | omitted | 60 | – |
+| 61 | `RFRegressor()` | `GridSearch()` | omitted | 16 | – |
+| 62 | `SVMRegressor(epsilon=0.2)` | `GridSearch()` | `{"C": (1, 50, "log")}` | 4 | – |
+| 63 | `SVMRegressor(epsilon=0.2)` | `RandomSearch(20)` | `{"C": [1, 10, 50]}` | 3 | **warning**: `RandomSearch(n_iter=20) is going to evaluate only 3 candidates of SVMRegressor` |
+| 64 | `SVMRegressor(epsilon=0.2)` | `RandomSearch()` | `{"C": [1, 10, 50]}` | 3 | message: `all 3 combinations of the space, fewer than n_iter=60` |
+
+`RandomSearch()` always means 60 candidates. The 30 candidates of the random forest apply only if `search` is omitted.
+
+### Fusion without optimization
+
+```python
+from auto_datafusion import HighLevelFusion, LowLevelFusion, RFRegressor
+
+sources = {"xrf": X, "nir": data.X["source_1"]}
+models = {"xrf": SVMRegressor(C=10, epsilon=0.2), "nir": PLSRegressor(3)}
+HighLevelFusion(source_models=models, tuner=None).run(sources, y)
+```
+
+| # | Fusion | Values used | Response |
+|---|---|---|---|
+| 65 | `LowLevelFusion(PLSRegressor(4), tuner=None)` | sources: `n_components=4`; fusion: `n_components=4` | – |
+| 66 | `LowLevelFusion(tuner=None)` | sources: `n_components=2`; fusion: `n_components=2` | **warning**: `PLSRegressor (model) is going to use n_components=2, the default of the library` |
+| 67 | `MidLevelFusion(tuner=None)` | sources: `n_components=2` | **warning**: `PLSRegressor (extractor) is going to use n_components=2, the default of the library` |
+| 68 | `HighLevelFusion(tuner=None)` | sources: `n_components=2` | **warning**: `PLSRegressor (source_models) is going to use n_components=2, the default of the library` |
+| 69 | `LowLevelFusion(SVMRegressor(), tuner=None)` | sources: `C=1`, `epsilon=0.1`; fusion: `C=1`, `epsilon=0.1` | **warning**: `SVMRegressor (model) is going to use C=1, epsilon=0.1, the default of the library` |
+| 70 | `LowLevelFusion(SVMRegressor(kernel="linear", C=10, epsilon=0.2, gamma=0.5), tuner=None)` | fusion: `C=10`, `epsilon=0.2` | **warning**: `gamma=0.5 set in SVMRegressor (model) has no effect with kernel=linear` |
+| 71 | `LowLevelFusion(RFRegressor(), tuner=None)` | fusion: `n_estimators=100`, `max_features=1.0` | – |
+| 72 | `MidLevelFusion(extractor={"xrf": PLSRegressor(4), "nir": PLSRegressor(3)}, tuner=None)` | xrf: `n_components=4`; nir: `n_components=3` | – |
+| 73 | `MidLevelFusion(extractor={"xrf": PLSRegressor(), "nir": PLSRegressor(3)}, tuner=None)` | xrf: `n_components=2`; nir: `n_components=3` | **warning**: `PLSRegressor (extractor['xrf']) is going to use n_components=2, the default of the library` |
+| 74 | `HighLevelFusion(source_models={"xrf": SVMRegressor(C=10, epsilon=0.2), "nir": PLSRegressor(3)}, tuner=None)` | xrf: `C=10`, `epsilon=0.2`; nir: `n_components=3` | – |
+| 75 | `HighLevelFusion(source_models=[PLSRegressor(3), SVMRegressor(C=10, epsilon=0.2)], tuner=None)` | sources: 4 candidates compared, 2 per source | – |
+| 76 | `HighLevelFusion(source_models=[PLSRegressor(3), SVMRegressor(C=10)], tuner=None)` | sources: 4 candidates compared, 2 per source | **warning**: `SVMRegressor (source_models[1]) is going to use epsilon=0.1, the default of the library` |
+| 77 | `HighLevelFusion(PLSRegressor(4), PLSRegressor(3), tuner=None)` | – | **error**: `PLSRegressor received n_components=4, but its maximum is 2` |
+
+`False` has the same effect as `None`. With a list in `source_models`, the candidate with the smallest RMSECV of each source is still
+selected, although no hyperparameter is optimized.
+
+### Fusion with a tuner and without `space`
+
+```python
+HighLevelFusion(RFRegressor(), {"xrf": SVMRegressor(), "nir": PLSRegressor()}, tuner=Tuner())
+```
+
+`Tuner()` is the default, so that it may be omitted.
+
+| # | Fusion | Optimized | Response |
+|---|---|---|---|
+| 78 | `LowLevelFusion()` | sources: `n_components`, 1 to 10; fusion: `n_components`, 1 to 10 | – |
+| 79 | `LowLevelFusion(SVMRegressor())` | sources: `kernel`, `C`, `epsilon`, `gamma`; fusion: `kernel`, `C`, `epsilon`, `gamma` | – |
+| 80 | `LowLevelFusion(RFRegressor())` | sources: `max_features`, `min_samples_leaf`, `max_depth`; fusion: `max_features`, `min_samples_leaf`, `max_depth` | – |
+| 81 | `LowLevelFusion(MLRRegressor())` | sources: nothing; fusion: nothing | – |
+| 82 | `MidLevelFusion()` | sources: `n_components`, 1 to 10; fusion: nothing | – |
+| 83 | `MidLevelFusion(SVMRegressor())` | sources: `n_components`, 1 to 10; fusion: `kernel`, `C`, `epsilon`, `gamma` | – |
+| 84 | `MidLevelFusion(PLSRegressor())` | sources: `n_components`, 1 to 10; fusion: `n_components` | message: `n_components is limited by the size of the data to` |
+| 85 | `HighLevelFusion()` | sources: `n_components`, 1 to 10; fusion: nothing | – |
+| 86 | `HighLevelFusion(SVMRegressor(), SVMRegressor())` | sources: `kernel`, `C`, `epsilon`, `gamma`; fusion: `kernel`, `C`, `epsilon`, `gamma` | – |
+| 87 | `HighLevelFusion(RFRegressor(), {"xrf": SVMRegressor(), "nir": PLSRegressor()})` | xrf: `kernel`, `C`, `epsilon`, `gamma`; nir: `n_components`; fusion: `max_features`, `min_samples_leaf`, `max_depth` | message: `with 2 columns (xrf+nir), all values of max_features in the space are equivalent to max_features=1` |
+| 88 | `HighLevelFusion(source_models=[PLSRegressor(), SVMRegressor(), RFRegressor()])` | sources: 6 searches, 3 per source; fusion: nothing | – |
+| 89 | `HighLevelFusion(PLSRegressor())` | sources: `n_components`, 1 to 10; fusion: `n_components`, 1 to 2 | message: `n_components is limited by the size of the data to 2 for xrf+nir` |
+| 90 | `MidLevelFusion(extractor=PLSRegressor(4))` | sources: `n_components`, 1 to 10; fusion: nothing | **warning**: `n_components=4 set in PLSRegressor (extractor) will be ignored` |
+| 91 | `HighLevelFusion(source_models={"xrf": SVMRegressor(C=10), "nir": PLSRegressor()})` | xrf: `kernel`, `C`, `epsilon`, `gamma`; nir: `n_components`; fusion: nothing | **warning**: `C=10 set in SVMRegressor (source_models['xrf']) will be ignored` |
+| 92 | `LowLevelFusion(RFRegressor(max_depth=5))` | fusion: `max_features`, `min_samples_leaf`, `max_depth` | **warning**: `max_depth=5 set in RFRegressor (model) will be ignored` |
+| 93 | `HighLevelFusion(source_models=[PLSRegressor(3), PLSRegressor(4)])` | – | **error**: `Candidates 1 and 2 of source_models are the same model (PLSRegressor)` |
+| 94 | `LowLevelFusion(tuner=Tuner(PLSRegressor()))` | – | **error**: `tuner contains a model (PLSRegressor)` |
+| 95 | `LowLevelFusion(tuner=Tuner(cv=3))` | – | **error**: `cv=3 was set in the tuner, but it belongs to LowLevelFusion` |
+
+### Fusion with a tuner and with `space`
+
+`space` has one entry per model class, which applies to all models of that class, in the sources and in the combinations. To use
+different values in each source, write them in the constructors and leave the hyperparameter out of `space`, as in the third case of the
+table.
+
+```python
+LowLevelFusion(SVMRegressor(), tuner=Tuner(space={"SVMRegressor": {"C": (1, 100, "log"), "epsilon": (0.01, 1, "log")}}))
+```
+
+| # | Fusion | `space` | Optimized | Values used | Response |
+|---|---|---|---|---|---|
+| 96 | `LowLevelFusion(SVMRegressor())` | `{"SVMRegressor": {"C": (1, 100, "log"), "epsilon": (0.01, 1, "log")}}` | sources: `C`, `epsilon`; fusion: `C`, `epsilon` | fusion: `kernel="rbf"` | – |
+| 97 | `LowLevelFusion(SVMRegressor())` | `{"SVMRegressor": {**SVMRegressor.default_space(), "kernel": "rbf"}}` | sources: `C`, `epsilon`, `gamma`; fusion: `C`, `epsilon`, `gamma` | fusion: `kernel="rbf"` | – |
+| 98 | `HighLevelFusion(source_models={"xrf": SVMRegressor(C=10), "nir": SVMRegressor(C=50)})` | `{"SVMRegressor": {"epsilon": (0.01, 1, "log")}}` | sources: `epsilon`; fusion: nothing | xrf: `C=10`; nir: `C=50` | – |
+| 99 | `HighLevelFusion(source_models={"xrf": SVMRegressor(C=10), "nir": SVMRegressor(C=50)})` | `{"SVMRegressor": {"C": 10, "epsilon": (0.01, 1, "log")}}` | sources: `epsilon`; fusion: nothing | xrf: `C=10`; nir: `C=10` | **warning**: `C=50 set in SVMRegressor (source_models['nir']) will be replaced by C=10, fixed in space for every SVMRegressor of the fusion` |
+| 100 | `LowLevelFusion(SVMRegressor(C=5, epsilon=0.2))` | `{"SVMRegressor": {"C": (1, 100, "log")}}` | sources: `C`; fusion: `C` | fusion: `epsilon=0.2` | **warning**: `C=5 set in SVMRegressor (model) will be ignored, because space optimizes C` |
+| 101 | `LowLevelFusion(SVMRegressor(epsilon=0.2))` | `{"SVMRegressor": {"C": 10}}` | sources: nothing; fusion: nothing | fusion: `C=10`, `epsilon=0.2` | **warning**: `SVMRegressor will not be optimized, because its space contains only fixed values` |
+| 102 | `LowLevelFusion(SVMRegressor(C=5, epsilon=0.2))` | `{"SVMRegressor": {}}` | sources: nothing; fusion: nothing | fusion: `C=5`, `epsilon=0.2` | – |
+| 103 | `LowLevelFusion(SVMRegressor())` | `{"SVMRegressor": {}}` | sources: nothing; fusion: nothing | fusion: `C=1`, `epsilon=0.1` | **warning**: `SVMRegressor (model) is going to use C=1, epsilon=0.1, the default of the library` |
+| 104 | `LowLevelFusion(SVMRegressor(kernel="linear", C=10, epsilon=0.2))` | `{"SVMRegressor": {"gamma": (0.01, 1)}}` | sources: nothing; fusion: nothing | fusion: `C=10`, `epsilon=0.2` | **warning**: `The space of the tuner contains gamma, which has no effect on SVMRegressor (model) with kernel=linear, so nothing will be optimized in this model` |
+| 105 | `LowLevelFusion()` | `{"PLSRegressor": {"n_components": (1, 20)}}` | xrf: `n_components`, 1 to 20; nir: `n_components`, 1 to 12; fusion: `n_components`, 1 to 20 | – | **warning**: `PLSRegressor: n_components is limited by the size of the data to 12 for nir` |
+| 106 | `LowLevelFusion()` | `{"PLSRegressor": {"n_components": 3}}` | sources: nothing; fusion: nothing | sources: `n_components=3`; fusion: `n_components=3` | – |
+| 107 | `HighLevelFusion(PLSRegressor())` | `{"PLSRegressor": {"n_components": 3}}` | – | – | **error**: `accepts at most 2` |
+| 108 | `MidLevelFusion(extractor={"xrf": PLSRegressor(4), "nir": PLSRegressor(3)})` | `{"PLSRegressor": {}}` | sources: nothing; fusion: nothing | xrf: `n_components=4`; nir: `n_components=3` | – |
+| 109 | `MidLevelFusion(extractor={"xrf": PLSRegressor(), "nir": PLSRegressor(3)})` | `{"PLSRegressor": {}}` | sources: nothing; fusion: nothing | xrf: `n_components=2`; nir: `n_components=3` | **warning**: `PLSRegressor (extractor['xrf']) is going to use n_components=2, the default of the library` |
+| 110 | `HighLevelFusion(source_models=[PLSRegressor(3), PLSRegressor(4)])` | `{"PLSRegressor": {}}` | sources: nothing; fusion: nothing | sources: 4 candidates compared, 2 per source | – |
+| 111 | `LowLevelFusion(RFRegressor(min_samples_leaf=3))` | `{"RFRegressor": {"min_samples_leaf": 5, "max_depth": [4, 8]}}` | sources: `max_depth`; fusion: `max_depth` | fusion: `min_samples_leaf=5` | **warning**: `min_samples_leaf=3 set in RFRegressor (model) will be replaced by min_samples_leaf=5` |
+| 112 | `HighLevelFusion(SVMRegressor())` | `{"SVMRegressor": {"C": (1, 100, "log"), "epsilon": (0.01, 1, "log")}}` | sources: `n_components`, 1 to 10; fusion: `C`, `epsilon` | fusion: `kernel="rbf"` | message: `default space, because the space of the tuner has no entry for PLSRegressor` |
+| 113 | `HighLevelFusion(RFRegressor())` | `{"RFRegressor": {}}` | sources: `n_components`, 1 to 10; fusion: nothing | fusion: `n_estimators=100`, `max_features=1.0` | message: `default space, because the space of the tuner has no entry for PLSRegressor` |
+| 114 | `HighLevelFusion(RFRegressor(), MLRRegressor())` | `{"RFRegressor": {"max_features": (0.1, 0.5), "max_depth": [4, 8]}}` | sources: nothing; fusion: `max_features`, `max_depth` | – | **warning**: `RFRegressor: with 2 columns (xrf+nir), all values of max_features in the space are equivalent to max_features=1` |
+| 115 | `LowLevelFusion()` | `{"SVMRegressor": {"C": (1, 10)}}` | sources: `n_components`, 1 to 10; fusion: `n_components`, 1 to 10 | – | **warning**: `The space of the tuner mentions SVMRegressor, which is not used in this fusion` |
+| 116 | `LowLevelFusion(SVMRegressor())` | `{"C": (1, 10)}` | – | – | **error**: `the space of the tuner is separated by model` |
+| 117 | `LowLevelFusion(SVMRegressor())` | `{}` | – | – | **error**: `The space of the tuner is empty, which does not state what to optimize in a data fusion` |
+
+### Strategy of a fusion
+
+```python
+HighLevelFusion(SVMRegressor(), tuner=Tuner(search=RandomSearch(20)))
+```
+
+| # | Fusion | Optimized | Response |
+|---|---|---|---|
+| 118 | `LowLevelFusion(tuner=Tuner(search=RandomSearch()))` | sources: `n_components`, 1 to 10; fusion: `n_components`, 1 to 10 | **warning**: `RandomSearch has no effect in this fusion, since PLSRegressor always tries all numbers of latent variables` |
+| 119 | `LowLevelFusion(MLRRegressor(), tuner=Tuner(search=RandomSearch()))` | sources: nothing; fusion: nothing | **warning**: `RandomSearch has no effect in this fusion, since no model is optimized` |
+| 120 | `LowLevelFusion(SVMRegressor(C=10, epsilon=0.2), tuner=Tuner(search=GridSearch(), space={"SVMRegressor": {}}))` | sources: nothing; fusion: nothing | **warning**: `GridSearch has no effect in this fusion, since no model is optimized` |
+| 121 | `HighLevelFusion(SVMRegressor(), tuner=Tuner(search=RandomSearch(20)))` | sources: `n_components`, 1 to 10; fusion: `kernel`, `C`, `epsilon`, `gamma` | message: `PLSRegressor: all numbers of latent variables are tried; RandomSearch applies to SVMRegressor` |
+| 122 | `LowLevelFusion(SVMRegressor(epsilon=0.2), tuner=Tuner(search=RandomSearch(20), space={"SVMRegressor": {"C": [1, 10]}}))` | sources: `C`; fusion: `C` | **warning**: `RandomSearch(n_iter=20) is going to evaluate only 2 candidates of SVMRegressor` |
+| 123 | `LowLevelFusion(tuner=Tuner(search=GridSearch(one_standard_error=True)))` | sources: `n_components`, 1 to 10; fusion: `n_components`, 1 to 10 | – |
+| 124 | `HighLevelFusion(SVMRegressor(), tuner=Tuner(search=GridSearch(one_standard_error=True)))` | sources: `n_components`, 1 to 10; fusion: `kernel`, `C`, `epsilon`, `gamma` | message: `one_standard_error applies to PLSRegressor; SVMRegressor: the candidate with the smallest error is selected` |
+| 125 | `LowLevelFusion(SVMRegressor(), tuner=Tuner(search=GridSearch(one_standard_error=True)))` | – | **error**: `GridSearch(one_standard_error=True) applies only to the number of latent variables` |
+
+### List of warnings
+
+The names of the models, the hyperparameters and the values are filled in according to your code. In a fusion, the argument that contains
+the model is stated in parentheses, for example `SVMRegressor (source_models['nir'])`. The rules apply to every model, including
+those that you add to the package.
+
+| Warning | Why | How to avoid it | Cases |
+|---|---|---|---|
+| `... will be ignored, because the tuner optimizes` | the default space replaces a value of the constructor | write the value in `space`, start from `default_space()`, or do not optimize the model | 14, 16, 21, 90, 91, 92 |
+| `... will be ignored, because space optimizes` | an interval or a list of `space` replaces a value of the constructor | remove the hyperparameter from `space` or from the constructor | 28, 42, 47, 100 |
+| `... will be replaced by` | the constructor and `space` contain different values | write the value in only one place | 27, 46, 99, 111 |
+| `... is going to use ... the default of the library ... depend on the unit of y` | `C` and `epsilon` of SVM have the unit of `y`, and nobody chose them | optimize them or give your own values | 5, 6, 25, 29, 69, 76, 103 |
+| `... is going to use n_components=... the default of the library` | nobody chose the number of latent variables of PLS | give the number or let the tuner choose it | 2, 66, 67, 68, 73, 109 |
+| `... set in ... no effect with` | another hyperparameter makes the value useless | remove it, or change the other one | 7, 8, 18, 70 |
+| `The space of the tuner contains ... no effect on` | the same, for an item of `space` | remove it from `space` | 33, 104 |
+| `n_components was limited to` | the folds or the variables are fewer than the interval that you wrote | reduce the interval | 40 |
+| `n_components is limited by the size of the data to` | the same in a fusion, for the sources and combinations listed | reduce the interval, or accept the limits | 105 |
+| `all values of max_features in the space are equivalent` | with few variables, all fractions correspond to the same number of variables ([explanation](models.md#random-forest)) | write integers, such as `[1, 2]` | 50, 114 |
+| `RandomSearch(n_iter=...) is going to evaluate only` | the lists of `space` have fewer combinations than the candidates requested | give intervals or longer lists, or omit the number | 63, 122 |
+| `... was replaced by an exhaustive GridSearch` | PLS always tries all values | omit `search` | 53, 54 |
+| `... has no effect in this fusion, since` | the strategy was given, but nothing in the fusion uses it | omit `search`, or optimize a model that uses it | 118, 119, 120 |
+| `... will not be optimized, because its space contains only fixed values` | an entry without an interval turns the search of the model off | start from `default_space()`, or give all values that matter | 101 |
+| `The space of the tuner mentions ... which is not used in this fusion` | the entry belongs to a model that is absent | remove it; it is harmless | 115 |
+
+### List of messages
+
+They are shown with `verbose` equal to 1 or 2.
+
+| Message | What it states | Cases |
+|---|---|---|
+| `n_components was limited to` | the **default** interval was adapted to the data | 13 |
+| `n_components is limited by the size of the data to` | the same in a fusion | 84, 89 |
+| `all values of max_features in the space are equivalent` | the **default** interval has no effect with few variables; the other hyperparameters are optimized normally | 22, 87 |
+| `without effect:` | an item of `space` does not apply to the kernel chosen; a warning is added if the item was not copied from `default_space()` | 32, 33 |
+| `all ... combinations of the space, fewer than n_iter` | the lists of `space` have fewer combinations than the candidates of the search, and all of them are evaluated | 29, 30, 51, 63, 64 |
+| `default space, because the space of the tuner has no entry for` | a model absent from `space` is optimized with its default space | 112, 113, 115 |
+| `all numbers of latent variables are tried; ... applies to` | the strategy is used by the other models, not by PLS | 121 |
+| `one_standard_error applies to` | the option is used by PLS, not by the other models | 124 |
+
+### Limits of the explanations
+
+- **A value equal to the default of the library is treated as if it had not been written**, because Python does not tell whether an
+  argument was given. `PLSRegressor(2)` without a tuner therefore causes the same warning as `PLSRegressor()`. If the choice is
+  deliberate, disregard it.
+- The explanations never change a result. A request that causes a warning is executed exactly as the warning describes.
+- To silence a warning that you have read and accepted, use the standard `warnings` module of Python:
+
+```python
+import warnings
+
+warnings.filterwarnings("ignore", message="PLSRegressor is going to use n_components=2")
+fit_report(PLSRegressor(2), X, y)
+```
 
 ## References
 

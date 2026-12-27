@@ -19,6 +19,7 @@ Tests use synthetic data only.
 | `test_search.py` | agreement with scikit-learn, criterion, reproducibility, genetic algorithm |
 | `test_tuning.py` | absence of leakage, independence of units, treatment of PLS |
 | `test_notices.py` | every value that is not used as written is explained, for all models and levels; the advice given solves the problem |
+| `test_situations.py` | the cases of [Tuning](tuning.md#what-happens-in-each-situation) are read from the page, executed and compared with it |
 | `test_results.py` | consistency and identification of tables, saving and loading in another process |
 | `test_messages.py` | silence, content of the messages, logging |
 | `test_datasets.py` | statistical properties of the synthetic data, recipes |
@@ -63,6 +64,9 @@ python tools/build_fusion_tables.py --write    # update the pages
 ```
 
 Run the tool again after a change that affects numerical results, and review the text around the tables.
+
+The cases of [What happens in each situation](tuning.md#what-happens-in-each-situation) are not generated, but verified: the code of each
+row is executed. To add a case, write a row in the page; the test needs no change.
 
 ## Do the tests detect defects?
 

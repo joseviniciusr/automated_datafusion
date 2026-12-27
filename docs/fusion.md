@@ -432,6 +432,9 @@ tuner = Tuner(
 - `Tuner(space={})`, without any entry, is an error, because it does not state what to optimize. Omit `space` to optimize all models,
   use `tuner=None` to optimize none, or give an empty entry to each model that should not be optimized.
 
+Each combination of models, `tuner` and `space`, with its warnings, is listed in
+[What happens in each situation](tuning.md#what-happens-in-each-situation).
+
 ### Latent variables of PLS
 
 PLS follows the same rule. The only difference is the strategy: whenever PLS is optimized, **all** numbers of latent variables

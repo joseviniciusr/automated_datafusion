@@ -209,7 +209,8 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
     A warning is issued whenever something that was written is not used: a value of the model replaced by
     the space, a hyperparameter without effect, an interval reduced by the size of the data or an
     option of the search that does not apply. Another one is issued when ``C`` or ``epsilon`` keep the
-    default value of the library, since suitable values depend on the unit of ``y``.
+    default value of the library, since suitable values depend on the unit of ``y``. All situations are
+    listed at the end of ``docs/tuning.md``.
 
     Warnings repeated by many candidates, such as those about convergence, are merged into a single
     one with the number of occurrences.

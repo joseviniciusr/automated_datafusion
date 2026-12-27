@@ -8,7 +8,7 @@
 | [Concepts](concepts.md) | What do calibration, cross-validation, RMSECV and leakage mean here? |
 | [Preprocessing](preprocessing.md) | Which steps are available, and in which **order** should they be? |
 | [Models](models.md) | What do PLS, SVM, RF and MLR offer? |
-| [Tuning](tuning.md) | How are hyperparameters chosen and how do I define what is optimized? |
+| [Tuning](tuning.md) | How are hyperparameters chosen, how do I define what is optimized, and what does each warning mean? |
 | [Genetic search](genetic_search.md) | How do I control the genetic algorithm? |
 | [Metrics](metrics.md) | How is each figure of merit computed? |
 | [Results](results.md) | How do I read results, join them in tables for a paper, save and load them? |

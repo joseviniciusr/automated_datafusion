@@ -16,7 +16,7 @@ First version of the package. It covers regression with individual models and wi
   the model.
 - Verification of arguments and data before the first fit.
 - Warnings that state which values written by the user were ignored, replaced or reduced, in all models and at the three levels of
-  fusion, with the argument concerned and the solution.
+  fusion, with the argument concerned and the solution. The page about tuning lists more than 100 cases with their outcome.
 - Preprocessing classes, `SNV` among them, that learn from calibration and are applied to new data.
 - `fit_report`, `ModelResult` and `load_result`, with the target, the source, the folds, the residuals, the search space and all
   hyperparameters of each result.
