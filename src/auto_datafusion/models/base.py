@@ -50,7 +50,7 @@ import numpy as np
 from sklearn.base import BaseEstimator
 from sklearn.utils.validation import check_is_fitted
 
-from .._logging import format_params
+from .._logging import format_params, same_value
 from .._validation import check_X, check_X_y
 from ..preprocessing import PreprocessingChain, changed_arguments
 from ..tasks import get_task_profile
@@ -205,14 +205,22 @@ class BaseModel(BaseEstimator):
 
     def _reported_parameters(self, inactive: Any = None) -> dict[str, Any]:
         """Return the hyperparameters that describe the model, without those that have no effect."""
-        current = self.get_params(deep=False)
-        standard = type(self)().get_params(deep=False)
+        current, changed = self.get_params(deep=False), self._changed_parameters()
         hidden = self._inactive_parameters(current) if inactive is None else inactive
         return {
             name: current[name]
             for name in self.parameter_kinds
-            if name not in hidden
-            and (name in self.main_parameters or current[name] != standard[name])
+            if name not in hidden and (name in self.main_parameters or name in changed)
+        }
+
+    def _changed_parameters(self) -> dict[str, Any]:
+        """Return the hyperparameters that differ from the default values of the library."""
+        current = self.get_params(deep=False)
+        standard = type(self)().get_params(deep=False)
+        return {
+            name: current[name]
+            for name in self.parameter_kinds
+            if not same_value(name, current[name], standard[name])
         }
 
     def _check_hyperparameters(self) -> None:

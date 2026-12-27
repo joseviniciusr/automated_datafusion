@@ -446,7 +446,7 @@ class GridSearch(SearchStrategy):
                 f"criterion: {problem.criterion.name}"
             )
         listed = "; ".join(
-            f"{name}: {', '.join(format_value(option) for option in options)}"
+            f"{name}: {', '.join(format_value(option, name) for option in options)}"
             for name, options in values.items()
         )
         return f"{_describe_list(self, len(_grid_candidates(problem)), problem)} | {listed}"

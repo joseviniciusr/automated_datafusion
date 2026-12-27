@@ -320,3 +320,10 @@ def test_limit_of_iterations_prevents_endless_fits(small):
 )
 def test_description_of_a_model(model, expected):
     assert describe_model(model) == expected
+
+
+def test_a_number_and_a_fraction_are_described_differently():
+    """``max_features=1`` is one variable per split, whereas ``1.0``, the default, is all of them."""
+    assert describe_model(RFRegressor(max_features=1)).endswith("max_features=1)")
+    assert describe_model(RFRegressor(max_features=1.0)).endswith("max_features=1.0)")
+    assert describe_model(RFRegressor(min_samples_split=2)) == describe_model(RFRegressor())
