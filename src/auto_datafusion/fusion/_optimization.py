@@ -161,6 +161,14 @@ class SharedTuner:
                 )
             )
             return
+        if not space:
+            problems.add(
+                "The space of the tuner is empty, which does not state what to optimize in a data fusion. "
+                "To optimize the default space of all models, omit it: tuner=Tuner(). To optimize "
+                "nothing, use tuner=None. To optimize nothing in some models only, give each of them an "
+                f"empty entry: tuner=Tuner(space={{{example!r}: {{}}}})."
+            )
+            return
         flat = [name for name in space if any(name in m.parameter_kinds for m in known.values())]
         if flat:
             owners = [name for name, model in present.items() if flat[0] in model.parameter_kinds]

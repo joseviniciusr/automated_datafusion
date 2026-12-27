@@ -140,6 +140,7 @@ class MidLevelFusion(BaseFusion):
     value of the constructor: with ``{"SVMRegressor": {}}``, the SVM is not optimized. To change one item
     and keep the others, start from the default space:
     ``{**SVMRegressor.default_space(), "kernel": "rbf"}``.
+    ``Tuner(space={})``, without any entry, is an error, because it does not state what to optimize.
 
     **Number of optimizations** with 4 sources and 11 combinations: 4 for the PLS models of the
     sources and, if the final model has hyperparameters, 11 for the combinations. The number of

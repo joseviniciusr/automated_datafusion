@@ -429,6 +429,8 @@ tuner = Tuner(
   differ from source to source belong to the constructors: with `{}`, `{"xrf": SVMRegressor(C=10), "nir": SVMRegressor(C=50)}`
   uses 10 and 50.
 - The entry of a model that is not used causes a warning, not an error, so that the same tuner serves the three levels.
+- `Tuner(space={})`, without any entry, is an error, because it does not state what to optimize. Omit `space` to optimize all models,
+  use `tuner=None` to optimize none, or give an empty entry to each model that should not be optimized.
 
 ### Latent variables of PLS
 

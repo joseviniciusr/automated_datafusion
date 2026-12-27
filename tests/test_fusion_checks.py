@@ -67,6 +67,10 @@ COMMON = {
         {"tuner": space(C=[1, 10])},
         r"separated by model.*space=\{'\w+': \{'C': \[1, 10\]\}\}",
     ),
+    "space-empty": (
+        {"tuner": Tuner(space={})},
+        r"is empty.*tuner=Tuner\(\)\..*tuner=None\..*tuner=Tuner\(space=\{'\w+': \{\}\}\)\.",
+    ),
     "space-name": ({"tuner": space(SVM={"C": 1})}, "'SVM', which does not exist.*Did you mean"),
     "space-value": ({"tuner": space(SVMRegressor=[1])}, r"space\['SVMRegressor'\] must be a dict"),
     "space-list": ({"tuner": Tuner(space=[1])}, "one entry per model"),

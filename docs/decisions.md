@@ -95,6 +95,9 @@ separated by model, since a hyperparameter of one model has no meaning for anoth
 PLS included, so that what was optimized can be known by reading the code of the analysis. The number of latent variables has no
 default value that suits all data, hence a warning is issued when nobody chose it.
 
+**An empty `space` is an error in a fusion.** With one entry per model, `{}` could mean "optimize everything", because no model is
+mentioned, or "optimize nothing", as in an individual model. The error shows how to write each intention.
+
 **Values that depend on the unit of `y` cause a warning when they are left at the default of the library.** With only `kernel` and
 `gamma` in the space of an SVM, the RMSEP was 0.34 of the standard deviation of `y` in the original unit and about 1.0 after `y`
 was multiplied by 0.01 or 100, which is no better than predicting the mean.

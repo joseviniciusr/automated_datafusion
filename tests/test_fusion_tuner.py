@@ -207,7 +207,7 @@ def test_space_applies_only_to_the_model_it_names(sources):
 # Entry of the SVM in the space; what is searched; values of C of the two sources; epsilon.
 RULE = {
     "tuner-off": (None, None, [10, 50], 0.4),
-    "absent": ({}, ["kernel", "C", "epsilon", "gamma"], None, None),
+    "absent": (None, ["kernel", "C", "epsilon", "gamma"], None, None),
     "empty": ({"SVMRegressor": {}}, None, [10, 50], 0.4),
     "fixed": ({"SVMRegressor": {"C": 7}}, None, [7, 7], 0.4),
     "interval": ({"SVMRegressor": {"gamma": (0.01, 1, "log")}}, ["gamma"], [10, 50], 0.4),
@@ -221,7 +221,7 @@ def test_what_is_optimized_in_a_fusion(sources, case):
     """The tuner states whether a model is optimized, and the space states what is optimized."""
     X, y, *_ = sources
     space, searched, values_of_c, epsilon = RULE[case]
-    tuner = None if space is None else Tuner(search=RandomSearch(3), space=space)
+    tuner = None if case == "tuner-off" else Tuner(search=RandomSearch(3), space=space)
     models = {"a": SVMRegressor(C=10, epsilon=0.4), "b": SVMRegressor(C=50, epsilon=0.4)}
     final = SVMRegressor(C=20, epsilon=0.4)
     fusion = HighLevelFusion(final, models, tuner=tuner, **QUIET)
