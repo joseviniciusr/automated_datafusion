@@ -107,6 +107,21 @@ def test_space_must_be_a_dictionary():
         resolve([("C", 1)])
 
 
+@pytest.mark.parametrize(
+    ("space", "message"),
+    [
+        ({"n_components": 4}, r"only fixed values.*\(1, 10\).*or use PLSRegressor\(n_components=4\) directly"),
+        ({"n_components": [4]}, r"only fixed values.*\(1, 10\).*or use PLSRegressor\(n_components=4\) directly"),
+        ({}, r"space is empty.*\(1, 10\).*or use PLSRegressor directly"),
+    ],
+)
+def test_advice_for_a_single_hyperparameter(space, message):
+    """Completing the default space with the fixed value would cause the same error."""
+    with pytest.raises(ValueError, match=message) as caught:
+        resolve(space, PLSRegressor())
+    assert "default_space" not in str(caught.value)
+
+
 def test_value_of_the_constructor_that_would_be_ignored_generates_a_warning():
     solution = r"C=5 set in SVMRegressor.*space=\{\*\*SVMRegressor.default_space\(\), 'C': 5\}"
     with pytest.warns(UserWarning, match=solution):

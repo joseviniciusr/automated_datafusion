@@ -890,6 +890,15 @@ def _refuse_empty(model: Any, fixed: dict[str, Any], unused: tuple[str, ...], ow
         reason = "space contains only fixed values"
     else:
         reason = "space is empty"
+    if model.exhaustive_search_only:
+        # The default space completed with a value of its only hyperparameter would also be fixed.
+        ((name, interval),) = model.default_space().items()
+        direct = f"{owner}({format_params(fixed)})" if fixed else owner
+        raise ValueError(
+            f"There is nothing to be optimized: {reason}. Give an interval or a list of options, e.g. "
+            f"space={{{name!r}: {to_notation(interval)!r}}}, omit space to search the default "
+            f"interval, or use {direct} directly, without a tuner."
+        )
     example = "".join(f", {name!r}: {value!r}" for name, value in fixed.items()) or ", ..."
     raise ValueError(
         f"There is nothing to be optimized: {reason}, and hyperparameters that space does not "
