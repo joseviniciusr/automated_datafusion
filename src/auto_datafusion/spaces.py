@@ -104,7 +104,6 @@ Real(low=0.02, high=1.0, log=True)
 from __future__ import annotations
 
 import difflib
-import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from itertools import product
@@ -127,6 +126,8 @@ __all__ = [
     "kept_values",
     "describe_use",
     "to_notation",
+    "ineffective_names",
+    "deciding_options",
     "unit_dependent_values",
     "probe_values",
 ]
@@ -575,11 +576,10 @@ def resolve_space(
         If a parameter does not exist, cannot be searched or has an invalid value, or if
         nothing is left to be searched.
 
-    Warns
+    Notes
     -----
-    UserWarning
-        If a value set in the constructor of the model is going to be searched, and hence
-        ignored, because ``space`` was not given.
+    Values of the constructor that the space replaces are explained by the tuner and by the data
+    fusion classes, not by this function.
 
     Examples
     --------
@@ -610,8 +610,6 @@ def resolve_space(
     for name in given:
         _check_name(name, valid, owner)
 
-    if space is None:
-        _warn_ignored_values(model, owner)
     dimensions: dict[str, Any] = {}
     fixed: dict[str, Any] = {}
     for name, value in given.items():
@@ -743,6 +741,62 @@ def to_notation(dimension: Any, enumerated: bool = False) -> Any:
     return f"{name}({', '.join(arguments)})"
 
 
+def ineffective_names(model: Any, space: ResolvedSpace) -> list[str]:
+    """Name the hyperparameters that have no effect, whatever the options that are searched.
+
+    Parameters
+    ----------
+    model : BaseModel
+        Model whose constructor provides the values that ``space`` does not mention.
+    space : ResolvedSpace
+        Space of the search, without dimensions if nothing is searched.
+
+    Returns
+    -------
+    list of str
+        Names in the order in which the model declares them.
+
+    Examples
+    --------
+    >>> from auto_datafusion import SVMRegressor
+    >>> from auto_datafusion.spaces import ResolvedSpace, ineffective_names
+    >>> ineffective_names(SVMRegressor(kernel="linear"), ResolvedSpace({}, {}))
+    ['gamma', 'degree', 'coef0']
+    """
+    inactive = _without_effect(model, space.dimensions, space.fixed)
+    return [name for name in model.parameter_kinds if name in inactive]
+
+
+def deciding_options(model: Any, space: ResolvedSpace) -> dict[str, list[Any]]:
+    """Return the options in use of the hyperparameters that decide which others have an effect.
+
+    Parameters
+    ----------
+    model : BaseModel
+        Model whose constructor provides the values that ``space`` does not mention.
+    space : ResolvedSpace
+        Space of the search, without dimensions if nothing is searched.
+
+    Returns
+    -------
+    dict
+        Options of the main categorical hyperparameters, a single one for those that are not searched.
+
+    Examples
+    --------
+    >>> from auto_datafusion import SVMRegressor
+    >>> from auto_datafusion.spaces import ResolvedSpace, deciding_options
+    >>> deciding_options(SVMRegressor(kernel="linear"), ResolvedSpace({}, {}))
+    {'kernel': ['linear']}
+    """
+    values = {**model.get_params(deep=False), **space.fixed}
+    return {
+        name: probe_values(space.dimensions[name]) if name in space.dimensions else [values[name]]
+        for name in model.main_parameters
+        if model.parameter_kinds[name] == "categorical"
+    }
+
+
 def unit_dependent_values(model: Any, space: Mapping[str, Any] | None) -> dict[str, Any]:
     """Return the values that depend on the unit of the target and were chosen by nobody.
 
@@ -777,35 +831,6 @@ def unit_dependent_values(model: Any, space: Mapping[str, Any] | None) -> dict[s
         and name not in space
         and current[name] == standard[name]
     }
-
-
-def unit_warning(owner: str, values: Mapping[str, Any]) -> str:
-    """Explain why the default values of the library may be unsuitable for the target.
-
-    Parameters
-    ----------
-    owner : str
-        Class of the model.
-    values : mapping
-        Hyperparameters whose suitable values depend on the unit of the target.
-
-    Returns
-    -------
-    str
-        Warning for the user.
-
-    Examples
-    --------
-    >>> from auto_datafusion.spaces import unit_warning
-    >>> unit_warning("SVMRegressor", {"C": 1.0})[:34]
-    'SVMRegressor is going to use C=1, '
-    """
-    return (
-        f"{owner} is going to use {format_params(values)}, the default of the library, because space "
-        f"does not mention {' and '.join(values)}. Suitable values depend on the unit of y, so "
-        "the errors may be much larger than necessary. Give intervals or values of your own in space, "
-        f"or start from the default intervals: {{**{owner}.default_space(), ...}}."
-    )
 
 
 def probe_values(dimension: Any) -> list[Any]:
@@ -958,50 +983,6 @@ def _check_name(name: str, valid: list[str], owner: str) -> None:
         f"Unknown parameter {name!r} in space for {owner}.{hint} Valid parameters: "
         f"{', '.join(valid)}."
     )
-
-
-def ignored_values(model: Any) -> dict[str, Any]:
-    """Return the values of the constructor that the default space is going to replace.
-
-    Parameters
-    ----------
-    model : BaseModel
-        Model whose hyperparameters are going to be optimized without a manual space.
-
-    Returns
-    -------
-    dict
-        Hyperparameters of the default space that differ from the default of the library.
-
-    Examples
-    --------
-    >>> from auto_datafusion import SVMRegressor
-    >>> from auto_datafusion.spaces import ignored_values
-    >>> ignored_values(SVMRegressor(C=5, tol=0.01))
-    {'C': 5}
-    """
-    current = model.get_params(deep=False)
-    standard = type(model)().get_params(deep=False)
-    return {
-        name: current[name] for name in model.default_space() if current[name] != standard[name]
-    }
-
-
-def _warn_ignored_values(model: Any, owner: str) -> None:
-    """Warn when a value chosen in the constructor is about to be replaced by the search."""
-    ignored = ignored_values(model)
-    if not ignored:
-        return
-    text = f"{format_params(ignored)} set in {owner} will be ignored, because the tuner optimizes "
-    if model.exhaustive_search_only:
-        text += f"this hyperparameter. To keep the value, use {owner} directly, without a tuner."
-    else:
-        added = "".join(f", {name!r}: {value!r}" for name, value in ignored.items())
-        text += (
-            "all hyperparameters of the default space when space is not given. To keep the value "
-            f"and optimize the others, use space={{**{owner}.default_space(){added}}}."
-        )
-    warnings.warn(text, UserWarning, stacklevel=2)
 
 
 def _is_genetic(value: Any) -> bool:

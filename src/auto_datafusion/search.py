@@ -320,7 +320,7 @@ class RandomSearch(SearchStrategy):
         str
             One line of text.
         """
-        possible = _possible_combinations(problem)
+        possible = possible_combinations(problem.space)
         text = _describe_list(self, min(self.n_iter, possible or self.n_iter), problem)
         if possible and possible < self.n_iter:
             text += f" | all {possible} combinations of the space, fewer than n_iter={self.n_iter}"
@@ -340,7 +340,7 @@ class RandomSearch(SearchStrategy):
             Winner and history.
         """
         distributions = problem.space.convert("to_scipy", "RandomSearch")
-        count = min(self.n_iter, _possible_combinations(problem) or self.n_iter)
+        count = min(self.n_iter, possible_combinations(problem.space) or self.n_iter)
         sampler = ParameterSampler(distributions, count, random_state=problem.random_state)
         return self._run_list(problem, [_to_python(params) for params in sampler])
 
@@ -730,9 +730,27 @@ def _check_probabilities(crossover: Any, mutation: Any) -> None:
         )
 
 
-def _possible_combinations(problem: SearchProblem) -> int | None:
-    """Count the combinations of a space made of lists; ``None`` if it contains intervals."""
-    options = problem.space.convert("to_scipy", "RandomSearch").values()
+def possible_combinations(space: ResolvedSpace) -> int | None:
+    """Count the combinations of a space made of lists.
+
+    Parameters
+    ----------
+    space : ResolvedSpace
+        Search space, compatible with :class:`RandomSearch`.
+
+    Returns
+    -------
+    int or None
+        Number of combinations; ``None`` if the space contains intervals.
+
+    Examples
+    --------
+    >>> from auto_datafusion.search import possible_combinations
+    >>> from auto_datafusion.spaces import Choice, ResolvedSpace
+    >>> possible_combinations(ResolvedSpace({"C": Choice((1, 5)), "gamma": Choice((0.1, 1, 2))}, {}))
+    6
+    """
+    options = space.convert("to_scipy", "RandomSearch").values()
     if not all(isinstance(values, list) for values in options):
         return None
     return math.prod(map(len, options))

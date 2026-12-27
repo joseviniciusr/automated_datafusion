@@ -20,7 +20,7 @@ from ..models.base import BaseModel
 from ..results import ModelResult, Training
 from ..tasks import Criterion, TaskProfile
 from ._checks import SourceLayout, clean_message, label_of
-from ._optimization import Settings, SharedTuner
+from ._optimization import Entry, Settings, SharedTuner
 from ._stages import FitMemory
 
 __all__ = ["FAILURE_COLUMNS", "Run"]
@@ -54,6 +54,7 @@ class Run:
     level: str = ""
     target_name: str | None = None
     candidates: dict[str, list[BaseModel]] = field(default_factory=dict)
+    entries: list[Entry] = field(default_factory=list)
     trainings: dict[str, Training] = field(default_factory=dict)
     sources: dict[str, ModelResult] = field(default_factory=dict)
     selection: list[dict[str, Any]] = field(default_factory=list)

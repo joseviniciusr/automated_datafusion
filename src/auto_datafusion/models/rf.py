@@ -41,6 +41,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
+import numpy as np
 from sklearn.base import RegressorMixin
 from sklearn.ensemble import RandomForestRegressor
 
@@ -144,6 +145,18 @@ class RFRegressor(RegressorMixin, BaseModel):
             "min_samples_leaf": Integer(1, 10, points=4),
             "max_depth": Choice((None, 4, 8, 12), grid=(None,)),
         }
+
+    @staticmethod
+    def _effective_value(name: str, value: Any, n_features: int) -> Any:
+        """Convert ``max_features`` to the number of variables, by the rules of scikit-learn."""
+        if name != "max_features" or (isinstance(value, int) and not isinstance(value, bool)):
+            return value
+        if value is None:
+            return n_features
+        if isinstance(value, float):
+            return max(1, int(value * n_features))
+        functions = {"sqrt": np.sqrt, "log2": np.log2}
+        return max(1, int(functions[value](n_features))) if value in functions else value
 
     def _make_estimator(self) -> RandomForestRegressor:
         """Create the estimator, restricted to one process."""

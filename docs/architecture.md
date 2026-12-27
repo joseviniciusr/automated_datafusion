@@ -10,6 +10,7 @@ src/auto_datafusion/
   spaces.py           notation and conversion of search spaces
   models/             BaseModel, PLSRegressor, SVMRegressor, RFRegressor, MLRRegressor
   search.py           RandomSearch, GridSearch, GeneticSearch
+  _notices.py         explanations of values that are not used as they were written
   tuning.py           Tuner
   results.py          fit_report, ModelResult
   fusion/
@@ -40,6 +41,7 @@ preprocessing, metrics, datasets
 tasks, spaces
 models
 search
+_notices
 tuning
 results
 fusion
@@ -58,6 +60,7 @@ Only `export` depends on `fusion`, so the individual models can be used and test
 | `TaskProfile` | folds, criteria and metrics of the task | which model is used |
 | `BaseFusion` | combinations, folds, order of the stages, failures | how each level describes a source |
 | `SourceStage` | what each source delivers in each fold | the final model |
+| `_notices` | which values were ignored, replaced or left at the default, and the text of the warning | where the model is; the fusion adds the argument |
 | `gather_results` | how rows are identified and written | how anything was calculated |
 
 ## How a fusion is executed
@@ -84,7 +87,9 @@ samples, is fitted once. The entries are identified by the content of the data a
 **Another model.** Create a subclass of `BaseModel` with the constructor, `parameter_kinds`, `default_space` and
 `_make_estimator`. Each default interval states how many points `GridSearch` uses. The model may then be used at the three
 levels of fusion. If its only hyperparameter is an integer whose candidates are nested, as in PLS, set
-`exhaustive_search_only = True` and implement `predict_components`. Export it and add it to the lists of models
+`exhaustive_search_only = True` and implement `predict_components`. The warnings about its values need no code: they follow the
+constructor, `default_space` and, if they are defined, `_inactive_parameters` (values without effect in combination with others)
+and `_effective_value` (values that are equivalent in data with few variables). Export it and add it to the lists of models
 in `tests/test_models.py`.
 
 **Another strategy.** Create a subclass of `SearchStrategy` with `describe` and `run`. Use

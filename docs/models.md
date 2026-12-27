@@ -66,6 +66,23 @@ importances = forest.estimator_.feature_importances_
   the default search.
 - Set `random_state` to obtain the same forest again.
 
+**`max_features`** is the number of variables examined in each split. An integer is the number itself, and a fraction is multiplied by
+the number of variables and rounded down, with a minimum of 1. Hence `1` means **one** variable and `1.0`, the default, **all** of them.
+Tables and messages preserve this difference.
+
+With few variables, different fractions correspond to the same number:
+
+| Variables | `0.05` | `0.3` | `0.5` | `1.0` |
+|---|---|---|---|---|
+| 2 | 1 | 1 | 1 | 2 |
+| 3 | 1 | 1 | 1 | 3 |
+| 4 | 1 | 1 | 2 | 4 |
+| 20 | 1 | 6 | 10 | 20 |
+
+The default interval, from 0.05 to 0.5, therefore has no effect with 2 or 3 variables, as in a final forest that joins the predictions of
+2 or 3 sources. The other hyperparameters are optimized normally, and a message states the situation. To compare different forests, write
+integers: `space={**RFRegressor.default_space(), "max_features": [1, 2]}`.
+
 ## Multiple linear regression
 
 ```python

@@ -1,6 +1,7 @@
 """Fusion: every mistake is reported before the first fit, with the argument and the correction."""
 
 import re
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -476,13 +477,24 @@ VALID = {
 }
 
 
-@pytest.mark.filterwarnings("error")
+# Those that cannot be used exactly as they were written. The others do not cause any warning.
+EXPLAINED = {
+    "wide-interval": r"limited by the size of the data to 8 for a; .*; 2 for a\+b, a\+c, b\+c; 3 for a\+b\+c",
+    "second-interval": r"limited by the size of the data to \d for a\+b",
+    "own-values": r"PLSRegressor \(source_models\['b'\]\) is going to use n_components=2",
+}
+
+
 @pytest.mark.parametrize("case", VALID)
 def test_unusual_but_valid_settings_are_accepted(sources, case):
     X, y, *_ = sources
     fusion, arguments, change = VALID[case]
-    result = fusion(**{**TINY, **arguments}).run(change(X) if change else X, y.to_numpy())
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        result = fusion(**{**TINY, **arguments}).run(change(X) if change else X, y.to_numpy())
     assert result.failures.empty and len(result.fusions) == (1 if case == "tuples" else 4)
+    assert len(recorded) == (case in EXPLAINED)
+    assert all(re.search(EXPLAINED[case], str(item.message)) for item in recorded)
 
 
 @pytest.mark.filterwarnings("ignore:RandomSearch has no effect")

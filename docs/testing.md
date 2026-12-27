@@ -18,6 +18,7 @@ Tests use synthetic data only.
 | `test_spaces.py` | notation, types, default intervals, what is optimized and what is fixed |
 | `test_search.py` | agreement with scikit-learn, criterion, reproducibility, genetic algorithm |
 | `test_tuning.py` | absence of leakage, independence of units, treatment of PLS |
+| `test_notices.py` | every value that is not used as written is explained, for all models and levels; the advice given solves the problem |
 | `test_results.py` | consistency and identification of tables, saving and loading in another process |
 | `test_messages.py` | silence, content of the messages, logging |
 | `test_datasets.py` | statistical properties of the synthetic data, recipes |

@@ -42,6 +42,17 @@ remains available for a finer search.
 tried only 13 values, and the genetic search evaluated 30 candidates without any gain. The replacement
 issues a warning, not an error, so that one strategy can be given to several models.
 
+**Error, warning or message.** An impossible or ambiguous request is an error, so that nothing is calculated from a guess. A
+warning is issued when something written by the user is ignored, replaced or reduced, or when nobody chose a value that matters.
+What the package decides by default is a message, which `verbose=0` hides. Warnings are not hidden, because results would otherwise be
+attributed to settings that were not used. Each one states the cause and the solution, and is issued once per execution. The rules
+follow what each model declares, not the name of its class, and hence apply to models added later.
+
+**A value equal to the default is treated as if it had not been written.** Python does not tell whether an argument was given. The
+alternative, a special value for "not given", would hide the actual defaults from the signatures and would not follow the conventions
+of scikit-learn. The consequence is that `PLSRegressor(2)` without a tuner causes the same warning as `PLSRegressor()`, which states
+that it may be disregarded.
+
 **From 1 to 10 latent variables by default.** More than 10 were selected in only 2 of 72 synthetic datasets. The interval may be
 extended in `space`.
 
@@ -98,9 +109,9 @@ default value that suits all data, hence a warning is issued when nobody chose i
 **An empty `space` is an error in a fusion.** With one entry per model, `{}` could mean "optimize everything", because no model is
 mentioned, or "optimize nothing", as in an individual model. The error shows how to write each intention.
 
-**Values that depend on the unit of `y` cause a warning when they are left at the default of the library.** With only `kernel` and
-`gamma` in the space of an SVM, the RMSEP was 0.34 of the standard deviation of `y` in the original unit and about 1.0 after `y`
-was multiplied by 0.01 or 100, which is no better than predicting the mean.
+**Values that depend on the unit of `y` cause a warning when they are left at the default of the library**, with or
+without a tuner. With only `kernel` and `gamma` in the space of an SVM, the RMSEP was 0.34 of the standard deviation of `y` in the
+original unit and about 1.0 after `y` was multiplied by 0.01 or 100, which is no better than predicting the mean.
 
 **`AutoScaler` as the default for the fused matrix, whatever the final model.** Sources rarely have comparable scales. The step is
 harmless for forests and does not change the predictions of a linear regression, so that a single rule serves all cases.

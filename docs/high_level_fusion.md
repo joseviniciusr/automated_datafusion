@@ -162,6 +162,9 @@ The five steps are the same for any final model. Only the way of reading the tab
 If the final model has hyperparameters, they are selected with the same table, using the same folds. A single model is
 fitted in the end.
 
+The table has one column per source. With 2 or 3 sources, a final PLS tries at most 2 or 3 latent variables, and all default values of
+`max_features` of a final forest are [equivalent](models.md#random-forest). A message states both.
+
 ## Why an error may be too good to be true
 
 The actual error is that of samples that did not take part in any step, i.e. the **RMSEP** of a test set. The RMSECV should be

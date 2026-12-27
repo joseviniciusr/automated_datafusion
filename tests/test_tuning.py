@@ -300,11 +300,11 @@ def test_nothing_to_be_optimized(space, small, fits, readable):
     readable(caught.value)
 
 
-def test_small_space_is_evaluated_once_without_warnings(small, caplog):
+def test_small_space_is_evaluated_once(small, caplog):
     space = {"C": [1, 5, 10], "epsilon": [0.1, 1]}
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
+    with pytest.warns(UserWarning, match=r"RandomSearch\(n_iter=50\).*only 6 candidates") as recorded:
         fitted = tuner(SVMRegressor(), search=RandomSearch(50), space=space, verbose=1).fit(*small)
+    assert len(recorded) == 1
     assert len(fitted.search_history_) == 6 == len(fitted.search_history_.drop_duplicates(["C", "epsilon"]))
     assert "6 candidates x 5 folds = 30 fits" in caplog.text
     assert "all 6 combinations of the space, fewer than n_iter=50" in caplog.text

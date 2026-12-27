@@ -223,6 +223,14 @@ class BaseModel(BaseEstimator):
             if not same_value(name, current[name], standard[name])
         }
 
+    @staticmethod
+    def _effective_value(name: str, value: Any, n_features: int) -> Any:
+        """Return the value that has the same effect as ``value`` in data with ``n_features`` columns.
+
+        Two values with the same result give the same model, so that comparing them is useless.
+        """
+        return value
+
     def _check_hyperparameters(self) -> None:
         """Verify the hyperparameters with the rules of scikit-learn, without fitting."""
         try:

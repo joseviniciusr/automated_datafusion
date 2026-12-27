@@ -87,7 +87,8 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 
-from ._logging import Reporter, format_params
+from ._logging import PACKAGE_FOLDER, Reporter, format_params
+from ._notices import WHERE, explain_fixed_model
 from ._validation import check_ddof, check_test_set, check_X_y, located
 from .models.base import BaseModel, describe_model, reported_parameters
 from .preprocessing import PreprocessingChain
@@ -373,6 +374,13 @@ def fit_report(
         If the data are invalid, if ``y_test`` is given without ``X_test``, or if ``cv`` or
         ``random_state`` is given together with a tuner.
 
+    Warns
+    -----
+    UserWarning
+        For a model without a tuner, if a value was not chosen by anybody and matters (the number of
+        latent variables of PLS, or ``C`` and ``epsilon`` of SVM), or if a value has no effect, such as
+        ``gamma`` with the linear kernel.
+
     Notes
     -----
     The layout of the test set is verified before any fit, but its values never influence the model:
@@ -405,10 +413,14 @@ def fit_report(
         test, reference = check_test_set(layout, X_test, y_test)
 
     def verify(chain: PreprocessingChain) -> None:
-        """Apply the preprocessing learned from calibration to the test set."""
+        """Apply the preprocessing learned from calibration to the test set, and explain the values."""
         if X_test is not None:
             with located("X_test"):
                 chain.transform(test)
+        if not isinstance(model, Tuner):  # The tuner gives its own explanations.
+            for text in explain_fixed_model(model):
+                message = text.replace(WHERE, "")
+                warnings.warn(message, UserWarning, skip_file_prefixes=PACKAGE_FOLDER)
 
     training = train(model, X_cal, y_cal, cv, random_state, verify)
     final = training.model

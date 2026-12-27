@@ -180,6 +180,7 @@ class MidLevelFusion(BaseFusion):
     """
 
     level: ClassVar[str] = "mid"
+    _late_size: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -239,18 +240,22 @@ class MidLevelFusion(BaseFusion):
 
     def _model_groups(self, candidates: dict[str, list[BaseModel]]) -> dict[str, list[BaseModel]]:
         """Return the final model and those of the sources."""
-        extractors = [model for models in candidates.values() for model in models]
-        return {"model": [self.model], "extractor": extractors}
+        return {"model": [self.model], **by_argument(self.extractor, "extractor", candidates)}
 
-    def _rehearse(self, combination: tuple[str, ...], run: Run) -> None:
-        """Verify the final model with the smallest number of scores that may occur."""
-        smallest = [
-            run.shared.smallest_value(run.candidates[name][0], run.settings, run.layout.widths[name])
+    def _rehearse(self, combination: tuple[str, ...], run: Run) -> int:
+        """Verify the final model with simulated scores.
+
+        Their number is the smallest one that may occur or, for sources already trained, the real one.
+        """
+        sizes = [
+            self._width(name, run)
+            if name in run.trainings
+            else run.shared.smallest_value(run.candidates[name][0], run.settings, run.layout.widths[name])
             for name in combination
         ]
-        simulated = np.random.RandomState(0).normal(size=(run.target.size, sum(smallest)))
-        steps = apply_per_source(run.fused_steps, combination, smallest)
-        self._rehearse_surrogate(simulated - simulated.mean(axis=0), steps, run)
+        simulated = np.random.RandomState(0).normal(size=(run.target.size, sum(sizes)))
+        steps = apply_per_source(run.fused_steps, combination, sizes)
+        return self._rehearse_surrogate(simulated - simulated.mean(axis=0), steps, run)
 
     def _fit(self, combination: tuple[str, ...], run: Run) -> tuple[Training, FusedModel]:
         """Fit the final model to the scores, which are computed again within each fold."""
@@ -292,6 +297,40 @@ def with_steps(model: BaseModel, steps: list[Any]) -> BaseModel:
     [SNV(), AutoScaler()]
     """
     return clone(model).set_params(preprocessing=[*steps, *as_steps(model.preprocessing)] or None)
+
+
+def by_argument(
+    value: Any, argument: str, candidates: dict[str, list[BaseModel]]
+) -> dict[str, list[BaseModel]]:
+    """Associate the models of the sources with the text of the argument that contains them.
+
+    Parameters
+    ----------
+    value : BaseModel, dict or list
+        Argument given by the user.
+    argument : str
+        Name of the argument.
+    candidates : dict of str to list of BaseModel
+        Models of each source.
+
+    Returns
+    -------
+    dict of str to list of BaseModel
+        One entry per item of a dictionary or of a list, or a single one.
+
+    Examples
+    --------
+    >>> from auto_datafusion import PLSRegressor
+    >>> from auto_datafusion.fusion.mid import by_argument
+    >>> list(by_argument({"xrf": PLSRegressor()}, "extractor", {"xrf": [PLSRegressor()]}))
+    ["extractor['xrf']"]
+    """
+    if isinstance(value, Mapping):
+        return {f"{argument}[{name!r}]": models for name, models in candidates.items()}
+    models = next(iter(candidates.values()), [])
+    if isinstance(value, (list, tuple)):  # The same candidates are tried in all sources.
+        return {f"{argument}[{position}]": [model] for position, model in enumerate(models)}
+    return {argument: models}
 
 
 def _named(value: Any, argument: str) -> dict[str, Any]:

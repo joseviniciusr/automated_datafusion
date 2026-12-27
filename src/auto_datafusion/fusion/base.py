@@ -50,6 +50,7 @@ True
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import inspect
 import time
@@ -96,7 +97,7 @@ from ._checks import (
     distribute,
     label_of,
 )
-from ._optimization import FixedFolds, Settings, SharedTuner
+from ._optimization import Entry, FixedFolds, Settings, SharedTuner
 from ._run import FAILURE_COLUMNS, Run
 from ._stages import FitMemory, SourceStage
 from .model import FusedModel
@@ -125,6 +126,9 @@ class BaseFusion(BaseEstimator):
     """
 
     level: ClassVar[str] = ""
+
+    # Whether the size of the fused matrix is known only when the sources have been trained.
+    _late_size: ClassVar[bool] = False
 
     def __getattr__(self, name: str) -> Any:
         """Explain how a fusion is executed to those who look for the methods of a model.
@@ -161,14 +165,17 @@ class BaseFusion(BaseEstimator):
         raise NotImplementedError
 
     def _model_groups(self, candidates: dict[str, list[BaseModel]]) -> dict[str, list[BaseModel]]:
-        """Return the models of the fusion by argument, for the verification of the tuner."""
+        """Return the models of the fusion by the text of the argument that contains them."""
         raise NotImplementedError
 
     def _check_groups(self, candidates: dict[str, list[BaseModel]], shared: SharedTuner) -> None:
         """Verify rules that involve several models of the sources."""
 
-    def _rehearse(self, combination: tuple[str, ...], run: Run) -> None:
-        """Verify a combination without training any model."""
+    def _rehearse(self, combination: tuple[str, ...], run: Run) -> int:
+        """Verify a combination without training any model.
+
+        The number of columns that reach the estimator of the final model is returned.
+        """
         raise NotImplementedError
 
     def _fit(self, combination: tuple[str, ...], run: Run) -> tuple[Training, FusedModel]:
@@ -231,6 +238,8 @@ class BaseFusion(BaseEstimator):
             run = self._prepare(X_cal, y_cal, X_test, y_test, ddof, drawn)
             try:
                 self._train_sources(run)
+                if self._late_size:
+                    self._announce_limits(self._final_entries(run), run)
                 fusions = self._train_combinations(run)
                 extras = self._extras(run, fusions)
             finally:
@@ -400,6 +409,8 @@ class BaseFusion(BaseEstimator):
                         if run.test_blocks is not None and chain is not None:
                             with located("X_test"):
                                 chain.transform(run.test_blocks[name])
+                        if chain is not None:
+                            run.entries.append((name, model, chain.n_features_out_))
                     except _MISTAKES as error:
                         key = (type(model).__name__, clean_message(error))
                         repeated.setdefault(key, []).append((name, error))
@@ -413,7 +424,9 @@ class BaseFusion(BaseEstimator):
                 if not all(run.candidates.get(name) for name in combination):
                     continue  # The model of one of the sources has already been refused.
                 try:
-                    self._rehearse(combination, run)
+                    n_columns = self._rehearse(combination, run)
+                    if not self._late_size:
+                        run.entries.append((label_of(combination), run.final, n_columns))
                 except _MISTAKES as error:
                     if clean_message(error) not in {message for _, message in repeated}:
                         failed.append((combination, error))
@@ -436,9 +449,9 @@ class BaseFusion(BaseEstimator):
             f"optimizations: {first} (sources) + {second} (combinations) = {first + second}"
         )
         messages, notices = run.shared.notices(groups)
-        messages += run.shared.limits(run.candidates, run.layout.widths, run.settings)
         for message in messages:
             run.reporter.info(message)
+        self._announce_limits(run.entries, run)
         if len(run.combinations) > _MANY_COMBINATIONS:
             notices.append(
                 f"{len(run.combinations)} combinations are going to be evaluated. To reduce the "
@@ -446,6 +459,26 @@ class BaseFusion(BaseEstimator):
             )
         for notice in [*notices, *self._notices(run)]:
             run.reporter.warn(notice)
+
+    def _announce_limits(self, entries: list[Entry], run: Run) -> None:
+        """Report the matrices that are too small for what is searched."""
+        messages, notices = run.shared.limits(entries, run.settings)
+        for message in messages:
+            run.reporter.info(message)
+        for notice in notices:
+            run.reporter.warn(notice)
+
+    def _final_entries(self, run: Run) -> list[Entry]:
+        """Return the final model of each combination, once the sources have been trained."""
+        found = []
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            for combination in run.combinations:
+                if not all(name in run.trainings for name in combination):
+                    continue
+                with contextlib.suppress(*_MISTAKES):  # The training explains the failure.
+                    found.append((label_of(combination), run.final, self._rehearse(combination, run)))
+        return found
 
     def _count_optimizations(self, run: Run) -> tuple[int, int]:
         """Count the searches for hyperparameters of the sources and of the combinations."""
@@ -576,12 +609,13 @@ class BaseFusion(BaseEstimator):
         stage = training.model.preprocessing_.steps_[0]
         return training, FusedModel(training.model, stage, run.layout, self.level)
 
-    def _rehearse_surrogate(self, columns: np.ndarray, steps: list[Any], run: Run) -> None:
+    def _rehearse_surrogate(self, columns: np.ndarray, steps: list[Any], run: Run) -> int:
         """Verify the final model with simulated columns, since the real ones require training."""
         model = clone(run.final).set_params(preprocessing=steps)
         estimator = run.shared.assign(model, run.settings, columns.shape[1])
         folds = FixedFolds(run.settings.folds)
-        rehearse(estimator, columns, run.target, folds, run.settings.random_state)
+        chain = rehearse(estimator, columns, run.target, folds, run.settings.random_state)
+        return chain.n_features_out_
 
     def _trained(self, name: str, run: Run) -> Training:
         """Return the individual model of a source, or explain why there is none."""

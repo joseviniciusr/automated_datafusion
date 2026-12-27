@@ -183,8 +183,8 @@ The model fitted to the fused matrix: `PLSRegressor`, `SVMRegressor`, `RFRegress
 
 - It is always **one** model. To compare two final models, run two fusions.
 - Values that are not optimized, such as `RFRegressor(n_estimators=300)`, are respected.
-- Values that the tuner optimizes, such as `C`, are ignored, with a warning. What is optimized is stated in
-  [`space`](#search-space-of-several-models).
+- Values that the tuner optimizes, such as `C`, are ignored, and those that `space` fixes are replaced. A warning states the
+  argument, the value and how to keep it. What is optimized is stated in [`space`](#search-space-of-several-models).
 - It cannot have `preprocessing` of its own, because this is the role of `fused_preprocessing`.
 - `MLRRegressor` needs fewer columns than samples, which is unusual at the low level.
 
@@ -444,9 +444,12 @@ are tried, whatever the `search` of the tuner, because this is fast and cannot m
 | `Tuner(space={"PLSRegressor": {"n_components": 4}})` | 4 in all PLS models, the final one included |
 | `Tuner(space={"PLSRegressor": {}})` or `None` | the number of each model: 4 with `PLSRegressor(4)` |
 
-- If there are fewer than 10 columns, the default limit decreases by itself. A final PLS that joins 2 predictions tries 1 and 2.
+- If there are fewer than 10 columns, the default limit decreases by itself, which a message states. A final PLS that joins 2
+  predictions tries 1 and 2.
+- An interval of your own is reduced in the same way, but with a warning that lists the sources and combinations concerned.
 - **A fixed number is never reduced.** If a model receives fewer columns, an error is raised before training.
-- `PLSRegressor()` without a number and without a search uses 2, the default of the library, with a warning.
+- `PLSRegressor()` without a number and without a search uses 2, the default of the library. A warning states in which argument, for
+  example `extractor['xrf']`.
 - `GridSearch(one_standard_error=True)` applies to all PLS models of the fusion.
 
 ### How many optimizations
@@ -475,15 +478,15 @@ for RF (30 candidates).
 |---|---|
 | `PLSRegressor(4)` | 4 latent variables |
 | `PLSRegressor()` | 2 latent variables, with a warning |
-| `SVMRegressor()` | `kernel="rbf"`, `C=1`, `epsilon=0.1`, `gamma="scale"` |
+| `SVMRegressor()` | `kernel="rbf"`, `C=1`, `epsilon=0.1`, `gamma="scale"`, with a warning about `C` and `epsilon` |
 | `SVMRegressor(C=10, kernel="linear")` | the values given |
 | `RFRegressor()` | 100 trees, all variables in each split, unlimited depth |
 | `MLRRegressor()` | nothing to optimize |
 | list in `source_models` | each candidate with its values; the smallest RMSECV is still selected |
 
 **Be careful with SVM.** `C` and `epsilon` are in the unit of `y`, hence the default values suit some units and not
-others. In the table, only the unit of `y` changes. The values are the RMSEP divided by the standard deviation of `y`;
-a value close to 1 is no better than always predicting the mean.
+others. This is why a warning is issued if one of them is not given. In the table, only the unit of `y` changes. The values are
+the RMSEP divided by the standard deviation of `y`; a value close to 1 is no better than always predicting the mean.
 
 <!-- table: unit -->
 

@@ -15,6 +15,8 @@ First version of the package. It covers regression with individual models and wi
 - One rule for what is optimized: the tuner decides whether, and `space` decides what. Values that are not optimized come from
   the model.
 - Verification of arguments and data before the first fit.
+- Warnings that state which values written by the user were ignored, replaced or reduced, in all models and at the three levels of
+  fusion, with the argument concerned and the solution.
 - Preprocessing classes, `SNV` among them, that learn from calibration and are applied to new data.
 - `fit_report`, `ModelResult` and `load_result`, with the target, the source, the folds, the residuals, the search space and all
   hyperparameters of each result.

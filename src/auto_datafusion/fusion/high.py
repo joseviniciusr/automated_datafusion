@@ -64,7 +64,7 @@ from ._checks import Problems, check_model, distribute, is_valid_model, label_of
 from ._run import Run
 from ._stages import SourceStage, apply_per_source
 from .base import BaseFusion
-from .mid import _named, with_steps
+from .mid import _named, by_argument, with_steps
 from .model import FusedModel
 from .results import flatten_metrics
 
@@ -308,8 +308,7 @@ class HighLevelFusion(BaseFusion):
 
     def _model_groups(self, candidates: dict[str, list[BaseModel]]) -> dict[str, list[BaseModel]]:
         """Return the final model and those of the sources."""
-        models = [model for models in candidates.values() for model in models]
-        return {"model": [self.model], "source_models": models}
+        return {"model": [self.model], **by_argument(self.source_models, "source_models", candidates)}
 
     def _check_groups(self, candidates: dict[str, list[BaseModel]], shared: Any) -> None:
         """Refuse candidates that would give the same model."""
@@ -325,12 +324,12 @@ class HighLevelFusion(BaseFusion):
                 )
             seen[key] = number
 
-    def _rehearse(self, combination: tuple[str, ...], run: Run) -> None:
+    def _rehearse(self, combination: tuple[str, ...], run: Run) -> int:
         """Verify the final model with columns similar to predictions of the target."""
         noise = np.random.RandomState(0).normal(size=(run.target.size, len(combination)))
         simulated = run.target[:, None] + 0.3 * run.target.std() * noise
         steps = apply_per_source(run.fused_steps, combination, [1] * len(combination))
-        self._rehearse_surrogate(simulated, steps, run)
+        return self._rehearse_surrogate(simulated, steps, run)
 
     # -------------------------------------------------------------------------------- training
     def _fit(self, combination: tuple[str, ...], run: Run) -> tuple[Training, FusedModel]:

@@ -122,14 +122,12 @@ def test_advice_for_a_single_hyperparameter(space, message):
     assert "default_space" not in str(caught.value)
 
 
-def test_value_of_the_constructor_that_would_be_ignored_generates_a_warning():
-    solution = r"C=5 set in SVMRegressor.*space=\{\*\*SVMRegressor.default_space\(\), 'C': 5\}"
-    with pytest.warns(UserWarning, match=solution):
-        resolve(None, SVMRegressor(C=5))
-    with pytest.warns(UserWarning, match="use PLSRegressor directly, without a tuner"):
-        resolve(None, PLSRegressor(4))
+def test_resolving_a_space_is_silent():
+    """The warnings about the values are issued by the tuner and by the fusion, once."""
     with warnings.catch_warnings():
         warnings.simplefilter("error")
+        resolve(None, SVMRegressor(C=5))
+        resolve(None, PLSRegressor(4))
         resolve({"epsilon": (1, 2)}, SVMRegressor(C=5))
         resolve({"C": (1, 10)}, SVMRegressor(C=5))
         resolve(None, SVMRegressor(degree=2))

@@ -264,10 +264,10 @@ def test_candidates_with_different_fixed_numbers_are_different(sources):
 ADVICE = {
     "svm-default": (
         {"model": SVMRegressor(), "tuner": only(SVMRegressor={"gamma": (0.1, 1)})},
-        "SVMRegressor is going to use C=1, epsilon=0.1, the default.*unit of y",
+        r"SVMRegressor \(model\) is going to use C=1, epsilon=0.1, the default.*unit of y",
     ),
     "svm-fixed": (
-        {"model": SVMRegressor(epsilon=1), "tuner": only(SVMRegressor={"C": 9})},
+        {"model": SVMRegressor(epsilon=1), "tuner": Tuner(space={"SVMRegressor": {"C": 9}})},
         r"SVMRegressor will not be optimized.*\{\*\*SVMRegressor.default_space\(\), 'C': 9\}",
     ),
     "pls-off": (
@@ -307,10 +307,9 @@ def test_explicit_decisions_do_not_generate_warnings(sources):
         {"model": SVM, "tuner": FEW},
         {"model": SVM, "tuner": only(SVMRegressor=SVMRegressor.default_space())},
         {"model": SVMRegressor(C=5, epsilon=1), "tuner": only(SVMRegressor={"gamma": (0.1, 1)})},
-        {"model": SVMRegressor(C=5, epsilon=1), "tuner": only(SVMRegressor={})},
+        {"model": SVMRegressor(C=5, epsilon=1), "tuner": Tuner(space={"SVMRegressor": {}})},
         {"model": PLSRegressor(3), "tuner": None},
-        # One number different from the default shows that the other was chosen as well.
-        {"fusion": MidLevelFusion, "extractor": {"a": PLSRegressor(2), "b": PLSRegressor(3)}, "tuner": None},
+        {"fusion": MidLevelFusion, "extractor": {"a": PLSRegressor(4), "b": PLSRegressor(3)}, "tuner": None},
         {"model": PLSRegressor(3), "tuner": Tuner(space={"PLSRegressor": {}})},
         {"tuner": Tuner(space={"PLSRegressor": {"n_components": 2}})},
     ):

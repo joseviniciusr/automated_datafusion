@@ -237,7 +237,7 @@ class LowLevelFusion(BaseFusion):
         """Return the preprocessing steps of each source."""
         return [PreprocessingChain(run.source_steps[name]) for name in combination]
 
-    def _rehearse(self, combination: tuple[str, ...], run: Run) -> None:
+    def _rehearse(self, combination: tuple[str, ...], run: Run) -> int:
         """Execute all steps, which do not include any model, and verify the final model."""
         model = self._stage_model(combination, self._encoders(combination, run), "transform", run)
         settings = run.settings
@@ -252,6 +252,7 @@ class LowLevelFusion(BaseFusion):
         if test is not None:
             with located("X_test"):
                 chain.transform(test.to_numpy())
+        return chain.n_features_out_
 
     def _fit(self, combination: tuple[str, ...], run: Run) -> tuple[Training, FusedModel]:
         """Fit the final model to the variables of the sources."""

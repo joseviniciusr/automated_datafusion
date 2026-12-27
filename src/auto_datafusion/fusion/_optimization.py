@@ -37,17 +37,23 @@ import numpy as np
 from sklearn.base import clone
 
 from .. import models as package_models
-from .._logging import format_params
+from .._notices import (
+    WHERE,
+    explain_equivalent_values,
+    explain_fixed_model,
+    explain_reduced_search,
+    explain_tuned_model,
+    is_written,
+    shortened,
+    single_effects,
+)
 from ..models.base import BaseModel, describe_model
 from ..search import GeneticSearch, GridSearch, RandomSearch, SearchStrategy
 from ..spaces import (
     Choice,
     ResolvedSpace,
     describe_use,
-    ignored_values,
     resolve_space,
-    unit_dependent_values,
-    unit_warning,
 )
 from ..tasks import REGRESSION, Folds
 from ..tuning import Tuner
@@ -57,6 +63,9 @@ __all__ = ["FixedFolds", "Settings", "SharedTuner"]
 
 # Settings that belong to the fusion class, because they must be the same for all models.
 _RESERVED = ("cv", "random_state", "n_jobs", "verbose")
+
+# Label of a source or combination, its model and the number of columns that reach the estimator.
+Entry = tuple[str, BaseModel, int]
 
 
 class FixedFolds:
@@ -91,6 +100,12 @@ class Settings:
     def smallest_fold(self) -> int:
         """Number of samples of the smallest training fold."""
         return min(train.size for train, _ in self.folds)
+
+
+class _SilentTuner(Tuner):
+    """Tuner of one model of a fusion, which has already explained the decisions to the user."""
+
+    _explains = False
 
 
 class SharedTuner:
@@ -194,20 +209,23 @@ class SharedTuner:
 
     def notices(self, models: Mapping[str, Sequence[BaseModel]]) -> tuple[list[str], list[str]]:
         """Return the messages and the warnings that explain what is optimized and what is not."""
-        messages, warnings = [], []
+        messages: list[str] = []
         every = [(argument, model) for argument, group in models.items() for model in group]
         with_parameters = [(argument, model) for argument, model in every if model.parameter_kinds]
-        by_default: dict[str, dict[str, Any]] = {}
+        # The same explanation is given once, with all the arguments that it concerns.
+        places: dict[str, list[str]] = {}
         for argument, model in with_parameters:
-            warnings += self._warnings_of(model, argument)
-            values = unit_dependent_values(model, self._space_of(model))
-            by_default.setdefault(type(model).__name__, {}).update(values)
-        warnings += [unit_warning(owner, values) for owner, values in by_default.items() if values]
-        warnings += self._numbers_by_default(with_parameters)
+            for text in self._explain(model):
+                places.setdefault(text, []).append(argument)
+        warnings = [
+            text.replace(WHERE, f" ({', '.join(dict.fromkeys(arguments))})")
+            for text, arguments in places.items()
+        ]
         tuned = [model for _, model in with_parameters if self.is_searched(model)]
         fixed = [model for _, model in with_parameters if not self.is_searched(model)]
         for model in tuned:
-            messages.append(f"{type(model).__name__}: {describe_use(model, self._resolved(model))}")
+            messages.append(self._describe(model))
+            warnings += explain_reduced_search(self.tuner.search, model, self._resolved(model))
         if fixed:
             listed = dict.fromkeys(describe_model(self._effective(model)) for model in fixed)
             reason = "" if self.active else " (tuner turned off)"
@@ -228,6 +246,15 @@ class SharedTuner:
                     f"{requested} has no effect in this fusion, since {names} always tries all "
                     "numbers of latent variables and no other model is optimized."
                 )
+        if self.active and search is not None and not tuned:
+            warnings.append(
+                f"{type(search).__name__} has no effect in this fusion, since no model is optimized."
+            )
+        if self._one_standard_error and searched:
+            messages.append(
+                f"one_standard_error applies to {', '.join(exhaustive)}; {', '.join(searched)}: the "
+                "candidate with the smallest error is selected"
+            )
         present = _class_names(model for _, model in every)
         absent = [name for name in (self.tuner.space or {}) if name not in present]
         if absent:
@@ -237,58 +264,19 @@ class SharedTuner:
             )
         return list(dict.fromkeys(messages)), list(dict.fromkeys(warnings))
 
-    def _warnings_of(self, model: BaseModel, argument: str) -> list[str]:
+    def _explain(self, model: BaseModel) -> list[str]:
         """Return the warnings about the values that one model is going to use."""
-        owner, given = type(model).__name__, self._space_of(model)
         if not self.active:
-            return []
-        if given is None:
-            ignored = ignored_values(model)
-            if not ignored:
-                return []
-            text = (
-                f"{format_params(ignored)} set in {owner} ({argument}) will be ignored, because the "
-                "tuner optimizes all hyperparameters of the default space of a model absent from its "
-                f"space. To optimize nothing in {owner}, use tuner=Tuner(space={{{owner!r}: {{}}}})."
-            )
-            if not model.exhaustive_search_only:
-                added = "".join(f", {name!r}: {value!r}" for name, value in ignored.items())
-                text += (
-                    f" To keep only the value given, use {{{owner!r}: "
-                    f"{{**{owner}.default_space(){added}}}}}."
-                )
-            return [text]
-        remaining = set(model.default_space()) - set(given)
-        if given and remaining and not self.is_searched(model):
-            added = "".join(f", {name!r}: {value!r}" for name, value in given.items())
-            return [
-                f"{owner} will not be optimized, because its space contains only fixed values. "
-                f"To optimize the others, use {{{owner!r}: {{**{owner}.default_space(){added}}}}}."
-            ]
-        return []
+            return explain_fixed_model(model, shared=True)
+        return explain_tuned_model(model, self._space_of(model), self._resolved(model), shared=True)
 
-    def _numbers_by_default(self, models: Iterable[tuple[str, BaseModel]]) -> list[str]:
-        """Warn about numbers of latent variables that neither the tuner nor the user chose.
-
-        A single number different from the default one shows that the user is aware of the choice.
-        """
-        groups: dict[type, list[tuple[str, BaseModel]]] = {}
-        for argument, model in models:
-            fixed = model.exhaustive_search_only and not self.is_searched(model)
-            if fixed and not self._space_of(model):
-                groups.setdefault(type(model), []).append((argument, model))
-        found = []
-        for kind, members in groups.items():
-            standard = kind()._reported_parameters()
-            if all(model._reported_parameters() == standard for _, model in members):
-                arguments = ", ".join(dict.fromkeys(argument for argument, _ in members))
-                reason = "its space is empty" if self.active else "the tuner is turned off"
-                found.append(
-                    f"{kind.__name__} ({arguments}) is going to use {format_params(standard)}, the "
-                    f"default of the library, because {reason}. Give the number suitable for the data, "
-                    f"e.g. {kind.__name__}(4), or let the tuner choose it."
-                )
-        return found
+    def _describe(self, model: BaseModel) -> str:
+        """Return the message about what is searched in one model."""
+        owner = type(model).__name__
+        text = f"{owner}: {describe_use(model, self._resolved(model))}"
+        if self.tuner.space and self._space_of(model) is None:
+            text += f" | default space, because the space of the tuner has no entry for {owner}"
+        return text
 
     def check_strategy(self, models: Mapping[str, Sequence[BaseModel]], problems: Problems) -> None:
         """Verify options of the strategy that depend on the models present."""
@@ -314,9 +302,6 @@ class SharedTuner:
         if not resolved.dimensions:
             self._check_fixed(plain, resolved.fixed, settings, n_columns)
             return plain.set_params(**resolved.fixed)
-        if given is not None:
-            # Written explicitly, so that the warning about them is issued once and not per source.
-            given = {**given, **unit_dependent_values(plain, given)}
         if model.exhaustive_search_only:
             given = self._possible_space(plain, given, resolved, settings, n_columns)
             search: Any = GridSearch(one_standard_error=self._one_standard_error)
@@ -324,7 +309,7 @@ class SharedTuner:
             search = GridSearch()
         else:
             search = None if self.tuner.search is None else clone(self.tuner.search)
-        return Tuner(
+        return _SilentTuner(
             plain,
             search=search,
             space=given,
@@ -345,27 +330,39 @@ class SharedTuner:
         except (ValueError, TypeError):
             return True  # The mistake in the space is reported by the verification of the model.
 
-    def limits(
-        self,
-        candidates: Mapping[str, Sequence[BaseModel]],
-        widths: Mapping[str, int],
-        settings: Settings,
-    ) -> list[str]:
-        """Report the sources that are too small for the interval given by the user."""
-        reduced: dict[str, list[str]] = {}
-        for source, models in candidates.items():
-            for model in models:
-                if not (model.exhaustive_search_only and self._space_of(model)):
-                    continue
-                possible = model._space_limits(settings.smallest_fold, widths[source])
-                for name, dimension in self._resolved(model).dimensions.items():
-                    limit = possible.get(name)
-                    if limit is not None and max(dimension.to_list()) > limit:
-                        reduced.setdefault(name, []).append(f"{limit} for {source}")
-        return [
-            f"{name} is limited by the size of the data to {', '.join(dict.fromkeys(limits))}"
-            for name, limits in reduced.items()
-        ]
+    def limits(self, entries: Iterable[Entry], settings: Settings) -> tuple[list[str], list[str]]:
+        """Explain which matrices are too small for what is searched.
+
+        There are two cases: intervals of latent variables that exceed the size of the data, and values
+        that are all equivalent when there are few columns. The first list contains the messages, about
+        the default intervals; the second one, the warnings, about those written by the user.
+        """
+        reduced: dict[tuple[str, str, bool], dict[int, list[str]]] = {}
+        equivalent: dict[tuple[str, str, Any, bool], dict[int, list[str]]] = {}
+        enumerated = isinstance(self.tuner.search, GridSearch)
+        for label, model, n_columns in entries:
+            if not self.is_searched(model):
+                continue
+            owner, given, resolved = type(model).__name__, self._space_of(model), self._resolved(model)
+            possible = model._space_limits(settings.smallest_fold, n_columns)
+            for name, limit in possible.items():
+                dimension = resolved.dimensions.get(name)
+                if dimension is not None and max(dimension.to_list()) > limit:
+                    key = (owner, name, is_written(model, given, name))
+                    reduced.setdefault(key, {}).setdefault(limit, []).append(label)
+            for name, effect in single_effects(model, resolved, n_columns, enumerated).items():
+                found = (owner, name, effect, is_written(model, given, name))
+                equivalent.setdefault(found, {}).setdefault(n_columns, []).append(label)
+        messages: list[str] = []
+        warnings: list[str] = []
+        for (owner, name, written), limits in reduced.items():
+            listed = "; ".join(f"{limit} for {shortened(labels)}" for limit, labels in limits.items())
+            text = f"{owner}: {name} is limited by the size of the data to {listed}"
+            (warnings if written else messages).append(text)
+        for (owner, name, effect, written), columns in equivalent.items():
+            text = explain_equivalent_values(owner, name, effect, columns, written)
+            (warnings if written else messages).append(text)
+        return messages, warnings
 
     def smallest_value(self, model: BaseModel, settings: Settings, n_columns: int) -> int:
         """Return the smallest number of latent variables that a model may have.

@@ -73,7 +73,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 from sklearn.base import BaseEstimator, MetaEstimatorMixin, clone
@@ -82,6 +82,14 @@ from sklearn.utils.metaestimators import available_if
 from sklearn.utils.validation import check_is_fitted
 
 from ._logging import Reporter, format_params
+from ._notices import (
+    WHERE,
+    explain_equivalent_values,
+    explain_reduced_search,
+    explain_tuned_model,
+    is_written,
+    single_effects,
+)
 from ._validation import check_X_y
 from .models.base import BaseModel
 from .preprocessing import PreprocessingChain
@@ -101,8 +109,6 @@ from .spaces import (
     describe_use,
     probe_values,
     resolve_space,
-    unit_dependent_values,
-    unit_warning,
 )
 from .tasks import get_task_profile, make_folds, resolve_seed
 
@@ -200,8 +206,10 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
     -----
     Ctrl+C always interrupts the search. No partial result is kept.
 
-    A warning is issued when ``C`` or ``epsilon`` keep the default value of the library because ``space``
-    does not mention them, since suitable values depend on the unit of ``y``.
+    A warning is issued whenever something that was written is not used: a value of the model replaced by
+    the space, a hyperparameter without effect, an interval reduced by the size of the data or an
+    option of the search that does not apply. Another one is issued when ``C`` or ``epsilon`` keep the
+    default value of the library, since suitable values depend on the unit of ``y``.
 
     Warnings repeated by many candidates, such as those about convergence, are merged into a single
     one with the number of occurrences.
@@ -225,6 +233,10 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
     >>> len(tuner.search_history_)
     5
     """
+
+    # Whether the tuner explains what it does with the values of the user. The data fusion classes give
+    # the explanations themselves, once for all models.
+    _explains: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -271,7 +283,7 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         ``verify`` receives the preprocessing steps fitted to the calibration data. It allows the
         caller to examine other data, such as a test set, before the first fit.
         """
-        reporter = Reporter(self.verbose, type(self).__name__)
+        reporter = Reporter(self.verbose, Tuner.__name__)
         # The context below restores the global generators. A seed drawn within it would be the same
         # in all executions.
         drawn = resolve_seed(None) if self.random_state is None else self.random_state
@@ -322,8 +334,6 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         space = self._apply_limits(space, limits, reporter)
         use = describe_use(model, space)
         reporter.info(use[0].upper() + use[1:])
-        if by_default := unit_dependent_values(model, self.space):
-            reporter.warn(unit_warning(owner, by_default))
         problem = SearchProblem(
             model=model.set_params(**space.fixed),
             X=features,
@@ -338,7 +348,25 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         strategy = self._choose_strategy(problem)
         strategy.validate(problem)
         _check_values(problem, strategy)
+        if self._explains:
+            self._explain(space, strategy, processed.shape[1], reporter)
         return _Preparation(problem, strategy, chain, self._factors_in_use(factors, problem))
+
+    def _explain(
+        self, space: ResolvedSpace, strategy: SearchStrategy, n_features: int, reporter: Reporter
+    ) -> None:
+        """Warn about everything that is not going to be used as the user wrote it."""
+        model = self.model
+        for text in explain_tuned_model(model, self.space, space):
+            reporter.warn(text.replace(WHERE, ""))
+        for text in explain_reduced_search(self.search, model, space):
+            reporter.warn(text)
+        effects = single_effects(model, space, n_features, isinstance(strategy, GridSearch))
+        for name, effect in effects.items():
+            written = is_written(model, self.space, name)
+            owner = type(model).__name__
+            text = explain_equivalent_values(owner, name, effect, {n_features: []}, written)
+            (reporter.warn if written else reporter.info)(text)
 
     def _execute(self, preparation: _Preparation, X: Any, y: Any) -> None:
         """Run the search, fit the winner and store the outcome."""
@@ -517,7 +545,9 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
             )
             if not allowed:
                 raise ValueError(f"No value of {name} is possible: its maximum is {limit} here.")
-            if name in (self.space or {}):
+            if not self._explains:
+                pass  # The fusion has already explained it.
+            elif is_written(self.model, self.space, name):
                 reporter.warn(message)
             else:
                 reporter.info(message)

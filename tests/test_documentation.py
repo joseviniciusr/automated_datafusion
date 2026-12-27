@@ -11,6 +11,7 @@ import re
 import warnings
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import auto_datafusion
@@ -233,6 +234,21 @@ def test_effect_of_none_and_false_is_the_documented_one(argument, value):
             fusion(**arguments).run(data.X, data.y)
     else:
         assert fusion(**arguments).run(data.X, data.y).best_combination == tuple(data.X)
+
+
+def test_number_of_variables_per_split_of_the_page():
+    """The table of ``max_features`` in the page about models is that of the trees of scikit-learn."""
+    text = (ROOT / "docs" / "models.md").read_text(encoding="utf-8")
+    header, _, *rows = [
+        [cell.strip(" `") for cell in line.strip("|").split("|")]
+        for line in text.split("With few variables, different fractions")[1].split("\n\n")[1].splitlines()
+    ]
+    assert len(rows) == 4
+    for variables, *numbers in rows:
+        X = np.random.RandomState(0).normal(size=(20, int(variables)))
+        for fraction, number in zip(header[1:], numbers, strict=True):
+            model = auto_datafusion.RFRegressor(1, max_features=float(fraction)).fit(X, X[:, 0])
+            assert model.estimator_.estimators_[0].max_features_ == int(number)
 
 
 def _tool():
