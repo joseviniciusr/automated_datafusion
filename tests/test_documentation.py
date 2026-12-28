@@ -24,6 +24,11 @@ MODULES = [PACKAGE] + [
     info.name for info in pkgutil.walk_packages(auto_datafusion.__path__, PACKAGE + ".")
 ]
 PAGES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
+REPOSITORY = "https://github.com/joseviniciusr/automated_datafusion"
+FILES_OF_THE_REPOSITORY = (  # Addresses of a formatted page and of the content of a file.
+    f"{REPOSITORY}/blob/main/",
+    "https://raw.githubusercontent.com/joseviniciusr/automated_datafusion/main/",
+)
 
 
 def _public_objects():
@@ -164,12 +169,34 @@ def test_examples_of_the_pages(page, tmp_path, monkeypatch, capsys):
             exec(compile(block, str(page), "exec"), namespace)
 
 
+def _links(page):
+    """Return the targets of the links and images of a page, in Markdown and in HTML."""
+    text = page.read_text(encoding="utf-8")
+    return re.findall(r"\]\(([^)]+)\)", text) + re.findall(r'\b(?:src|href)="([^"]+)"', text)
+
+
+def _local(page, target):
+    """Return the file and the section to which a link refers, or None for another site."""
+    address, _, section = target.partition("#")
+    for prefix in FILES_OF_THE_REPOSITORY:
+        if address.startswith(prefix):
+            return ROOT / address.removeprefix(prefix), section
+    if address.startswith(("http://", "https://", "mailto:")):
+        return None
+    return page.parent / address if address else page, section
+
+
+def _exists(path):
+    """Tell whether a file exists with the same capital letters, which GitHub requires and Windows does not."""
+    written = Path(os.path.normpath(path)).relative_to(ROOT)
+    return path.exists() and path.resolve().relative_to(ROOT.resolve()).as_posix() == written.as_posix()
+
+
 @pytest.mark.parametrize("page", PAGES, ids=lambda p: p.stem)
 def test_links_between_pages(page):
-    text = page.read_text(encoding="utf-8")
-    for target in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text):
-        if not target.startswith(("http://", "https://", "mailto:")):
-            assert (page.parent / target).exists(), target
+    for target in _links(page):
+        if found := _local(page, target):
+            assert _exists(found[0]), target
 
 
 def _headings(page):
@@ -181,9 +208,31 @@ def _headings(page):
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda p: p.stem)
 def test_links_to_sections(page):
-    text = page.read_text(encoding="utf-8")
-    for file, anchor in re.findall(r"\]\(([\w./]*)#([^)]+)\)", text):
-        assert anchor in _headings(page.parent / file if file else page), f"{file}#{anchor}"
+    for target in _links(page):
+        file, section = _local(page, target) or (None, "")
+        if section:
+            assert section in _headings(file), target
+
+
+def test_links_of_the_readme_are_absolute():
+    """PyPI shows the text of the README without the other files, so that relative links would not work."""
+    assert [target for target in _links(PAGES[0]) if not target.startswith("https://")] == []
+
+
+def test_links_to_the_repository_use_the_main_branch():
+    """An address with a mistake would be taken for another site and would not be verified."""
+    addresses = [target for target in _links(PAGES[0]) if "github" in target.lower()]
+    assert addresses
+    assert [target for target in addresses if target.startswith("https://") and not _local(PAGES[0], target)] == []
+
+
+def test_addresses_of_the_project_file():
+    """PyPI shows these addresses beside the README."""
+    urls = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["urls"]
+    assert urls.pop("Repository") == REPOSITORY
+    assert set(urls) == {"Documentation", "Changelog"}
+    for address in urls.values():
+        assert address.startswith(FILES_OF_THE_REPOSITORY[0]) and _exists(_local(PAGES[0], address)[0]), address
 
 
 def test_all_pages_are_listed_in_the_index():

@@ -47,7 +47,7 @@ pip install -r requirements.txt     # exact versions used during development
 pip install --no-deps -e .
 ```
 
-The package accepts `scikit-learn>=1.9,<1.10` ([why the range is short](docs/models.md#version-of-scikit-learn)).
+The package accepts `scikit-learn>=1.9,<1.10` ([why the range is short](https://github.com/joseviniciusr/automated_datafusion/blob/main/docs/models.md#version-of-scikit-learn)).
 
 ## Example: data fusion
 
@@ -116,12 +116,12 @@ print(report)
 
 | Page | Content |
 |---|---|
-| [Getting started](docs/getting_started.md) | the complete workflow in a few minutes |
-| [Concepts](docs/concepts.md) | sets, cross-validation, data leakage |
-| [Data fusion](docs/fusion.md) | levels, all arguments, optimization, results, interpretation |
-| [Low](docs/low_level_fusion.md), [mid](docs/mid_level_fusion.md) and [high](docs/high_level_fusion.md) level | how each level works, with numerical examples |
-| [All guides](docs/index.md) | preprocessing, models, tuning, results, synthetic data, architecture |
-| [Changelog](CHANGELOG.md) | changes of each version |
+| [Getting started](https://github.com/joseviniciusr/automated_datafusion/blob/main/docs/getting_started.md) | the complete workflow in a few minutes |
+| [Concepts](https://github.com/joseviniciusr/automated_datafusion/blob/main/docs/concepts.md) | sets, cross-validation, data leakage |
+| [Data fusion](https://github.com/joseviniciusr/automated_datafusion/blob/main/docs/fusion.md) | levels, all arguments, optimization, results, interpretation |
+| [Low](https://github.com/joseviniciusr/automated_datafusion/blob/main/docs/low_level_fusion.md), [mid](https://github.com/joseviniciusr/automated_datafusion/blob/main/docs/mid_level_fusion.md) and [high](https://github.com/joseviniciusr/automated_datafusion/blob/main/docs/high_level_fusion.md) level | how each level works, with numerical examples |
+| [All guides](https://github.com/joseviniciusr/automated_datafusion/blob/main/docs/index.md) | preprocessing, models, tuning, results, synthetic data, architecture |
+| [Changelog](https://github.com/joseviniciusr/automated_datafusion/blob/main/CHANGELOG.md) | changes of each version |
 
 Every class and function also has detailed documentation, available through `help()`.
 

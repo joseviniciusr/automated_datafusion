@@ -25,6 +25,11 @@ dependencies = [
     "joblib>=1.4",
 ]
 
+[project.urls]
+Repository = "https://github.com/joseviniciusr/automated_datafusion"
+Documentation = "https://github.com/joseviniciusr/automated_datafusion/blob/main/docs/index.md"
+Changelog = "https://github.com/joseviniciusr/automated_datafusion/blob/main/CHANGELOG.md"
+
 [project.optional-dependencies]
 dev = ["pytest>=9", "kennard-stone>=4"]
 
