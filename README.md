@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/joseviniciusr/automated_datafusion/main/docs/autodatafusion-logo-principal-1200px.png" alt="AutoDataFusion" width="600">
+  <img src="https://raw.githubusercontent.com/joseviniciusr/automated_datafusion/main/docs/autodatafusion-logo-principal-1200px.png" alt="AutoDataFusion" width="900">
 </p>
 
-# auto-data-fusion
+# Machine learning data fusion made easy
 
 Python library to build, optimize and evaluate machine learning models for spectra and other
 multivariate measurements, and to automate their **data fusion**.
@@ -13,12 +13,15 @@ multivariate measurements, and to automate their **data fusion**.
 ## What it offers
 
 - **Data fusion:** all combinations of sources at three levels, compared with each source alone.
-- **Models:** partial least squares (PLS), support vector machine (SVM), random forest (RF) and multiple linear regression
-  (MLR).
+- **Models:** any regressor with the conventions of scikit-learn. Partial least squares (PLS), support vector machine (SVM) and
+  random forest (RF) have default intervals of optimization and are the most tested ones. Multiple linear regression (MLR)
+  combines the sources by default.
 - **Preprocessing:** mean centering, autoscaling, Pareto, Poisson, min-max and Frobenius scaling, MSC and SNV, learned from
   calibration samples only and propagated to new data.
 - **Hyperparameter optimization:** random, exhaustive and genetic search, all based on the cross-validation error (RMSECV or
   MAECV).
+- **Explicit pipelines:** the preprocessing steps are listed in the order of execution before the training, with notes about those
+  that have no effect.
 - **Standardized results:** calibration, cross-validation and test metrics of every model in a single object.
 - **Verification first:** mistakes in arguments and data are reported before any model is trained.
 - **Synthetic data:** several sources with known ground truth, to test methods and to learn.
@@ -71,16 +74,18 @@ With the default settings, the number of latent variables of each PLS is selecte
 from predictions of samples that the individual models have not seen, and the best combination is the one with the smallest
 RMSECV. The test set is used only for external validation. `LowLevelFusion` and `MidLevelFusion` are used in the same way.
 
-The models and their optimization can be chosen freely:
+The models and their optimization can be chosen freely. `Regressor` joins a model to its own preprocessing:
 
 ```python
-from auto_datafusion import AutoScaler, PLSRegressor, RandomSearch, SVMRegressor, Tuner
+from auto_datafusion import AutoScaler, RandomSearch, Regressor, Tuner
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.svm import SVR
 
 fusion = HighLevelFusion(
-    source_models=[PLSRegressor(), SVMRegressor(preprocessing=AutoScaler())],   # the best of each source is used
+    source_models=[PLSRegression(scale=False), Regressor(SVR(), AutoScaler())],   # the best of each source is used
     tuner=Tuner(
-        search=RandomSearch(10),                                                # how to optimize all models
-        space={"SVMRegressor": {**SVMRegressor.default_space(), "kernel": "rbf"}},      # what to optimize
+        search=RandomSearch(10),                                                  # how to optimize all models
+        space={"SVR": {**Regressor(SVR()).default_space(), "kernel": "rbf"}},     # what to optimize
     ),
     random_state=42,
     verbose=0,
@@ -105,7 +110,7 @@ tables.to_csv("results")         # ranking.csv, one row per model, and predictio
 from auto_datafusion import MeanCenter, SNV, fit_report
 
 # The preprocessing steps are executed in the order of the list: first SNV, then MeanCenter.
-model = PLSRegressor(preprocessing=[SNV(), MeanCenter()])
+model = Regressor(PLSRegression(scale=False), [SNV(), MeanCenter()])
 tuner = Tuner(model, random_state=42)
 
 report = fit_report(tuner, X_cal["source_2"], y_cal, X_test["source_2"], y_test)

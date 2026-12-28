@@ -54,9 +54,10 @@ X_cal, X_test, y_cal, y_test = train_test_split(X, y, test_size=0.25, random_sta
 ## 3. A model without optimization
 
 ```python
-from auto_datafusion import PLSRegressor, PoissonScaler
+from auto_datafusion import PoissonScaler, Regressor
+from sklearn.cross_decomposition import PLSRegression
 
-model = PLSRegressor(n_components=3, preprocessing=PoissonScaler())
+model = Regressor(PLSRegression(n_components=3, scale=False), PoissonScaler())
 model.fit(X_cal, y_cal)
 
 predictions = model.predict(X_test)
@@ -64,16 +65,20 @@ metrics = model.evaluate(X_test, y_test)
 print(metrics.RMSE, metrics.R2)
 ```
 
-Preprocessing belongs to the model: its parameters are learned in `fit` and reused in `predict`. Provide
-the original data in both.
+`Regressor` joins a model of scikit-learn to its preprocessing, whose parameters are learned in `fit` and reused in `predict`. Provide
+the original data in both. Without preprocessing, the model itself is enough, e.g. `Tuner(SVR())`.
+
+`scale=False` is written because `PLSRegression()` autoscales the variables by default, which would cancel the Poisson scaling
+([details](models.md#plsregression-autoscales-the-variables)).
 
 ## 4. A model with optimized hyperparameters
 
 ```python
-from auto_datafusion import AutoScaler, RandomSearch, SVMRegressor, Tuner
+from auto_datafusion import AutoScaler, RandomSearch, Regressor, Tuner
+from sklearn.svm import SVR
 
 tuner = Tuner(
-    SVMRegressor(preprocessing=AutoScaler()),
+    Regressor(SVR(), AutoScaler()),
     search=RandomSearch(n_iter=20),
     random_state=0,
 )
@@ -86,8 +91,8 @@ print(tuner.best_score_)              # RMSECV of the selected model
 The tuner reports its progress:
 
 ```text
-[Tuner] SVMRegressor | regression | 90 samples x 700 features
-[Tuner] Preprocessing: AutoScaler
+[Tuner] SVR | regression | 90 samples x 700 features
+[Tuner] Preprocessing: AutoScaler() -> SVR
 [Tuner] Optimized: kernel, C, epsilon, gamma
 [Tuner] RandomSearch: 20 candidates x 5 folds = 100 fits | criterion: rmsecv
 [Tuner]   10/20  best RMSECV ...  elapsed ...
@@ -148,5 +153,6 @@ If `y` is a named Series, such as `pd.Series(values, name="clay")`, all rows sta
 
 - Read about the [three levels of data fusion](fusion.md).
 - Choose [preprocessing steps and their order](preprocessing.md).
+- Use [other models](models.md#other-models), such as those of scikit-learn, XGBoost or LightGBM.
 - Define your own [search space](tuning.md).
 - Try the [genetic search](genetic_search.md).

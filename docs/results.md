@@ -4,12 +4,13 @@
 
 ```python
 import pandas as pd
-from auto_datafusion import PLSRegressor, SNV, Tuner, fit_report, load_recipe
+from auto_datafusion import Regressor, SNV, Tuner, fit_report, load_recipe
+from sklearn.cross_decomposition import PLSRegression
 
 data = load_recipe("reference_linear")
 X, y = data.X["source_2"], pd.Series(data.y, name="clay")         # the name identifies the target
 
-tuner = Tuner(PLSRegressor(preprocessing=SNV()), random_state=0, verbose=0)
+tuner = Tuner(Regressor(PLSRegression(scale=False), SNV()), random_state=0, verbose=0)
 result = fit_report(tuner, X[:90], y[:90], X[90:], y[90:], source="nir")
 print(result)                                                     # model, source, target, steps and metrics
 ```
@@ -61,8 +62,9 @@ test_rows = result.predictions.query("set == 'pred'")
 
 - **Without a test set:** omit `X_test` and `y_test`; the row `pred` does not appear.
 - **Unknown samples:** give only `X_test`; predictions are provided, without metrics.
-- **Models without tuning:** `cv` and `random_state` are arguments of `fit_report`. With a tuner, they are
+- **Models without tuning:** `cv`, `random_state` and `verbose` are arguments of `fit_report`. With a tuner, they are
   defined in the tuner.
+- **Silence:** `fit_report` lists the [preprocessing steps](preprocessing.md#messages-about-the-steps); `verbose=0` hides the list.
 - **JSON:** `result.to_dict()` contains everything except the model, in basic Python types.
 
 ## Results of a data fusion

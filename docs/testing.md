@@ -14,7 +14,9 @@ Tests use synthetic data only.
 | `test_validation.py` | inputs accepted and refused, with useful messages |
 | `test_preprocessing.py` | correct expressions, propagation to new data, order of the steps |
 | `test_metrics.py` | values computed by hand and by independent libraries |
-| `test_models.py` | every parameter exists as in scikit-learn and gives the same predictions; interpretation tools, official checks of scikit-learn |
+| `test_models.py` | every parameter of the main models gives the predictions of scikit-learn; interpretation tools, official checks of scikit-learn |
+| `test_any_model.py` | all suitable regressors of scikit-learn, and minimal ones, in the individual pipeline and in the fusions; models without a default space, names in `space`, profiles |
+| `test_steps.py` | the list of preprocessing steps equals what is executed; notes and warnings; the list never changes a result |
 | `test_spaces.py` | notation, types, numbers and fractions, default intervals, what is optimized and what is fixed |
 | `test_search.py` | agreement with scikit-learn, criterion, reproducibility, genetic algorithm |
 | `test_tuning.py` | absence of leakage, independence of units, hyperparameters outside the default space, treatment of PLS |

@@ -8,8 +8,12 @@ src/auto_datafusion/
   metrics.py          figures of merit
   tasks.py            rules of each type of problem: folds, criteria, metrics
   spaces.py           notation and conversion of search spaces
-  models/             BaseModel, PLSRegressor, SVMRegressor, RFRegressor, MLRRegressor
+  models/
+    base.py           Regressor: a model of any library and its preprocessing
+    profiles.py       Profile, PROFILES: what the package knows about the main models
+  interpretation.py   vip_scores, explained_variance: exclusive to PLS
   search.py           RandomSearch, GridSearch, GeneticSearch
+  _steps.py           list of the preprocessing steps, with its notes and warnings
   _notices.py         explanations of values that are not used as they were written
   tuning.py           Tuner
   results.py          fit_report, ModelResult
@@ -40,8 +44,8 @@ _validation, _logging
 preprocessing, metrics, datasets
 tasks, spaces
 models
-search
-_notices
+interpretation, search
+_steps, _notices
 tuning
 results
 fusion
@@ -54,13 +58,15 @@ Only `export` depends on `fusion`, so the individual models can be used and test
 
 | Component | Decides | Does not know |
 |---|---|---|
-| Model | estimator, default space | how hyperparameters are searched |
+| `Regressor` | order of the steps, training, prediction and verification of the model | what is specific to a model, and how hyperparameters are searched |
+| `Profile` | default space and particularities of one class of model | everything else |
 | Strategy | which candidates are evaluated | the test set and the final fit |
 | `Tuner` | sequence of the stages | details of each model or strategy |
 | `TaskProfile` | folds, criteria and metrics of the task | which model is used |
 | `BaseFusion` | combinations, folds, order of the stages, failures | how each level describes a source |
 | `SourceStage` | what each source delivers in each fold | the final model |
 | `_notices` | which values were ignored, replaced or left at the default, and the text of the warning | where the model is; the fusion adds the argument |
+| `_steps` | what is said about the preprocessing steps | what is executed: it only describes |
 | `gather_results` | how rows are identified and written | how anything was calculated |
 
 ## How a fusion is executed
@@ -80,35 +86,41 @@ behavior instead of implementing its own cross-validation. The exception is the 
 model is trained with the table of held-out predictions.
 
 `FitMemory` avoids repeated calculations: a source that is needed by several combinations or candidates, with the same training
-samples, is fitted once. The entries are identified by the content of the data and exist only during `run`.
+samples, is fitted once. The entries are identified by the content of the data and of the model, and exist only during `run`. A model
+that contains a `lambda` cannot be identified, and is fitted again whenever it is needed.
+
+Models are converted only when they are used: `as_model` places `SVR()` within a `Regressor` during the execution, and never in the
+constructor, so that `clone` and `get_params` return what the user wrote.
 
 ## Extending the package
 
-**Another model.** Create a subclass of `BaseModel` that states:
+**Another model** needs no code. Any regressor with `fit`, `predict`, `get_params` and `set_params` is accepted
+([Models](models.md#other-models)).
 
-| Item | Content |
+**Another model with a default space.** Add a `Profile` to `PROFILES`, in `models/profiles.py`. All its fields are optional:
+
+| Field | Content |
 |---|---|
-| constructor | **every** parameter of the scikit-learn estimator, with the same names and defaults, and `preprocessing` |
-| `parameter_kinds` | type of each parameter, except the seed: `real`, `integer`, `number` (number or fraction) or `categorical` |
-| `main_parameters` | those that are always shown in the results |
-| `technical_parameters` | those that do not change the predictions, such as `n_jobs` |
-| `default_space` | what is optimized when `space` is omitted, and how many points of each interval `GridSearch` uses; it may be empty |
-| `_make_estimator` | the scikit-learn estimator, usually `Estimator(**self._estimator_parameters())` |
+| `space`, `n_iter` | what is optimized when `space` is omitted, how many points of each interval `GridSearch` uses, and how many candidates |
+| `main`, `technical` | hyperparameters that are always shown, and those that do not change the predictions, such as `n_jobs` |
+| `fixed` | values used only during a search, unless the user wrote another one |
+| `inactive` | function that names the values without effect in combination with others |
+| `limits`, `exhaustive` | largest value that the data allow; whether all values of a single integer are tried, as in PLS |
+| `rescales`, `needs_variation`, `fewer_variables` | properties that are verified before the training |
 
-The model may then be used at the three levels of fusion. If only one integer with few values should be searched, as in PLS, set
-`exhaustive_search_only = True` and put it in `default_space`: all its values are tried, and the other parameters accept a single value
-in `space`. The warnings about the values need no code: they follow the items above and, if they are
-defined, `_inactive_parameters` (values without effect in combination with others) and `_effective_value` (values that are equivalent in
-data with few variables). Export it, add it to the lists of models in `tests/test_models.py` and write its table in
-[Models](models.md#all-parameters).
+The messages, warnings and verifications need no code: they follow these fields. Elsewhere, a model is mentioned by its name only as a default
+of the fusions, in the weights of the high level (linear regression), in the abbreviations recognized in `space` and in `interpretation.py`
+(PLS). Then add the model to the lists of
+`tests/test_models.py` and write its table in [Models](models.md#all-parameters).
 
 ### Accepting a new version of scikit-learn
 
 1. Install the new version in a separate environment and run `pytest`.
-2. `test_constructors_contain_every_parameter_of_scikit_learn` lists each parameter that was added, removed or had its default changed.
-   `test_every_parameter_reaches_scikit_learn` compares the predictions with those of scikit-learn, one parameter at a time.
-3. Read the changelog of scikit-learn for the four estimators, since a parameter may keep its name and change its meaning.
-4. Update the constructor, `parameter_kinds`, the docstring and the table in [Models](models.md#all-parameters).
+2. `test_table_of_parameters_equals_the_code` lists each parameter that was added, removed or had its default changed.
+   `test_every_parameter_reaches_scikit_learn` compares the predictions with those of scikit-learn, one parameter at a time, and
+   `test_individual_model_equals_the_pipeline_of_scikit_learn` does the same with the other regressors.
+3. Read the changelog of scikit-learn for the four main models, since a parameter may keep its name and change its meaning.
+4. Update the tables in [Models](models.md#all-parameters) and, if necessary, `models/profiles.py`.
 5. If `tests/golden` changes, find out why before recording it again.
 6. Extend the range in `pyproject.toml` and in [Models](models.md#version-of-scikit-learn), and the version in `requirements.txt`.
 
@@ -122,8 +134,8 @@ return it in `get_task_profile` for classifiers. `Tuner` and `fit_report` need n
 identify the task from the model. The names `y_std` of the default spaces and the tolerance of the genetic
 search refer to numerical targets and will need an equivalent.
 
-**Another extractor of scores.** A model that implements `transform`, such as a principal component regression, may be given in
-the argument `extractor` of `MidLevelFusion` without any other change. A test does so with a small example.
+**Another extractor of scores.** A regressor that implements `transform` may be given in the argument `extractor` of `MidLevelFusion`
+without any other change ([example](mid_level_fusion.md#other-extractors)).
 
 **Another scaling of the fused matrix.** Create a transformer with `fit` and `transform`. If it must act on each source separately,
 as `FrobeniusScaler` does, define the class attribute `per_source = True`.

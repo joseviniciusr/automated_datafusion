@@ -10,8 +10,12 @@ First version of the package. It covers regression with individual models and wi
   and `compare_levels`.
 - `gather_results`, which joins results of several levels, targets and individual models, identifies each row and writes
   `ranking.csv` and `predictions.csv`.
-- Models `PLSRegressor`, `SVMRegressor`, `RFRegressor` and `MLRRegressor`, usable with or without optimization. They accept every
-  parameter of the corresponding scikit-learn estimator, in the constructor and in the search space.
+- `Regressor`, which joins any regressor with the conventions of scikit-learn to its preprocessing, with or without optimization and at
+  the three levels of fusion. Models without preprocessing are accepted directly, e.g. `Tuner(SVR())`.
+- Default search spaces for PLS, SVM and random forest. `Profile` and `PROFILES` allow the same for other models.
+- `vip_scores` and `explained_variance`, for PLS.
+- List of the preprocessing steps before every training, in the order of execution and with the argument in which each one was written.
+  Notes identify steps that have no effect, are undone or are repeated.
 - `Tuner`, with the strategies `RandomSearch`, `GridSearch` (default grid for all models) and `GeneticSearch`.
 - One rule for what is optimized: the tuner decides whether, and `space` decides what. Values that are not optimized come from
   the model.

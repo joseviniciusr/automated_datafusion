@@ -83,11 +83,12 @@ the division into calibration and test sets and in the folds, which are then def
 import numpy as np
 from sklearn.model_selection import PredefinedSplit
 
-from auto_datafusion import PLSRegressor, Tuner
+from auto_datafusion import Tuner
+from sklearn.cross_decomposition import PLSRegression
 
 sample = np.repeat(np.arange(40), 3)      # number of the sample of each row: 0, 0, 0, 1, 1, 1, ...
 folds = PredefinedSplit(sample % 5)       # number of the fold of each row, the same for all rows of a sample
-tuner = Tuner(PLSRegressor(), cv=folds)
+tuner = Tuner(PLSRegression(scale=False), cv=folds)
 ```
 
 `fit_report` and the data fusion classes accept the same object in their argument `cv`.

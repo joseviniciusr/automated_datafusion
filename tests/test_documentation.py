@@ -15,8 +15,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 import sklearn
+from sklearn.ensemble import RandomForestRegressor
 
 import auto_datafusion
+from auto_datafusion.models.profiles import PROFILES
 
 ROOT = Path(__file__).parents[1]
 PACKAGE = auto_datafusion.__name__
@@ -93,7 +95,7 @@ def test_docstrings_match_the_signatures(name):
         signature = [] if item.__init__ is object.__init__ else inspect.signature(item).parameters
     else:
         signature = inspect.signature(item).parameters
-    if name.endswith((".BaseModel", ".SearchStrategy", ".BaseFusion", ".SavedResult")):
+    if name.endswith((".SearchStrategy", ".BaseFusion", ".SavedResult")):
         signature = []  # Abstract classes without a constructor of their own.
     expected = [parameter for parameter in signature if parameter not in ("self", "cls")]
     assert _documented_names(_section(docstring, "Parameters")) == expected
@@ -287,7 +289,7 @@ def test_effect_of_none_and_false_is_the_documented_one(argument, value):
         assert fusion(**arguments).run(data.X, data.y).best_combination == tuple(data.X)
 
 
-MODEL_NAMES = ["PLSRegressor", "SVMRegressor", "RFRegressor", "MLRRegressor"]
+MODEL_NAMES = ["PLSRegression", "SVR", "RandomForestRegressor", "LinearRegression"]
 
 
 def _use(model, name):
@@ -310,8 +312,9 @@ def test_table_of_parameters_equals_the_code(owner):
         for line in section.split("\n### ")[0].splitlines()
         if line.startswith("| `")
     ]
-    model = getattr(auto_datafusion, owner)()
-    signature = inspect.signature(type(model)).parameters
+    kind = next(kind for kind in PROFILES if kind.__name__ == owner)
+    model = auto_datafusion.Regressor(kind())
+    signature = inspect.signature(kind).parameters
     types = {"categorical": "options"}
     expected = [
         [
@@ -341,20 +344,6 @@ def test_versions_of_scikit_learn_stated_in_the_pages():
         assert low <= tuple(map(int, version.split(".")[:2])) < high
 
 
-def test_differences_from_scikit_learn_are_the_documented_ones():
-    text = (ROOT / "docs" / "models.md").read_text(encoding="utf-8")
-    rows = re.findall(r"^\| `(\w+)` of `(\w+)` \| `([^`]+)`.*? \| `([^`]+)` \|", text, flags=re.MULTILINE)
-    documented = {(owner, name): (theirs, ours) for name, owner, theirs, ours in rows}
-    found = {}
-    for owner in MODEL_NAMES:
-        kind = getattr(auto_datafusion, owner)
-        original = inspect.signature(type(kind()._make_estimator())).parameters
-        for name, parameter in inspect.signature(kind).parameters.items():
-            if name != "preprocessing" and parameter.default != original[name].default:
-                found[owner, name] = (repr(original[name].default), repr(parameter.default))
-    assert documented == found
-
-
 def test_number_of_variables_per_split_of_the_page():
     """The table of ``max_features`` in the page about models is that of the trees of scikit-learn."""
     text = (ROOT / "docs" / "models.md").read_text(encoding="utf-8")
@@ -366,7 +355,8 @@ def test_number_of_variables_per_split_of_the_page():
     for variables, *numbers in rows:
         X = np.random.RandomState(0).normal(size=(20, int(variables)))
         for fraction, number in zip(header[1:], numbers, strict=True):
-            model = auto_datafusion.RFRegressor(1, max_features=float(fraction)).fit(X, X[:, 0])
+            forest = RandomForestRegressor(1, max_features=float(fraction))
+            model = auto_datafusion.Regressor(forest).fit(X, X[:, 0])
             assert model.estimator_.estimators_[0].max_features_ == int(number)
 
 
@@ -399,6 +389,8 @@ QUICK_TABLES = [
     "messages",
     "summary",
     "mistakes",
+    "steps",
+    "repeated_steps",
     "oof_table",
     "oof_weights",
     "oof_new_sample",

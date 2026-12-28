@@ -3,6 +3,33 @@
 Each entry states a choice, its reason and, when available, the evidence. Unless stated otherwise,
 measurements were made with synthetic data during the development of version 0.1.
 
+## Models
+
+**One class for all models.** The package automates data fusion, and is not a library of models. `Regressor` adds the preprocessing to any
+model with the conventions of scikit-learn. Previously, each model needed a class of its own, which repeated the parameters of scikit-learn and
+prevented the use of any other model.
+
+**What is specific to a model is a table of data, and not a class.** Default intervals and the few particularities of PLS, SVM, random forest
+and linear regression are in [profiles](models.md#profile-of-a-model). All rules are written for any model, and are more precise if there is a
+profile.
+
+**The default values are those of the library that provides the model.** `SVR()` thus means the same here and in scikit-learn, and the
+documentation of scikit-learn is valid. The consequence is that `PLSRegression()` autoscales the variables. The default models of the
+fusions use `scale=False`, because scaling is a decision about preprocessing and should be visible in it. For the same reason, `scale` is not
+optimized, and a warning is issued if it cancels a scaling chosen by the user.
+
+**Only a search limits the iterations of the SVM.** scikit-learn sets no limit, and one unfavorable candidate among 60 may occupy the
+computer for hours. In a single fit, chosen by the user, there is no reason to change the model. A limit written by the user always
+prevails.
+
+**A model without default intervals is not optimized in a fusion, and is an error in a tuner.** Intervals guessed from default values would be
+arbitrary. In a fusion, the other models can still be optimized. A tuner with a single model would have nothing to do.
+
+**An unknown name in `space` is an error only if it is almost certainly a mistake.** The same tuner may serve fusions with different models, so
+that an entry without use is legitimate and causes a warning. A mistyped name would silently turn off what the user requested. A name is
+considered mistyped if it is a common abbreviation, the beginning of the name of a model of the fusion, or at least 80 % similar to it. Among the
+2 970 pairs of regressors of scikit-learn, 33 would be refused by mistake, all with almost equal names, such as `Ridge` and `RidgeCV`.
+
 ## Preprocessing
 
 **Preprocessing is part of the model and is learned again in each fold.** Otherwise, held-out samples influence
@@ -14,6 +41,14 @@ a mistake. With centering before Poisson scaling, 44.5 % of the values became un
 
 **Problems of order are detected from the data**, not from the names of the steps, so that external transformers
 and data centered by the user are covered.
+
+**The steps are listed before the training, by moment and with their origin.** In a fusion, they may come from three arguments. The steps of the
+fusion and those of a model add up, which is useful (smoothing for all, scaling only for the SVM) and also the origin of steps executed twice
+by accident. Nothing is removed automatically: the same step twice may be intentional, and removing it would hide what was requested.
+
+**Notes about the steps are obtained by applying them to the data.** A list of names would not cover external transformers, and the effect of a
+step depends on those that follow it. A note never prevents the execution. A warning is reserved for what the user could hardly notice: the
+same step written in two arguments, and a scaling canceled by a default step or by the model.
 
 **The three scaling methods divide first and then subtract the mean of the scaled variable.** A single calculation
 serves autoscaling, Pareto and Poisson scaling. Centering first would give the same values, as the mean of `x / d`
@@ -46,17 +81,17 @@ issues a warning, not an error, so that one strategy can be given to several mod
 warning is issued when something written by the user is ignored, replaced or reduced, or when nobody chose a value that matters.
 What the package decides by default is a message, which `verbose=0` hides. Warnings are not hidden, because results would otherwise be
 attributed to settings that were not used. Each one states the cause and the solution, and is issued once per execution. The rules
-follow what each model declares, not the name of its class, and hence apply to models added later.
+follow what is known about each model, not the name of its class, and hence apply to any model.
 
 **A value equal to the default is treated as if it had not been written.** Python does not tell whether an argument was given. The
 alternative, a special value for "not given", would hide the actual defaults from the signatures and would not follow the conventions
-of scikit-learn. The consequence is that `PLSRegressor(2)` without a tuner causes the same warning as `PLSRegressor()`, which states
-that it may be disregarded.
+of scikit-learn. The consequence is that `PLSRegression(2)` without a tuner causes the same warning as `PLSRegression()`, which
+states that it may be disregarded.
 
 **From 1 to 10 latent variables by default.** More than 10 were selected in only 2 of 72 synthetic datasets. The interval may be
 extended in `space`.
 
-**Every model has a default grid.** An exhaustive search without a default would force the user to know good values
+**The main models have a default grid.** An exhaustive search without a default would force the user to know good values
 beforehand. For SVM, the grid of 60 candidates gave the same error as the random search (0.869 and 0.868 of the standard
 deviation of `y`, 12 datasets). A wider grid with 90 candidates (0.875) and a smaller one with 24 (0.881) were not better.
 The values are discussed in [Tuning](tuning.md#default-grid).
@@ -74,12 +109,8 @@ hyperparameters of the forest and with three of the SVM, plus two kernels. In 15
 divided by the standard deviation of `y` was 0.748 with the larger space and 0.749 with the default one for the forest, and
 0.729 and 0.690 for the SVM. No gain was detected.
 
-**All parameters are written in the constructors.** A generic argument would be shorter, but the signature, the documentation and the
-verification of names would not show what exists. The cost is that the list must follow scikit-learn. A test compares both, and the
-accepted range of versions is short ([Models](models.md#version-of-scikit-learn)).
-
-**`scale=False` in PLS, unlike scikit-learn.** Scaling is a decision about preprocessing and should be visible in it. For the same reason,
-`scale` is not optimized: the tuner does not compare steps of preprocessing.
+**The accepted range of versions of scikit-learn is short**, because the default values are its own, and a new version may change them
+([Models](models.md#version-of-scikit-learn)).
 
 **PLS is fitted completely for each number of latent variables.** The latent variables are nested, so that one fit would be
 enough to obtain the predictions of all the smaller models. This would require a formula of the package instead of the
