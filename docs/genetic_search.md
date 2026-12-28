@@ -10,15 +10,16 @@ promising results and a finer adjustment is worth the time.
 ## Basic use
 
 ```python
-from auto_datafusion import AutoScaler, GeneticSearch, SVMRegressor, Tuner, load_recipe
+from auto_datafusion import AutoScaler, GeneticSearch, Regressor, Tuner, load_recipe
+from sklearn.svm import SVR
 
 data = load_recipe("small_sample")
 X, y = data.X["source_1"], data.y
 
 tuner = Tuner(
-    SVMRegressor(preprocessing=AutoScaler()),
+    Regressor(SVR(), AutoScaler()),
     search=GeneticSearch(population_size=10, generations=5),
-    space={**SVMRegressor.default_space(), "kernel": "rbf"},      # C, epsilon and gamma are optimized
+    space={**Regressor(SVR()).default_space(), "kernel": "rbf"},      # C, epsilon and gamma are optimized
     random_state=0,
     verbose=0,
 ).fit(X, y)
@@ -64,9 +65,9 @@ search = GeneticSearch(
     },
 )
 advanced = Tuner(
-    SVMRegressor(preprocessing=AutoScaler()),
+    Regressor(SVR(), AutoScaler()),
     search=search,
-    space={**SVMRegressor.default_space(), "kernel": "rbf"},
+    space={**Regressor(SVR()).default_space(), "kernel": "rbf"},
     random_state=0,
     verbose=0,
 ).fit(X, y)

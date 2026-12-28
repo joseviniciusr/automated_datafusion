@@ -92,20 +92,20 @@ The summary contains one row per model, from the smallest to the largest error o
 
 ```text
 LowLevelFusion | 3 sources | 100 calibration and 30 test samples | target: clay
-  Final model: PLSRegressor | fused preprocessing: AutoScaler()
+  Final model: PLSRegression | fused preprocessing: AutoScaler()
   Cross-validation: 5 folds, seed 0
   Best fusion: xrf+nir+vis | RMSE_cv 0.9941
   55.3 % below the best single source (xrf)
 
-      combination    kind         model  improvement_pct  RMSE_cal  RMSE_cv  R2_cv  RMSE_pred  R2_pred
+      combination    kind          model  improvement_pct  RMSE_cal  RMSE_cv  R2_cv  RMSE_pred  R2_pred
 rank
-1     xrf+nir+vis  fusion  PLSRegressor             55.3    0.4638   0.9941 0.8778      1.109   0.7506
-2         xrf+nir  fusion  PLSRegressor            19.42     1.399    1.792 0.6027      1.346    0.633
-3         xrf+vis  fusion  PLSRegressor            13.43     1.657    1.925 0.5415      1.616   0.4705
-4         nir+vis  fusion  PLSRegressor            8.038     1.802    2.045 0.4826      1.686   0.4243
-5             xrf  source  PLSRegressor                0     1.908    2.224 0.3882       1.84   0.3137
-6             vis  source  PLSRegressor            -9.68     2.306    2.439  0.264      2.295 -0.06719
-7             nir  source  PLSRegressor           -11.81     2.394    2.487 0.2352      2.108  0.09981
+1     xrf+nir+vis  fusion  PLSRegression             55.3    0.4638   0.9941 0.8778      1.109   0.7506
+2         xrf+nir  fusion  PLSRegression            19.42     1.399    1.792 0.6027      1.346    0.633
+3         xrf+vis  fusion  PLSRegression            13.43     1.657    1.925 0.5415      1.616   0.4705
+4         nir+vis  fusion  PLSRegression            8.038     1.802    2.045 0.4826      1.686   0.4243
+5             xrf  source  PLSRegression                0     1.908    2.224 0.3882       1.84   0.3137
+6             vis  source  PLSRegression            -9.68     2.306    2.439  0.264      2.295 -0.06719
+7             nir  source  PLSRegression           -11.81     2.394    2.487 0.2352      2.108  0.09981
 ```
 
 <!-- end of table -->
@@ -120,7 +120,8 @@ in all sources and in `y`. If the tables have an index, it must be the same in a
 ## What `run` does
 
 1. **Verifies everything.** If there is any mistake, no model is trained.
-2. **Reports the work:** number of combinations, of optimizations and the seed.
+2. **Reports the work:** number of combinations, of optimizations, the seed and the
+   [preprocessing steps](preprocessing.md#messages-about-the-steps), in the order of execution.
 3. **Creates the folds once.** Sources and combinations use the same ones, which makes the comparison fair.
 4. **Sources:** the model of each source is optimized and trained, only once.
 5. **Combinations:** each fusion is assembled and trained, reusing what was obtained in step 4.
@@ -134,15 +135,20 @@ These are the messages of the example above:
 [LowLevelFusion] 3 sources | 100 calibration and 30 test samples | 5 folds | seed 0
 [LowLevelFusion] All checks passed
 [LowLevelFusion] 4 combinations | optimizations: 3 (sources) + 4 (combinations) = 7
-[LowLevelFusion] PLSRegressor: optimized: n_components
-[LowLevelFusion] Source 1/3 xrf: PLSRegressor(n_components=1) | RMSECV 2.224 | RMSEP 1.84 | 0.2s
-[LowLevelFusion] Source 2/3 nir: PLSRegressor(n_components=1) | RMSECV 2.487 | RMSEP 2.108 | 0.2s
-[LowLevelFusion] Source 3/3 vis: PLSRegressor(n_components=2) | RMSECV 2.439 | RMSEP 2.295 | 0.2s
-[LowLevelFusion] Combination 1/4 xrf+nir: PLSRegressor(n_components=2) | RMSECV 1.792 | RMSEP 1.346 | 0.4s
-[LowLevelFusion] Combination 2/4 xrf+vis: PLSRegressor(n_components=1) | RMSECV 1.925 | RMSEP 1.616 | 0.4s
-[LowLevelFusion] Combination 3/4 nir+vis: PLSRegressor(n_components=3) | RMSECV 2.045 | RMSEP 1.686 | 0.4s
-[LowLevelFusion] Combination 4/4 xrf+nir+vis: PLSRegressor(n_components=6) | RMSECV 0.9941 | RMSEP 1.109 | 0.4s
-[LowLevelFusion] Best fusion: xrf+nir+vis | RMSECV 0.9941 | done in 2.4s
+[LowLevelFusion] Preprocessing, in order of execution
+[LowLevelFusion]   1. Each source, before the variables are joined
+[LowLevelFusion]      xrf, nir, vis: none
+[LowLevelFusion]   2. Fused matrix, or each source on its own, before the final model
+[LowLevelFusion]      AutoScaler() [fused_preprocessing] -> PLSRegression
+[LowLevelFusion] PLSRegression: optimized: n_components | fixed: scale=False
+[LowLevelFusion] Source 1/3 xrf: PLSRegression(n_components=1, scale=False) | RMSECV 2.224 | RMSEP 1.84 | 0.5s
+[LowLevelFusion] Source 2/3 nir: PLSRegression(n_components=1, scale=False) | RMSECV 2.487 | RMSEP 2.108 | 0.4s
+[LowLevelFusion] Source 3/3 vis: PLSRegression(n_components=2, scale=False) | RMSECV 2.439 | RMSEP 2.295 | 0.3s
+[LowLevelFusion] Combination 1/4 xrf+nir: PLSRegression(n_components=2, scale=False) | RMSECV 1.792 | RMSEP 1.346 | 0.6s
+[LowLevelFusion] Combination 2/4 xrf+vis: PLSRegression(n_components=1, scale=False) | RMSECV 1.925 | RMSEP 1.616 | 0.5s
+[LowLevelFusion] Combination 3/4 nir+vis: PLSRegression(n_components=3, scale=False) | RMSECV 2.045 | RMSEP 1.686 | 0.5s
+[LowLevelFusion] Combination 4/4 xrf+nir+vis: PLSRegression(n_components=6, scale=False) | RMSECV 0.9941 | RMSEP 1.109 | 0.6s
+[LowLevelFusion] Best fusion: xrf+nir+vis | RMSECV 0.9941 | done in 4.4s
 ```
 
 <!-- end of table -->
@@ -164,9 +170,9 @@ Its errors are only reported, so that the performance with new samples can be ju
 
 | Argument | `LowLevelFusion` | `MidLevelFusion` | `HighLevelFusion` | If `None` | If `False` |
 |---|---|---|---|---|---|
-| `model` | `PLSRegressor()` | `MLRRegressor()` | `MLRRegressor()` | error | error |
-| `extractor` | | `PLSRegressor()` | | error | error |
-| `source_models` | | | `PLSRegressor()` | error | error |
+| `model` | `PLSRegression(scale=False)` | `LinearRegression()` | `LinearRegression()` | error | error |
+| `extractor` | | `PLSRegression(scale=False)` | | error | error |
+| `source_models` | | | `PLSRegression(scale=False)` | error | error |
 | `preprocessing` | `None` | `None` | `None` | no steps | no steps |
 | `fused_preprocessing` | `AutoScaler()` | `AutoScaler()` | `AutoScaler()` | no steps | no steps |
 | `oof` | | | `True` | error | predictions of samples already seen |
@@ -179,14 +185,17 @@ Its errors are only reported, so that the performance with new samples can be ju
 
 ### `model`: the final model
 
-The model fitted to the fused matrix: `PLSRegressor`, `SVMRegressor`, `RFRegressor` or `MLRRegressor`.
+The model fitted to the fused matrix. `PLSRegression`, `SVR`, `RandomForestRegressor` and `LinearRegression` are the main options, and
+[any other regressor](models.md#other-models) is accepted.
 
 - It is always **one** model. To compare two final models, run two fusions.
-- Values that are not optimized, such as `RFRegressor(n_estimators=300)`, are respected.
+- Values that are not optimized, such as `RandomForestRegressor(n_estimators=300)`, are respected.
 - Values that the tuner optimizes, such as `C`, are ignored, and those that `space` fixes are replaced. A warning states the
   argument, the value and how to keep it. What is optimized is stated in [`space`](#search-space-of-several-models).
-- It cannot have `preprocessing` of its own, because this is the role of `fused_preprocessing`.
-- `MLRRegressor` needs fewer columns than samples, which is unusual at the low level.
+- It is given without `Regressor`, e.g. `SVR()`: its preprocessing is `fused_preprocessing`.
+- **`PLSRegression()` autoscales the columns**, which is the default of scikit-learn, and hence cancels `FrobeniusScaler()`, for example. Use
+  `PLSRegression(scale=False)`, as the default model does ([details](models.md#plsregression-autoscales-the-variables)).
+- `LinearRegression` needs fewer columns than samples, which is unusual at the low level.
 
 ### `preprocessing`: steps of each source
 
@@ -212,23 +221,25 @@ The page about the [low level](low_level_fusion.md#scale-of-the-sources) compare
 
 ### `extractor`: origin of the scores (mid level)
 
-A model that provides scores, which is currently PLS.
+A model that provides scores. PLS is the usual one, and [others](mid_level_fusion.md#other-extractors) are accepted if they have the method
+`transform`.
 
-- `PLSRegressor()`: the same settings for all sources, each with its own number of latent variables.
-- `{"xrf": PLSRegressor(preprocessing=AutoScaler()), "nir": PLSRegressor()}`: one model per source. All sources must be
-  present.
+- `PLSRegression(scale=False)`: the same settings for all sources, each with its own number of latent variables.
+- `{"xrf": Regressor(PLSRegression(scale=False), AutoScaler()), "nir": PLSRegression(scale=False)}`: one model per source. All
+  sources must be present.
 - A list is not accepted.
 
 ### `source_models`: which model predicts `y` from each source (high level)
 
 | Form | What is trained | What takes part in the fusion |
 |---|---|---|
-| `SVMRegressor()` | one SVM per source, each with its own hyperparameters | the SVMs |
-| `{"xrf": PLSRegressor(), "nir": SVMRegressor()}` | the model indicated for each source; **all** sources must be present | the models indicated |
-| `[PLSRegressor(), SVMRegressor(), RFRegressor()]` | the three models in **each** source | in each source, the one with the smallest RMSECV |
+| `SVR()` | one SVM per source, each with its own hyperparameters | the SVMs |
+| `{"xrf": PLSRegression(scale=False), "nir": SVR()}` | the model indicated for each source; **all** sources must be present | the models indicated |
+| `[PLSRegression(scale=False), SVR(), RandomForestRegressor()]` | the three models in **each** source | in each source, the one with the smallest RMSECV |
 
-These models may have `preprocessing` of their own, which is executed after the steps of the source. In a list, the SVM
-can hence be autoscaled without imposing the same on the other candidates. The
+These models may have steps of their own, such as `Regressor(SVR(), AutoScaler())`, which are executed after those of the source. In a
+list, the SVM can hence be autoscaled without imposing the same on the other candidates. If the same step is written in both places, it is
+executed twice, and a [warning](preprocessing.md#warnings) says so. The
 [page about the high level](high_level_fusion.md#the-three-forms-of-source_models) compares the three forms.
 
 ### `oof`: predictions used to train the final model (high level)
@@ -259,7 +270,7 @@ source and empty lists are errors.
   execution draws another seed and stores it in `result.metadata["random_state"]`, so that the result can be
   [reproduced](concepts.md#reproducibility).
 - **`n_jobs`:** number of threads used **within** each optimization; `-1` uses all cores. The result does not change.
-- **`verbose`:** `0` is silent, `1` reports the progress and `2` also reports each candidate of the searches.
+- **`verbose`:** `0` is silent, `1` reports the steps and the progress, and `2` also reports each candidate of the searches.
 
 ### Arguments of `run`
 
@@ -278,10 +289,11 @@ data.
 `LowLevelFusion().run(X, y)` is the same as:
 
 ```python
-from auto_datafusion import AutoScaler, PLSRegressor, Tuner
+from auto_datafusion import AutoScaler, Tuner
+from sklearn.cross_decomposition import PLSRegression
 
 LowLevelFusion(
-    model=PLSRegressor(),
+    model=PLSRegression(scale=False),
     preprocessing=None,
     fused_preprocessing=AutoScaler(),
     tuner=Tuner(),
@@ -324,7 +336,8 @@ so that each model ends up with its own hyperparameters:
 | `None` or `False` | values of the constructor | number of the constructor | values of the constructor |
 
 The options of MLR are optimized only if [`space`](tuning.md#any-other-hyperparameter) contains them. The strategy is then that
-of SVM and RF.
+of SVM and RF. [Any other model](models.md#other-models) follows the same rule, because the package has no default intervals for it. If neither
+`space` nor its constructor contains anything, a warning states that its default values are going to be used.
 
 ### Worked cases
 
@@ -332,10 +345,13 @@ The four cases use two sources and a very small genetic search, only to be fast.
 candidates of the SVM. Its meaning is explained in [Models](models.md#svm).
 
 ```python
-from auto_datafusion import GeneticSearch, HighLevelFusion, MLRRegressor, RFRegressor, SVMRegressor
+from auto_datafusion import GeneticSearch, HighLevelFusion, Regressor
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import LinearRegression
+from sklearn.svm import SVR
 
 two = {name: X_cal[name] for name in ("xrf", "nir")}
-models = {"xrf": SVMRegressor(preprocessing=AutoScaler()), "nir": PLSRegressor()}
+models = {"xrf": Regressor(SVR(), AutoScaler()), "nir": PLSRegression(scale=False)}
 genetic = Tuner(search=GeneticSearch(population_size=6, generations=2))
 settings = {"random_state": 0, "verbose": 0}
 ```
@@ -343,7 +359,7 @@ settings = {"random_state": 0, "verbose": 0}
 **Case A: SVM for XRF, PLS for NIR, RF as the final model, genetic search.**
 
 ```python
-case_a = HighLevelFusion(model=RFRegressor(), source_models=models, tuner=genetic, **settings).run(two, y_cal)
+case_a = HighLevelFusion(RandomForestRegressor(), source_models=models, tuner=genetic, **settings).run(two, y_cal)
 
 print(case_a["xrf"].best_params)           # C, epsilon, gamma and kernel
 print(case_a["nir"].best_params)           # n_components
@@ -362,17 +378,17 @@ and one RF. For a new sample, the first two predict `y` and the RF combines thei
 One SVM, one PLS and one MLR remain.
 
 ```python
-case_b = HighLevelFusion(model=MLRRegressor(), source_models=models, tuner=genetic, **settings).run(two, y_cal)
+case_b = HighLevelFusion(model=LinearRegression(), source_models=models, tuner=genetic, **settings).run(two, y_cal)
 
 print(case_b.metadata["n_optimizations"])  # {'sources': 2, 'combinations': 0}
 print(case_b.weights)                      # intercept and weight of each source
 ```
 
-The options of MLR are optimized if `space` has an entry for it. Here, the tuner decides whether negative weights are allowed. As the entry
-of PLS is absent, its default space is used:
+The options of MLR are optimized if `space` has an entry for it. Here, the tuner decides whether negative weights are allowed. As
+the entry of PLS is absent, its default space is used:
 
 ```python
-space = {"MLRRegressor": {"positive": [True, False]}}
+space = {"LinearRegression": {"positive": [True, False]}}
 signs = HighLevelFusion(tuner=Tuner(space=space), **settings).run(two, y_cal)
 
 print(signs["xrf", "nir"].best_params)     # {'positive': ...}
@@ -385,7 +401,7 @@ print(signs.metadata["n_optimizations"])   # {'sources': 2, 'combinations': 1}
 keeps the candidate with the smallest RMSECV, and only these take part in the fusion.
 
 ```python
-candidates = [PLSRegressor(), SVMRegressor(preprocessing=AutoScaler())]
+candidates = [PLSRegression(scale=False), Regressor(SVR(), AutoScaler())]
 case_c = HighLevelFusion(source_models=candidates, tuner=genetic, **settings).run(two, y_cal)
 
 print(case_c.source_selection[["source", "model", "RMSE_cv", "selected"]])    # 4 rows, 2 of them selected
@@ -395,9 +411,9 @@ print(case_c.source_selection[["source", "model", "RMSE_cv", "selected"]])    # 
 values of its constructor. Here, only the PLS is optimized:
 
 ```python
-fixed = {"xrf": SVMRegressor(C=20, epsilon=0.2, preprocessing=AutoScaler()), "nir": PLSRegressor()}
-only_pls = Tuner(space={"SVMRegressor": {}, "RFRegressor": {}})
-case_d = HighLevelFusion(model=RFRegressor(), source_models=fixed, tuner=only_pls, **settings).run(two, y_cal)
+fixed = {"xrf": Regressor(SVR(C=20, epsilon=0.2), AutoScaler()), "nir": PLSRegression(scale=False)}
+only_pls = Tuner(space={"SVR": {}, "RandomForestRegressor": {}})
+case_d = HighLevelFusion(RandomForestRegressor(), source_models=fixed, tuner=only_pls, **settings).run(two, y_cal)
 
 print(case_d["xrf"].best_params)               # {}: nothing was optimized
 print(case_d["xrf"].metadata["parameters"])    # C=20, epsilon=0.2 and all other values
@@ -424,8 +440,8 @@ In a fusion, `space` has one entry per model, because `C` has no meaning for PLS
 ```python
 tuner = Tuner(
     space={
-        "SVMRegressor": {"C": (0.1, 100, "log"), "epsilon": (0.01, 1, "log")},
-        "PLSRegressor": {"n_components": (1, 8)},
+        "SVR": {"C": (0.1, 100, "log"), "epsilon": (0.01, 1, "log")},
+        "PLSRegression": {"n_components": (1, 8)},
     }
 )
 ```
@@ -440,11 +456,12 @@ tuner = Tuner(
 | `{}` | nothing | values of the model |
 
 - The notation inside each entry is [the usual one](tuning.md#notation): interval, list of options or fixed value.
-- To change one item and keep the others: `{"SVMRegressor": {**SVMRegressor.default_space(), "kernel": "rbf"}}`.
+- To change one item and keep the others: `{"SVR": {**Regressor(SVR()).default_space(), "kernel": "rbf"}}`.
 - An entry applies to that model in all places. If SVM is used in a source and as the final model, both follow it. Values that
-  differ from source to source belong to the constructors: with `{}`, `{"xrf": SVMRegressor(C=10), "nir": SVMRegressor(C=50)}`
+  differ from source to source belong to the constructors: with `{}`, `{"xrf": SVR(C=10), "nir": SVR(C=50)}`
   uses 10 and 50.
-- The entry of a model that is not used causes a warning, not an error, so that the same tuner serves the three levels.
+- The entry of a model that is not used causes a warning, not an error, so that the same tuner serves the three levels. A name that is
+  almost certainly mistyped, such as `"Rigde"` or `"SVM"`, is [an error](tuning.md#one-tuner-for-several-models).
 - `Tuner(space={})`, without any entry, is an error, because it does not state what to optimize. Omit `space` to optimize all models,
   use `tuner=None` to optimize none, or give an empty entry to each model that should not be optimized.
 
@@ -458,19 +475,19 @@ are tried, whatever the `search` of the tuner, because this is fast and cannot m
 
 | `tuner` | Latent variables |
 |---|---|
-| `Tuner()` | from 1 to 10; a value such as `PLSRegressor(4)` is ignored, with a warning |
-| `Tuner(space={"PLSRegressor": {"n_components": (1, 20)}})` | from 1 to 20; a list such as `[2, 4, 6]` is also accepted |
-| `Tuner(space={"PLSRegressor": {"n_components": 4}})` | 4 in all PLS models, the final one included |
-| `Tuner(space={"PLSRegressor": {}})` or `None` | the number of each model: 4 with `PLSRegressor(4)` |
+| `Tuner()` | from 1 to 10; a value such as `PLSRegression(4, scale=False)` is ignored, with a warning |
+| `Tuner(space={"PLSRegression": {"n_components": (1, 20)}})` | from 1 to 20; a list such as `[2, 4, 6]` is also accepted |
+| `Tuner(space={"PLSRegression": {"n_components": 4}})` | 4 in all PLS models, the final one included |
+| `Tuner(space={"PLSRegression": {}})` or `None` | the number of each model: 4 with `PLSRegression(4, scale=False)` |
 
 - If there are fewer than 10 columns, the default limit decreases by itself, which a message states. A final PLS that joins 2
   predictions tries 1 and 2.
 - An interval of your own is reduced in the same way, but with a warning that lists the sources and combinations concerned.
 - **A fixed number is never reduced.** If a model receives fewer columns, an error is raised before training.
-- `PLSRegressor()` without a number and without a search uses 2, the default of the library. A warning states in which argument, for
+- `PLSRegression(scale=False)` without a number and without a search uses 2, the default of the library. A warning states in which argument, for
   example `extractor['xrf']`.
 - `GridSearch(one_standard_error=True)` applies to all PLS models of the fusion ([explanation](tuning.md#one-standard-error-rule)).
-- The other parameters of PLS accept a single value, e.g. `{"PLSRegressor": {"n_components": (1, 10), "scale": True}}`.
+- The other parameters of PLS accept a single value, e.g. `{"PLSRegression": {"n_components": (1, 10), "scale": False}}`.
 
 ### How many optimizations
 
@@ -496,12 +513,12 @@ for RF (30 candidates).
 
 | Model | Used with `tuner=None` |
 |---|---|
-| `PLSRegressor(4)` | 4 latent variables |
-| `PLSRegressor()` | 2 latent variables, with a warning |
-| `SVMRegressor()` | `kernel="rbf"`, `C=1`, `epsilon=0.1`, `gamma="scale"`, with a warning about `C` and `epsilon` |
-| `SVMRegressor(C=10, kernel="linear")` | the values given |
-| `RFRegressor()` | 100 trees, all variables in each split, unlimited depth |
-| `MLRRegressor()` | free coefficients and an intercept |
+| `PLSRegression(4, scale=False)` | 4 latent variables |
+| `PLSRegression(scale=False)` | 2 latent variables, with a warning |
+| `SVR()` | `kernel="rbf"`, `C=1`, `epsilon=0.1`, `gamma="scale"`, with a warning about `C` and `epsilon` |
+| `SVR(C=10, kernel="linear")` | the values given |
+| `RandomForestRegressor()` | 100 trees, all variables in each split, unlimited depth |
+| `LinearRegression()` | free coefficients and an intercept |
 | list in `source_models` | each candidate with its values; the smallest RMSECV is still selected |
 
 **Be careful with SVM.** `C` and `epsilon` are in the unit of `y`, hence the default values suit some units and not
@@ -524,7 +541,7 @@ have no practical meaning.
 The initial messages show the fixed values in use:
 
 ```text
-[HighLevelFusion] Not optimized (tuner turned off): SVMRegressor(kernel=rbf, C=1, epsilon=0.1, gamma=scale)
+[HighLevelFusion] Not optimized (tuner turned off): SVR(kernel=rbf, C=1, epsilon=0.1, gamma=scale)
 ```
 
 ### Where to see each optimization
@@ -547,9 +564,9 @@ together, each with its place, the value received and the correction. This examp
 ```python
 incomplete = {**X_test, "vis": X_test["vis"].iloc[:, 1:]}               # the first channel of VIS is missing
 wrong = HighLevelFusion(
-    source_models={"xrf": PLSRegressor(), "nir": PLSRegressor()},       # there is no model for VIS
-    model=PLSRegressor(),
-    tuner=Tuner(space={"PLSRegressor": {"n_components": (3, 20)}}),     # unsuitable for the final PLS
+    source_models={"xrf": PLSRegression(scale=False), "nir": PLSRegression(scale=False)},     # none for VIS
+    model=PLSRegression(scale=False),
+    tuner=Tuner(space={"PLSRegression": {"n_components": (3, 20)}}),     # unsuitable for the final PLS
 )
 try:
     wrong.run(X_cal, y_cal, incomplete, y_test)
@@ -567,7 +584,7 @@ except ValueError as error:
      The columns must be the same as those of the calibration data, in the same order, e.g. X_new[X_cal.columns].
   2. source_models has no model for the source 'vis'. Add it to the dictionary, or give a single model to be used by
      all sources.
-  3. combination xrf+nir: space['PLSRegressor']['n_components'] = (3, 20): the model receives 2 columns here and
+  3. combination xrf+nir: space['PLSRegression']['n_components'] = (3, 20): the model receives 2 columns here and
      accepts at most 2 latent variables. Start the interval at 1, e.g. (1, 20).
 ```
 
@@ -666,8 +683,8 @@ It is the attribute `model` of a combination, and contains everything needed to 
 | Attribute or method | Content |
 |---|---|
 | `estimator_` | final scikit-learn object: loadings, coefficients, importances |
-| `final_model_` | final model of this library, e.g. with `vip_scores()` in PLS |
-| `source_models_["xrf"]` | PLS that provides the scores (mid) or individual model (high) |
+| `final_model_` | the same model as a fitted `Regressor`, which `vip_scores` accepts if it is PLS |
+| `source_models_["xrf"]` | fitted `Regressor` that provides the scores (mid) or the prediction (high) |
 | `source_preprocessing_`, `fused_preprocessing_` | fitted steps; `None` if there are none |
 | `features` | origin of each column of the final estimator: `column`, `source`, `variable` |
 | `predict(X)`, `evaluate(X, y)` | for new data |
@@ -718,6 +735,7 @@ print(xrf.head())           # plot xrf["variable"] on the x axis and xrf["LV1"] 
 |---|---|
 | Loadings against energy, low level | `estimator_.x_loadings_`, with the rows of `features` in which `source` is `xrf` |
 | Loadings against energy, mid level | `source_models_["xrf"].estimator_.x_loadings_` |
+| VIP of each channel, PLS | low level: `vip_scores(final_model_)`; mid level: `vip_scores(source_models_["xrf"])` |
 | Importance of each latent variable, mid level with RF | `estimator_.feature_importances_`, with `features` |
 | Weight of each source, high level with MLR | `result.weights` |
 | Predicted against measured values | `result["xrf", "nir"].predictions` |
@@ -829,7 +847,7 @@ time is spent in creating the trees, even with few columns. To save time:
 - list only the `combinations` of interest;
 - use `n_jobs=-1`;
 - reduce the number of candidates, e.g. `Tuner(search=RandomSearch(20))`;
-- use fewer trees during the choice, e.g. `RFRegressor(n_estimators=50)`.
+- use fewer trees during the choice, e.g. `RandomForestRegressor(n_estimators=50)`.
 
 What a source learned in a fold is reused by all combinations and candidates that need it, which does not change the
 results.

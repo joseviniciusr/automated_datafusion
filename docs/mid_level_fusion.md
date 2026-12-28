@@ -46,12 +46,12 @@ again in the combinations.
 
 | `model` | How it uses the scores |
 |---|---|
-| `MLRRegressor()`, the default | one coefficient for each score |
-| `PLSRegressor()` | summarizes scores that carry the same information in different sources |
-| `SVMRegressor()` | allows curved relations between scores and `y` |
-| `RFRegressor()` | creates rules such as "if LV1 of XRF > 2"; does not predict values outside the range of calibration |
+| `LinearRegression()`, the default | one coefficient for each score |
+| `PLSRegression(scale=False)` | summarizes scores that carry the same information in different sources |
+| `SVR()` | allows curved relations between scores and `y` |
+| `RandomForestRegressor()` | creates rules such as "if LV1 of XRF > 2"; does not predict values outside the range of calibration |
 
-`MLRRegressor` needs fewer scores than samples. The number of scores is known only after the PLS models are optimized. If the
+`LinearRegression` needs fewer scores than samples. The number of scores is known only after the PLS models are optimized. If the
 limit is exceeded, a warning is issued, the combination is registered in `result.failures` and the others continue.
 
 ## The scores are learned again in each fold
@@ -112,14 +112,16 @@ within each fold when the error is measured.
 | `preprocessing` of the model given in `extractor` | on the same source, after the previous one |
 | `fused_preprocessing` | on the scores |
 
-PLS centers the data by itself, but does not scale them. Unlike what occurs at the low level, a scaling step such as
-`PoissonScaler` is preserved, because it acts within the PLS of its source:
+`PLSRegression(scale=False)`, the default extractor, centers the data by itself, but does not scale them. Unlike what occurs at the low
+level, a scaling step such as `PoissonScaler` is preserved, because it acts within the PLS of its source. With `PLSRegression()`, which
+[autoscales the variables](models.md#plsregression-autoscales-the-variables), it would be canceled, with a warning.
 
 ```python
-from auto_datafusion import AutoScaler, PLSRegressor, PoissonScaler, SNV
+from auto_datafusion import AutoScaler, PoissonScaler, Regressor, SNV
+from sklearn.cross_decomposition import PLSRegression
 
 fusion = MidLevelFusion(
-    extractor={"xrf": PLSRegressor(), "nir": PLSRegressor(preprocessing=AutoScaler())},
+    extractor={"xrf": PLSRegression(scale=False), "nir": Regressor(PLSRegression(scale=False), AutoScaler())},
     preprocessing={"xrf": PoissonScaler(), "nir": SNV()},     # NIR: first SNV, then AutoScaler
     **settings,
 )
@@ -133,7 +135,7 @@ The interval belongs to the `space` of the tuner, and applies to all PLS models 
 ```python
 from auto_datafusion import Tuner
 
-wider = MidLevelFusion(tuner=Tuner(space={"PLSRegressor": {"n_components": (1, 15)}}), **settings)
+wider = MidLevelFusion(tuner=Tuner(space={"PLSRegression": {"n_components": (1, 15)}}), **settings)
 print(wider.run(X_cal, y_cal).n_scores)
 ```
 
@@ -142,8 +144,8 @@ own model:
 
 ```python
 known = MidLevelFusion(
-    extractor={"xrf": PLSRegressor(4), "nir": PLSRegressor(3)},
-    tuner=Tuner(space={"PLSRegressor": {}}),
+    extractor={"xrf": PLSRegression(4, scale=False), "nir": PLSRegression(3, scale=False)},
+    tuner=Tuner(space={"PLSRegression": {}}),
     **settings,
 )
 print(known.run(X_cal, y_cal).n_scores)             # {'xrf': 4, 'nir': 3}
@@ -152,19 +154,51 @@ print(known.run(X_cal, y_cal).n_scores)             # {'xrf': 4, 'nir': 3}
 ## Interpretation
 
 ```python
+from auto_datafusion import vip_scores
+
 model = result["xrf", "nir"].model
 
 table = model.features.assign(coefficient=model.estimator_.coef_)
 print(table)                                                      # one coefficient per latent variable
 
 loadings = model.source_models_["xrf"].estimator_.x_loadings_     # 60 channels x latent variables
-vip = model.source_models_["xrf"].vip_scores()                    # relevant channels of XRF
+vip = vip_scores(model.source_models_["xrf"])                     # relevant channels of XRF
 ```
 
-With `RFRegressor` as the final model, use `model.estimator_.feature_importances_` instead of the coefficients. To obtain the
-contribution of each original channel to the final prediction, use [SHAP with `join`](fusion.md#join-and-shap).
+With `RandomForestRegressor` as the final model, use `model.estimator_.feature_importances_` instead of the coefficients. To
+obtain the contribution of each original channel to the final prediction, use [SHAP with `join`](fusion.md#join-and-shap).
 
 ## Other extractors
 
-Any model of the package that implements `transform` may be given in `extractor`. PLS is currently the only one. See
-[Architecture](architecture.md#extending-the-package) to add another.
+Any regressor with the method `transform` may be given in `extractor`. PLS is the recommended one, and the only one of scikit-learn that gives
+several scores for a single target. Others need a small class, such as this principal component regression:
+
+```python
+from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.decomposition import PCA
+from sklearn.linear_model import LinearRegression
+
+
+class PCR(RegressorMixin, BaseEstimator):
+    """Principal component regression."""
+
+    def __init__(self, n_components=2):
+        self.n_components = n_components
+
+    def fit(self, X, y):
+        self.pca_ = PCA(self.n_components).fit(X)
+        self.regression_ = LinearRegression().fit(self.pca_.transform(X), y)
+        return self
+
+    def transform(self, X):
+        return self.pca_.transform(X)
+
+    def predict(self, X):
+        return self.regression_.predict(self.transform(X))
+
+
+tuner = Tuner(space={"PCR": {"n_components": (1, 10)}})
+print(MidLevelFusion(extractor=PCR(), tuner=tuner, **settings).run(X_cal, y_cal).n_scores)
+```
+
+The [profile of a model](models.md#profile-of-a-model) makes the entry in `space` unnecessary.

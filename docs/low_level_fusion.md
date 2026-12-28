@@ -30,10 +30,11 @@ print(result.ranking[["combination", "RMSE_cv", "RMSE_pred"]])
 
 | `model` | Remark |
 |---|---|
-| `PLSRegressor()` | the default; suited to many correlated variables |
-| `SVMRegressor()` | nonlinear relations; needs variables of comparable scales |
-| `RFRegressor()` | nonlinear relations; the slowest, because the matrix is large |
-| `MLRRegressor()` | only with fewer variables than samples; otherwise an error is raised before training |
+| `PLSRegression(scale=False)` | the default; suited to many correlated variables |
+| `SVR()` | nonlinear relations; needs variables of comparable scales |
+| `RandomForestRegressor()` | nonlinear relations; the slowest, because the matrix is large |
+| `LinearRegression()` | only with fewer variables than samples; otherwise an error is raised before training |
+| [any other regressor](models.md#other-models) | optimized only if `space` has an entry for it |
 
 ## Scale of the sources
 
@@ -139,7 +140,8 @@ print(caught[0].message)       # The scaling of PoissonScaler (xrf) has no effec
 | `PoissonScaler`, `ParetoScaler`, `MinMaxScaler`, `FrobeniusScaler` | **no**: the result is the same as without them |
 | `SNV`, `MSC`, derivatives, smoothing | yes, because they change the shape of each spectrum |
 
-To preserve the scaling, choose another option for the fused matrix:
+To preserve the scaling, choose another option for the fused matrix. The final model must not autoscale the columns either, which
+`PLSRegression()` does and `PLSRegression(scale=False)`, the default, does not:
 
 ```python
 from auto_datafusion import FrobeniusScaler

@@ -31,15 +31,9 @@ The difference is best seen in a small example, chosen for its clarity, with 10 
 - `noise` contains only random values. Its SVM, with a very large `C`, simply **memorizes** the samples.
 
 ```python
-from auto_datafusion import (
-    AutoScaler,
-    HighLevelFusion,
-    PLSRegressor,
-    SourceSpec,
-    SVMRegressor,
-    Tuner,
-    make_multisource_regression,
-)
+from auto_datafusion import AutoScaler, HighLevelFusion, Regressor, SourceSpec, Tuner, make_multisource_regression
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.svm import SVR
 
 data = make_multisource_regression(
     n_samples=210,
@@ -51,10 +45,10 @@ X_test = {name: table[10:] for name, table in data.X.items()}      # 200 new sam
 y_cal, y_test = data.y[:10], data.y[10:]
 
 models = {
-    "good": PLSRegressor(),
-    "noise": SVMRegressor(C=1000, gamma=0.01, epsilon=0.01, preprocessing=AutoScaler()),
+    "good": PLSRegression(scale=False),
+    "noise": Regressor(SVR(C=1000, gamma=0.01, epsilon=0.01), AutoScaler()),
 }
-tuner = Tuner(space={"SVMRegressor": {}})          # the SVM keeps the values above; only the PLS is optimized
+tuner = Tuner(space={"SVR": {}})          # the SVM keeps the values above; only the PLS is optimized
 settings = {"source_models": models, "tuner": tuner, "random_state": 0, "verbose": 0}
 
 result = HighLevelFusion(oof=True, **settings).run(X_cal, y_cal, X_test, y_test)
@@ -154,16 +148,18 @@ The five steps are the same for any final model. Only the way of reading the tab
 
 | `model` | What it does with the predictions |
 |---|---|
-| `MLRRegressor()`, the default | assigns a weight to each source |
-| `PLSRegressor()` | summarizes the predictions in latent variables; useful when they are very similar to each other |
-| `SVMRegressor()` | allows a curved combination |
-| `RFRegressor()` | creates rules such as "if the prediction of XRF > 20"; does not predict values outside the range of calibration |
+| `LinearRegression()`, the default | assigns a weight to each source |
+| `PLSRegression(scale=False)` | summarizes the predictions in latent variables; useful when they are very similar to each other |
+| `SVR()` | allows a curved combination |
+| `RandomForestRegressor()` | creates rules such as "if the prediction of XRF > 20"; does not predict values outside the range of calibration |
 
 If the final model is optimized, its hyperparameters are selected with the same table, using the same folds. A single model is
 fitted in the end.
 
-The table has one column per source. With 2 or 3 sources, a final PLS tries at most 2 or 3 latent variables, and all default values of
-`max_features` of a final forest are [equivalent](models.md#random-forest). A message states both.
+The table has one column per source. With 2 or 3 sources, a final PLS tries at most 2 or 3 latent variables, and all default values
+of `max_features` of a final forest are [equivalent](models.md#random-forest). A message states both.
+
+[Any other regressor](models.md#other-models) is accepted as the final model and in `source_models`.
 
 ## Why an error may be too good to be true
 
@@ -217,13 +213,13 @@ the high level the risk is greater: a source that memorized the samples seems pe
 
 ```python
 # 1. One model: SVM for all sources, each with its own hyperparameters.
-HighLevelFusion(source_models=SVMRegressor(preprocessing=AutoScaler()))
+HighLevelFusion(source_models=Regressor(SVR(), AutoScaler()))
 
 # 2. Dictionary: you decide the model of each source. All sources must be present.
-HighLevelFusion(source_models={"xrf": SVMRegressor(preprocessing=AutoScaler()), "nir": PLSRegressor()})
+HighLevelFusion(source_models={"xrf": Regressor(SVR(), AutoScaler()), "nir": PLSRegression(scale=False)})
 
 # 3. List: every candidate is tried in every source, and the one with the smallest RMSECV is used.
-HighLevelFusion(source_models=[PLSRegressor(), SVMRegressor(preprocessing=AutoScaler())])
+HighLevelFusion(source_models=[PLSRegression(scale=False), Regressor(SVR(), AutoScaler())])
 ```
 
 A list is always tried in **all** sources. A dictionary with a list inside it is not accepted, so that all sources are treated
@@ -233,7 +229,7 @@ With a list, `result.source_selection` contains the comparison, with figures of 
 including those that were not selected:
 
 ```python
-candidates = [PLSRegressor(), SVMRegressor(C=10, preprocessing=AutoScaler())]
+candidates = [PLSRegression(scale=False), Regressor(SVR(C=10), AutoScaler())]
 chosen = HighLevelFusion(source_models=candidates, tuner=tuner, random_state=0, verbose=0).run(X_cal, y_cal)
 print(chosen.source_selection[["source", "model", "hyperparameters", "RMSE_cv", "selected"]])
 ```
@@ -247,8 +243,8 @@ complementary sources and MLR as the final model.
 
 | `source_models` | Model of each source | RMSECV | RMSEP |
 | --- | --- | --- | --- |
-| `PLSRegressor()` | PLS and PLS | 1.148 | 1.050 |
-| `SVMRegressor(...)` | SVM and SVM | 1.154 | 1.092 |
+| one model: PLS | PLS and PLS | 1.148 | 1.050 |
+| one model: autoscaled SVM | SVM and SVM | 1.154 | 1.092 |
 | dictionary: SVM and PLS | SVM and PLS | 1.114 | 1.024 |
 | dictionary: PLS and SVM | PLS and SVM | 1.189 | 1.104 |
 | list: `[PLS, SVM]` | PLS and SVM | 1.189 | 1.104 |
@@ -262,20 +258,20 @@ other source better. If there is time, run the fusion with the different forms a
 
 ### Why the SVM is autoscaled in the examples and the RF is not
 
-It is only an example, not a rule: `RFRegressor(preprocessing=AutoScaler())` is accepted. The SVM compares samples by adding
-all channels, so that those with large numbers dominate. The RF examines one channel at a time, and its divisions do not
+It is only an example, not a rule: `Regressor(RandomForestRegressor(), AutoScaler())` is accepted. The SVM compares samples by
+adding all channels, so that those with large numbers dominate. The RF examines one channel at a time, and its divisions do not
 depend on the unit. See [Effect of scaling](models.md#effect-of-scaling).
 
 ## Weights
 
-With `MLRRegressor`, `result.weights` contains the intercept and the weight of each source for every combination:
+With `LinearRegression`, `result.weights` contains the intercept and the weight of each source for every combination:
 
 ```python
-from auto_datafusion import MLRRegressor
+from sklearn.linear_model import LinearRegression
 
 print(result.weights)
 
-positive = HighLevelFusion(MLRRegressor(positive=True), random_state=0, verbose=0).run(X_cal, y_cal)
+positive = HighLevelFusion(LinearRegression(positive=True), random_state=0, verbose=0).run(X_cal, y_cal)
 print(positive.weights)                    # no weight below zero
 ```
 
@@ -286,12 +282,12 @@ Points to bear in mind when interpreting them:
 
 - **They do not add up to 1 and may be negative.** The regression is free and has an intercept, the form recommended by
   [Granger and Ramanathan (1984)](#references).
-- **Negative weights can be forbidden** with `HighLevelFusion(MLRRegressor(positive=True))`. A source that would receive a negative weight
-  usually receives zero, i.e. it does not take part in the prediction. The calibration error cannot be smaller than that of the free
-  regression, but the weights are easier to interpret.
+- **Negative weights can be forbidden** with `HighLevelFusion(LinearRegression(positive=True))`. A source that would receive a
+  negative weight usually receives zero, i.e. it does not take part in the prediction. The calibration error cannot be smaller than
+  that of the free regression, but the weights are easier to interpret.
 - **Similar sources share the weight arbitrarily.** If two sources give nearly the same predictions, one of them may receive a
   large weight and the other a negative one. The predictions remain valid, but the weights lose their meaning.
-  `PLSRegressor` is an alternative as the final model in this case.
+  `PLSRegression` is an alternative as the final model in this case.
 - **With few samples, they are uncertain.** The predictions of a source without information vary little, and even a large
   weight may have a small effect.
 
