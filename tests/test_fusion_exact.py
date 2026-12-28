@@ -11,25 +11,12 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVR
 
 from auto_datafusion import (
-    SNV,
-    AutoScaler,
-    FrobeniusScaler,
-    HighLevelFusion,
-    LowLevelFusion,
-    MeanCenter,
-    MidLevelFusion,
-    MinMaxScaler,
-    MLRRegressor,
-    PLSRegressor,
-    PoissonScaler,
-    RandomSearch,
-    RFRegressor,
-    SVMRegressor,
-    Tuner,
-    fit_report,
+    SNV, AutoScaler, FrobeniusScaler, HighLevelFusion, LowLevelFusion, MeanCenter, MidLevelFusion,
+    MinMaxScaler, PoissonScaler, RandomSearch, Tuner, fit_report,
 )
 from auto_datafusion.fusion._checks import SourceLayout
 from auto_datafusion.fusion._stages import FitMemory, SourceStage
+from factories import mlr_model, pls_model, rf_model, svr_model
 
 QUIET = {"random_state": 0, "verbose": 0}
 LEVELS = [LowLevelFusion, MidLevelFusion, HighLevelFusion]
@@ -82,7 +69,7 @@ def cv_and_new(result, combination):
 def test_low_level(sources, fixed):
     """The number of latent variables is selected by the tuner, or given with the tuner off."""
     X, y, new, y_new = arrays(sources)
-    given = {} if fixed is None else {"model": PLSRegressor(fixed), "tuner": None}
+    given = {} if fixed is None else {"model": pls_model(fixed), "tuner": None}
     result = LowLevelFusion(**given, **QUIET).run(X, y, new, y_new)
     for names in (("a",), PAIR, ("a", "b", "c")):
         joined, joined_new = (np.hstack([part[name] for name in names]) for part in (X, new))
@@ -101,14 +88,14 @@ def test_low_level(sources, fixed):
 FIXED = {"a": 4, "b": 3, "c": 2}
 
 
-@pytest.mark.parametrize("tuner", [Tuner(), None, Tuner(space={"PLSRegressor": {}})], ids=["on", "off", "empty"])
+@pytest.mark.parametrize("tuner", [Tuner(), None, Tuner(space={"PLSRegression": {}})], ids=["on", "off", "empty"])
 @pytest.mark.parametrize("scale", [False, True])
 def test_mid_level(sources, tuner, scale):
     """Without optimization, each source uses the number of latent variables of its own model."""
     X, y, new, y_new = arrays(sources)
     searched = tuner is not None and tuner.space is None
-    given = {name: PLSRegressor(k, scale=scale) for name, k in FIXED.items()}
-    given = {"extractor": PLSRegressor(scale=scale) if searched else given}
+    given = {name: pls_model(k, scale=scale) for name, k in FIXED.items()}
+    given = {"extractor": pls_model(scale=scale) if searched else given}
     result = MidLevelFusion(tuner=tuner, **given, **QUIET).run(X, y, new, y_new)
     best = {name: best_pls(X[name], y, **limits(name, searched), scale=scale) for name in X}
     chosen = {name: k for name, (k, _) in best.items()}
@@ -141,7 +128,7 @@ def test_mid_level(sources, tuner, scale):
 @pytest.mark.parametrize("searched", [True, False])
 def test_high_level(sources, oof, searched):
     X, y, new, y_new = arrays(sources)
-    given = {name: PLSRegressor(k) for name, k in FIXED.items()}
+    given = {name: pls_model(k) for name, k in FIXED.items()}
     given = {} if searched else {"source_models": given, "tuner": None}
     result = HighLevelFusion(oof=oof, **given, **QUIET).run(X, y, new, y_new)
     models = {name: pls(best_pls(X[name], y, **limits(name, searched))[0]) for name in PAIR}
@@ -186,10 +173,10 @@ def test_high_level_with_weights_that_are_not_negative(sources, written):
     """The restriction may be given in the model, or fixed or compared by the tuner."""
     X, y, new, _ = arrays(sources)
     y = y - 0.02 * X["a"][:, 0]  # The second source, in turn, has a negative weight without the restriction.
-    models = {"a": PLSRegressor(1), "b": PLSRegressor(3), "c": PLSRegressor(4)}
-    final = MLRRegressor(positive=written == "constructor")
+    models = {"a": pls_model(1), "b": pls_model(3), "c": pls_model(4)}
+    final = mlr_model(positive=written == "constructor")
     value = {"constructor": None, "space": True, "optimized": [True, False]}[written]
-    space = {"PLSRegressor": {}} | ({} if value is None else {"MLRRegressor": {"positive": value}})
+    space = {"PLSRegression": {}} | ({} if value is None else {"LinearRegression": {"positive": value}})
     result = HighLevelFusion(final, models, tuner=Tuner(space=space), **QUIET).run(X, y, new)
     names, errors = ("a", "b", "c"), {}
     separate = np.column_stack([cv_and_new(result, name)[0] for name in names])
@@ -215,7 +202,7 @@ def test_high_level_with_weights_that_are_not_negative(sources, written):
 
 def test_untuned_svm_as_final_model(sources):
     X, y, new, _ = arrays(sources)
-    model = SVMRegressor(C=20, epsilon=0.2, gamma=0.05)
+    model = svr_model(C=20, epsilon=0.2, gamma=0.05)
     result = LowLevelFusion(model=model, tuner=None, **QUIET).run(X, y, new)
     joined, joined_new = (np.hstack([part[name] for name in PAIR]) for part in (X, new))
     mean, deviation = joined.mean(axis=0), joined.std(axis=0, ddof=1)
@@ -239,9 +226,9 @@ def test_regression_on_the_scores_of_one_source_is_its_pls(sources, k):
     X, y, *_ = arrays(sources)
     layout = SourceLayout(["b"])
     layout.learn("b", X["b"])
-    stage = SourceStage(layout, ("b",), [PLSRegressor(k)])
-    scores = fit_report(MLRRegressor(preprocessing=stage), X["b"], y, random_state=0)
-    direct = fit_report(PLSRegressor(k), X["b"], y, random_state=0)
+    stage = SourceStage(layout, ("b",), [pls_model(k)])
+    scores = fit_report(mlr_model(preprocessing=stage), X["b"], y, random_state=0)
+    direct = fit_report(pls_model(k), X["b"], y, random_state=0)
     np.testing.assert_allclose(scores.predictions["y_pred"], direct.predictions["y_pred"])
 
 
@@ -295,7 +282,7 @@ def test_order_of_the_sources_is_irrelevant(sources, fusion):
 
 
 @pytest.mark.parametrize("scaler", [AutoScaler(), FrobeniusScaler()])
-@pytest.mark.parametrize(("model", "tuner"), [(PLSRegressor(), Tuner()), (SVMRegressor(C=10), None)])
+@pytest.mark.parametrize(("model", "tuner"), [(pls_model(), Tuner()), (svr_model(C=10), None)])
 def test_unit_of_a_source_is_irrelevant_in_the_low_level(sources, scaler, model, tuner):
     X, y, new, y_new = sources
     settings = {"model": model, "fused_preprocessing": scaler, "tuner": tuner, **QUIET}
@@ -309,8 +296,8 @@ def test_unit_of_a_source_is_irrelevant_in_the_low_level(sources, scaler, model,
 def test_without_scaling_the_larger_source_dominates(sources):
     """Reason for the default of fused_preprocessing: the numbers of ``a`` are 30 000 times larger."""
     X, y, *_ = sources
-    model = PLSRegressor()
-    space = {"PLSRegressor": {"n_components": (1, 3)}}  # Few enough not to reach the small numbers.
+    model = pls_model()
+    space = {"PLSRegression": {"n_components": (1, 3)}}  # Few enough not to reach the small numbers.
     raw = LowLevelFusion(model, None, None, Tuner(space=space), **QUIET).run(X, y)
     np.testing.assert_allclose(cv_and_new(raw, PAIR)[0], cv_and_new(raw, "a")[0], rtol=1e-4)
     scaled = LowLevelFusion(tuner=Tuner(space=space), **QUIET).run(X, y)
@@ -340,7 +327,7 @@ def test_containers_are_equivalent(sources, fusion):
 @pytest.mark.filterwarnings("ignore:Solver terminated early")
 def test_reused_calculations_do_not_change_the_result(sources, fits, monkeypatch):
     X, y, new, y_new = sources
-    fusion = MidLevelFusion(SVMRegressor(), tuner=Tuner(search=RandomSearch(3)), **QUIET)
+    fusion = MidLevelFusion(svr_model(), tuner=Tuner(search=RandomSearch(3)), **QUIET)
     with_memory = fusion.run(X, y, new, y_new)
     number = fits.count("PLSRegression")
     fits.clear()
@@ -358,7 +345,7 @@ def fits_of_the_sources(fusion, X, y, fits):
     """Number of PLS models fitted by the individual optimizations alone."""
     before = fits.count("PLSRegression")
     for table in X.values():
-        fit_report(Tuner(PLSRegressor(), **QUIET), table, y)
+        fit_report(Tuner(pls_model(), **QUIET), table, y)
     number = fits.count("PLSRegression") - before
     del fits[-number:]
     return number
@@ -367,7 +354,7 @@ def fits_of_the_sources(fusion, X, y, fits):
 def test_forest_in_every_role(sources):
     """The seed of the fusion reaches all forests."""
     X, y, new, _ = sources
-    forest = RFRegressor(n_estimators=10)
+    forest = rf_model(n_estimators=10)
     settings = {"model": forest, "source_models": forest, "tuner": None}
     one, other = (HighLevelFusion(**settings, **QUIET).run(X, y, new) for _ in range(2))
     for a, b in zip(cv_and_new(one, PAIR), cv_and_new(other, PAIR)):

@@ -11,31 +11,22 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
-from sklearn.base import RegressorMixin
+from sklearn.base import BaseEstimator, RegressorMixin, clone
 from sklearn.decomposition import PCA
 from sklearn.linear_model import Lasso, LinearRegression
 from sklearn.pipeline import make_pipeline
 
 import auto_datafusion
 from auto_datafusion import (
-    GeneticSearch,
-    GridSearch,
-    HighLevelFusion,
-    LowLevelFusion,
-    MidLevelFusion,
-    MLRRegressor,
-    PLSRegressor,
-    RandomSearch,
-    RFRegressor,
-    SVMRegressor,
-    Tuner,
-    fit_report,
+    GeneticSearch, GridSearch, HighLevelFusion, LowLevelFusion, MidLevelFusion, RandomSearch, Regressor,
+    Tuner, fit_report,
 )
-from auto_datafusion.models import BaseModel
-from auto_datafusion.models.base import describe_model
+from auto_datafusion.models.base import describe_model, name_of
+from auto_datafusion.models.profiles import PROFILES, Profile
 from auto_datafusion.spaces import Choice, Integer, Real
+from factories import mlr_model, pls_model, rf_model, svr_model
 
-P, S, M = PLSRegressor, SVMRegressor, MLRRegressor
+P, S, M = pls_model, svr_model, mlr_model
 LOW, MID, HIGH = LowLevelFusion, MidLevelFusion, HighLevelFusion
 FEW = RandomSearch(2)
 OFF = "off"  # The model is used without a tuner.
@@ -43,61 +34,56 @@ OFF = "off"  # The model is used without a tuner.
 
 def forest(**values):
     """Small random forest."""
-    return RFRegressor(n_estimators=4, **values)
+    return rf_model(n_estimators=4, **values)
 
 
-class LassoRegressor(RegressorMixin, BaseModel):
+class LassoRegressor(RegressorMixin, BaseEstimator):
     """Model unknown to the package, with values that depend on the unit of y or have no effect."""
 
-    parameter_kinds = {"penalty": "categorical", "alpha": "real", "max_iter": "integer"}
-    main_parameters = ("penalty", "alpha")
-
-    def __init__(self, penalty="l1", alpha=1.0, max_iter=1000, preprocessing=None):
+    def __init__(self, penalty="l1", alpha=1.0, max_iter=1000):
         self.penalty, self.alpha, self.max_iter = penalty, alpha, max_iter
-        self.preprocessing = preprocessing
 
-    @classmethod
-    def default_space(cls):
-        return {
-            "penalty": Choice(("l1", "none")),
-            "alpha": Real(0.01, 1, log=True, scale="y_std", points=3),
-        }
+    def fit(self, X, y):
+        free = self.penalty == "none"
+        line = LinearRegression() if free else Lasso(alpha=self.alpha, max_iter=self.max_iter)
+        self.line_ = line.fit(X, y)
+        return self
 
-    @staticmethod
-    def _inactive_parameters(params):
-        return ("alpha", "max_iter") if params["penalty"] == "none" else ()
-
-    def _make_estimator(self):
-        if self.penalty == "none":
-            return LinearRegression()
-        return Lasso(alpha=self.alpha, max_iter=self.max_iter)
+    def predict(self, X):
+        return self.line_.predict(X)
 
 
-class PCRRegressor(RegressorMixin, BaseModel):
-    """Model unknown to the package, whose only hyperparameter is a number of components."""
+PROFILES[LassoRegressor] = Profile(
+    {"penalty": Choice(("l1", "none")), "alpha": Real(0.01, 1, log=True, scale="y_std", points=3)},
+    main=("penalty", "alpha"),
+    inactive=lambda params: ("alpha", "max_iter") if params["penalty"] == "none" else (),
+)
 
-    parameter_kinds = {"n_components": "integer"}
-    main_parameters = ("n_components",)
-    exhaustive_search_only = True
 
-    def __init__(self, n_components=2, preprocessing=None):
-        self.n_components, self.preprocessing = n_components, preprocessing
+class PCRRegressor(RegressorMixin, BaseEstimator):
+    """Principal component regression, as an example of a model written by the user."""
 
-    @classmethod
-    def default_space(cls):
-        return {"n_components": Integer(1, 10)}
+    def __init__(self, n_components=2):
+        self.n_components = n_components
+
+    def fit(self, X, y):
+        self.pca_ = PCA(self.n_components, svd_solver="full").fit(X)
+        self.line_ = LinearRegression().fit(self.pca_.transform(X), y)
+        return self
 
     def transform(self, X):
-        return self.estimator_[0].transform(self._process(X))
+        return self.pca_.transform(X)
 
-    def _make_estimator(self):
-        return make_pipeline(PCA(self.n_components, svd_solver="full"), LinearRegression())
-
-    def _space_limits(self, n_samples, n_features):
-        return {"n_components": min(n_samples, n_features)}
+    def predict(self, X):
+        return self.line_.predict(self.transform(X))
 
 
-NAMES = {**vars(auto_datafusion), "LassoRegressor": LassoRegressor, "PCRRegressor": PCRRegressor}
+PROFILES[PCRRegressor] = Profile(
+    {"n_components": Integer(1, 10)}, main=("n_components",), exhaustive=True,
+    limits=lambda n, p: {"n_components": min(n, p)},
+)
+
+NAMES = {**vars(auto_datafusion), **{kind.__name__: kind for kind in PROFILES}}
 
 
 @pytest.fixture
@@ -143,7 +129,7 @@ KEEP_ONE = r"To avoid ambiguity, write the value in only one place\.$"
 DIRECT = r"To keep the value, use {} directly, without a tuner\.$"
 WHOLE = (
     r"{0} will be ignored, because the tuner optimizes all hyperparameters of the default space when "
-    r"space is not given\. .* use space=\{{\*\*{1}\.default_space\(\), {2}\}}\.$"
+    r"space is not given\. .* use space=\{{\*\*Regressor\({1}\(\)\)\.default_space\(\), {2}\}}\.$"
 )
 PAIR = {"C": (1, 9), "epsilon": 0.2}
 
@@ -152,11 +138,11 @@ INDIVIDUAL = {
     # A fixed value of the space replaces the one of the constructor.
     "svm-replaced": (
         S(epsilon=0.3), {"C": (1, 9), "epsilon": 0.5}, FEW, 6,
-        [rf"^epsilon=0.3 set in SVMRegressor will be replaced by epsilon=0.5, fixed in space\. {KEEP_ONE}"],
+        [rf"^epsilon=0.3 set in SVR will be replaced by epsilon=0.5, fixed in space\. {KEEP_ONE}"],
     ),
     "rf-replaced": (
         forest(min_samples_leaf=3), {"max_depth": (2, 4), "min_samples_leaf": 5}, FEW, 6,
-        [rf"^min_samples_leaf=3 set in RFRegressor will be replaced by min_samples_leaf=5.* {KEEP_ONE}"],
+        [rf"^min_samples_leaf=3 set in RandomForestRegressor will be replaced by min_samples_leaf=5.* {KEEP_ONE}"],
     ),
     "new-replaced": (
         LassoRegressor(max_iter=500), {"alpha": (0.1, 1), "max_iter": 900}, FEW, 6,
@@ -165,21 +151,21 @@ INDIVIDUAL = {
     # An interval or a list of the space replaces it.
     "pls-interval": (
         P(4), {"n_components": (1, 3)}, None, 6,
-        [r"^n_components=4 set in PLSRegressor will be ignored, because space optimizes n_components\. "
-         + DIRECT.format("PLSRegressor")],
+        [r"^n_components=4 set in PLSRegression will be ignored, because space optimizes n_components\. "
+         + DIRECT.format("PLSRegression")],
     ),
     "svm-interval": (
         S(C=5, epsilon=0.2), {"C": (1, 9)}, FEW, 6,
-        [r"^C=5 set in SVMRegressor will be ignored, because space optimizes C\. "
-         + DIRECT.format("SVMRegressor")],
+        [r"^C=5 set in SVR will be ignored, because space optimizes C\. "
+         + DIRECT.format("SVR")],
     ),
     "svm-one-of-two": (
         S(C=5, epsilon=0.2), {"C": (1, 9), "gamma": (0.1, 1)}, FEW, 6,
-        [r"^C=5 set in SVMRegressor will be ignored.* To keep the value, remove C from space\.$"],
+        [r"^C=5 set in SVR will be ignored.* To keep the value, remove C from space\.$"],
     ),
     "rf-list": (
         forest(max_depth=3), {"max_depth": [2, 4], "min_samples_leaf": (1, 4)}, FEW, 6,
-        [r"^max_depth=3 set in RFRegressor will be ignored.* remove max_depth from space\.$"],
+        [r"^max_depth=3 set in RandomForestRegressor will be ignored.* remove max_depth from space\.$"],
     ),
     "new-interval": (
         LassoRegressor(alpha=0.5), {"alpha": (0.1, 1)}, FEW, 6,
@@ -188,16 +174,16 @@ INDIVIDUAL = {
     # Without a space, the default one replaces it.
     "pls-default-space": (
         P(4), None, None, 6,
-        [r"^n_components=4 set in PLSRegressor will be ignored, because the tuner optimizes this "
-         r"hyperparameter\. " + DIRECT.format("PLSRegressor")],
+        [r"^n_components=4 set in PLSRegression will be ignored, because the tuner optimizes this "
+         r"hyperparameter\. " + DIRECT.format("PLSRegression")],
     ),
     "svm-default-space": (
         S(C=5, kernel="linear"), None, FEW, 6,
-        [WHOLE.format("^kernel=linear, C=5 set in SVMRegressor", "SVMRegressor", "'kernel': 'linear', 'C': 5")],
+        [WHOLE.format("^kernel=linear, C=5 set in SVR", "SVR", "'kernel': 'linear', 'C': 5")],
     ),
     "rf-default-space": (
         forest(max_features=1), None, FEW, 6,
-        [WHOLE.format("^max_features=1 set in RFRegressor", "RFRegressor", "'max_features': 1")],
+        [WHOLE.format("^max_features=1 set in RandomForestRegressor", "RandomForestRegressor", "'max_features': 1")],
     ),
     "new-default-space": (
         LassoRegressor(alpha=0.5), None, FEW, 6,
@@ -206,24 +192,25 @@ INDIVIDUAL = {
     # Nobody chose an important value.
     "pls-off": (
         P(), OFF, None, 6,
-        [r"^PLSRegressor is going to use n_components=2, the default of the library, because there is no "
-         r"tuner\. .*PLSRegressor\(4\), or let Tuner\(PLSRegressor\(\)\) choose it\. If this choice is"],
+        [r"^PLSRegression is going to use n_components=2, the default of the library, because there is no "
+         r"tuner\. .*PLSRegression\(4, scale=False\), or let Tuner\(PLSRegression\(scale=False\)\) choose it\. "
+         r"If this choice is"],
     ),
     "svm-off": (
         S(), OFF, None, 6,
-        [rf"^SVMRegressor is going to use C=1, epsilon=0.1, the default.* C and epsilon {UNIT}\. Give C and "
-         r"epsilon in the constructor, or optimize them with Tuner\(SVMRegressor\(\)\)\. If this choice is"],
+        [rf"^SVR is going to use C=1, epsilon=0.1, the default.* C and epsilon {UNIT}\. Give C and "
+         r"epsilon in the constructor, or optimize them with Tuner\(SVR\(\)\)\. If this choice is"],
     ),
     "svm-off-epsilon": (
         S(C=10), OFF, None, 6,
-        [rf"^SVMRegressor is going to use epsilon=0.1, the.* of epsilon {UNIT}\. .* optimize it with"],
+        [rf"^SVR is going to use epsilon=0.1, the.* of epsilon {UNIT}\. .* optimize it with"],
     ),
-    "svm-off-c": (S(epsilon=0.3), OFF, None, 6, [r"^SVMRegressor is going to use C=1, the default"]),
+    "svm-off-c": (S(epsilon=0.3), OFF, None, 6, [r"^SVR is going to use C=1, the default"]),
     "new-off": (LassoRegressor(), OFF, None, 6, [rf"^LassoRegressor is going to use alpha=1, .* {UNIT}"]),
     "new-pcr-off": (PCRRegressor(), OFF, None, 6, [r"^PCRRegressor is going to use n_components=2, the"]),
     "svm-not-in-space": (
         S(C=2), {"gamma": (0.1, 1)}, FEW, 6,
-        [rf"^SVMRegressor is going to use epsilon=0.1, .* space does not mention epsilon\. .*{UNIT}"],
+        [rf"^SVR is going to use epsilon=0.1, .* space does not mention epsilon\. .*{UNIT}"],
     ),
     "new-not-in-space": (
         LassoRegressor(), {"max_iter": (500, 900)}, FEW, 6, [r"^LassoRegressor is going to use alpha=1"],
@@ -235,20 +222,20 @@ INDIVIDUAL = {
     # Values of the constructor without effect.
     "svm-off-gamma": (
         S("linear", C=2, epsilon=0.2, gamma=0.5), OFF, None, 6,
-        [r"^gamma=0.5 set in SVMRegressor has no effect with kernel=linear\. Remove gamma, or choose "
+        [r"^gamma=0.5 set in SVR has no effect with kernel=linear\. Remove gamma, or choose "
          r"another value of kernel\.$"],
     ),
     "svm-off-degree": (
         S(C=2, epsilon=0.2, degree=5, coef0=1), OFF, None, 6,
-        [r"^degree=5, coef0=1 set in SVMRegressor have no effect with kernel=rbf\. Remove degree and coef0"],
+        [r"^degree=5, coef0=1 set in SVR have no effect with kernel=rbf\. Remove degree and coef0"],
     ),
     "svm-degree": (
         S("sigmoid", degree=5), PAIR, FEW, 6,
-        [r"^degree=5 set in SVMRegressor has no effect with kernel=sigmoid\. Remove degree"],
+        [r"^degree=5 set in SVR has no effect with kernel=sigmoid\. Remove degree"],
     ),
     "svm-two-kernels": (
         S(degree=5), {**PAIR, "kernel": ["rbf", "linear"]}, FEW, 6,
-        [r"^degree=5 set in SVMRegressor has no effect with kernel=rbf or linear\. Remove degree"],
+        [r"^degree=5 set in SVR has no effect with kernel=rbf or linear\. Remove degree"],
     ),
     "new-off-useless": (
         LassoRegressor("none", alpha=0.3), OFF, None, 6,
@@ -257,7 +244,7 @@ INDIVIDUAL = {
     # Items of the space without effect.
     "svm-useless-item": (
         S("linear"), {**PAIR, "gamma": (0.1, 1)}, FEW, 6,
-        [r"^The space of the tuner contains gamma, which has no effect on SVMRegressor with kernel=linear\. "
+        [r"^The space of the tuner contains gamma, which has no effect on SVR with kernel=linear\. "
          r"Remove gamma from space, or choose another value of kernel\.$"],
     ),
     "svm-useless-items": (
@@ -270,54 +257,54 @@ INDIVIDUAL = {
     # Fewer combinations than the number of candidates written.
     "svm-few": (
         S(epsilon=0.2), {"C": [1, 2, 3]}, RandomSearch(20), 6,
-        [r"^RandomSearch\(n_iter=20\) is going to evaluate only 3 candidates of SVMRegressor, .*longer lists"],
+        [r"^RandomSearch\(n_iter=20\) is going to evaluate only 3 candidates of SVR, .*longer lists"],
     ),
     "rf-few": (
         forest(), {"max_depth": [2, 3], "min_samples_leaf": [1, 2]}, RandomSearch(5), 6,
-        [r"^RandomSearch\(n_iter=5\) is going to evaluate only 4 candidates of RFRegressor"],
+        [r"^RandomSearch\(n_iter=5\) is going to evaluate only 4 candidates of RandomForestRegressor"],
     ),
     # All values are equivalent when there are few columns.
     "rf-equivalent": (
         forest(), {"max_features": (0.1, 0.4), "max_depth": (2, 4)}, FEW, 3,
-        [r"^RFRegressor: with 3 columns, all values of max_features in the space are equivalent to "
+        [r"^RandomForestRegressor: with 3 columns, all values of max_features in the space are equivalent to "
          r"max_features=1, so optimizing it has no effect\. .* integers, e\.g\. 'max_features': \[1, 3\]\.$"],
     ),
     "rf-equivalent-list": (
         forest(), {"max_features": ["sqrt", 0.3], "max_depth": (2, 4)}, FEW, 3,
-        [r"^RFRegressor: with 3 columns, all values of max_features"],
+        [r"^RandomForestRegressor: with 3 columns, all values of max_features"],
     ),
     # Values that do not change the predictions, only if they are compared.
     "rf-technical": (
         forest(), {"n_jobs": [1, 2], "max_depth": [2, 3]}, FEW, 6,
-        [r"^The space of the tuner optimizes n_jobs, which does not change the predictions of RFRegressor, so "
+        [r"^The space of the tuner optimizes n_jobs, which does not change the predictions of RandomForestRegressor, so "
          r"all its options are equivalent\. Remove n_jobs from space, or give it a single value\.$"],
     ),
     "svm-technical": (
         S(epsilon=0.2), {"C": (1, 9), "verbose": [False, True], "cache_size": (100, 200)}, FEW, 6,
-        [r"optimizes cache_size and verbose, which do not change the predictions of SVMRegressor, "
+        [r"optimizes cache_size and verbose, which do not change the predictions of SVR, "
          r"so all their options are equivalent\. Remove cache_size and verbose from space, or give each of them"],
     ),
     "mlr-technical": (
         M(), {"positive": [True, False], "copy_X": [True, False]}, GridSearch(), 6,
-        [r"optimizes copy_X, which does not change the predictions of MLRRegressor"],
+        [r"optimizes copy_X, which does not change the predictions of LinearRegression"],
     ),
     "mlr-useless": (
         M(tol=0.1), {"positive": [True], "fit_intercept": [True, False]}, GridSearch(), 6,
-        [r"^tol=0.1 set in MLRRegressor has no effect with the other hyperparameters\. Remove tol\.$"],
+        [r"^tol=0.1 set in LinearRegression has no effect with the other hyperparameters\. Remove tol\.$"],
     ),
     "pls-other-values": (
-        P(4, scale=True), None, None, 6, [r"^n_components=4 set in PLSRegressor will be ignored"],
+        P(4, scale=True), None, None, 6, [r"^n_components=4 set in PLSRegression will be ignored"],
     ),
     "pls-scale-replaced": (
-        P(scale=True), {"n_components": (1, 3), "scale": False}, None, 6,
-        [rf"^scale=True set in PLSRegressor will be replaced by scale=False, fixed in space\. {KEEP_ONE}"],
+        P(scale=False), {"n_components": (1, 3), "scale": True}, None, 6,
+        [rf"^scale=False set in PLSRegression will be replaced by scale=True, fixed in space\. {KEEP_ONE}"],
     ),
     "pls-scale-off": (
-        P(scale=True), OFF, None, 6, [r"^PLSRegressor is going to use n_components=2, the default of the"],
+        P(scale=True), OFF, None, 6, [r"^PLSRegression is going to use n_components=2, the default of the"],
     ),
     "rf-one-column": (
         forest(), {"max_features": [0.5, 1.0], "max_depth": (2, 4)}, FEW, 1,
-        [r"^RFRegressor: with 1 column, .* no effect\. Remove max_features from space\.$"],
+        [r"^RandomForestRegressor: with 1 column, .* no effect\. Remove max_features from space\.$"],
     ),
 }
 IMPOSSIBLE = INDIVIDUAL.pop("new-useless-item")  # Nothing remains to be searched: it is an error.
@@ -370,7 +357,8 @@ SILENT = {
     "pls-off-scale": (P(3, scale=True, max_iter=100), OFF, None, 6),
     "mlr": (M(fit_intercept=False), {"positive": [True, False]}, GridSearch(), 6),
     "rf-other-parameters": (
-        forest(n_jobs=2), {"max_samples": (0.5, 0.9), "ccp_alpha": (0, 1), "verbose": 0, "criterion": "poisson"}, FEW, 6,
+        forest(n_jobs=2), {"max_samples": (0.5, 0.9), "ccp_alpha": (0, 1), "verbose": 0, "criterion": "poisson"},
+        FEW, 6,
     ),
     "svm-technical-fixed": (S(epsilon=0.2, cache_size=100), {"C": (1, 9), "verbose": [False]}, FEW, 6),
     "svm-default-number": (S(epsilon=0.2), {"C": [1, 2]}, RandomSearch(), 6),
@@ -390,7 +378,7 @@ def test_reductions_of_the_default_space_are_messages(small, observe):
     for space in (None, P.default_space()):
         assert any("n_components was limited to 6" in m for m in observe(
             lambda space=space: train(P(), space, None, X, y)).messages)
-    for space in (None, RFRegressor.default_space()):
+    for space in (None, rf_model.default_space()):
         found = observe(lambda space=space: train(forest(), space, FEW, X[:, :3], y)).messages
         assert sum("with 3 columns, all values of max_features" in text for text in found) == 1
 
@@ -407,7 +395,12 @@ PLACES = {
     "high-source": (HIGH, lambda model: {"source_models": {"a": M(), "b": model}}, r"source_models\['b'\]"),
     "high-candidate": (HIGH, lambda model: {"source_models": [M(), model]}, r"source_models\[1\]"),
 }
-EXTRACTORS = (PLSRegressor, PCRRegressor)
+def fresh(model):
+    """Return a model of the same class with the default values of its library."""
+    return Regressor(type(getattr(model, "model", model))())
+
+
+EXTRACTORS = ("PLSRegression", "PCRRegressor")
 
 # Model, hyperparameter with a value of the constructor, and the fixed value and interval of the space.
 MODELS = {
@@ -421,7 +414,7 @@ WHERE = [
     (model, place)
     for model in MODELS
     for place in PLACES
-    if "extractor" not in PLACES[place][2] or isinstance(MODELS[model][0], EXTRACTORS)
+    if "extractor" not in PLACES[place][2] or name_of(MODELS[model][0]) in EXTRACTORS
 ]
 
 
@@ -437,7 +430,7 @@ def test_fusion_explains_the_values_replaced(sources, observe, name, place):
     """The values of all models are explained, with the argument that contains each one."""
     model, parameter, value, fixed, interval = MODELS[name]
     fusion, arguments, where = PLACES[place]
-    owner = type(model).__name__
+    owner = name_of(model)
     given = rf"^{parameter}={value} set in {owner} \({where}\) will be"
     every = given.replace(" set in", ", epsilon=0.2 set in") if name == "svm" else given
     situations = {
@@ -457,7 +450,7 @@ def test_fusion_explains_the_values_replaced(sources, observe, name, place):
         ),
     }
     for situation, (space, expected) in situations.items():
-        exhaustive = isinstance(model, EXTRACTORS) or situation == "replaced"
+        exhaustive = name_of(model) in EXTRACTORS or situation == "replaced"
         tuner = Tuner(search=None if exhaustive else FEW, space=space)
         found = observe(lambda tuner=tuner: fuse(sources, fusion, tuner, **arguments(model)))
         only = [text for text in found.warnings if "will not be optimized" not in text]
@@ -476,8 +469,8 @@ IMPORTANT = {
 @pytest.mark.parametrize(("name", "place"), WHERE)
 def test_fusion_explains_the_values_nobody_chose(sources, observe, name, place):
     fusion, arguments, where = PLACES[place]
-    model = forest() if name == "rf" else type(MODELS[name][0])()
-    owner = type(model).__name__
+    model = forest() if name == "rf" else fresh(MODELS[name][0])
+    owner = name_of(model)
     for tuner, reason in (
         (None, "the tuner is turned off"),
         (Tuner(space={owner: {}}), "(its space is empty|space does not mention)"),
@@ -498,90 +491,95 @@ def test_one_warning_lists_all_places(sources, observe):
     """Identical explanations are joined, and different ones are not."""
     models = {"a": P(), "b": P(3), "c": P()}
     found = observe(lambda: fuse(sources, MID, None, "abc", extractor=models)).warnings
-    matches(found, [r"^PLSRegressor \(extractor\['a'\], extractor\['c'\]\) is going to use n_components=2"])
+    matches(found, [r"^PLSRegression \(extractor\['a'\], extractor\['c'\]\) is going to use n_components=2"])
     models = {"a": S(C=10, epsilon=0.2), "b": S(C=50, epsilon=0.2), "c": S(C=10, epsilon=0.2)}
-    tuner = Tuner(space={"SVMRegressor": {"C": 50, "gamma": (0.1, 1)}}, search=FEW)
+    tuner = Tuner(space={"SVR": {"C": 50, "gamma": (0.1, 1)}}, search=FEW)
     found = observe(lambda: fuse(sources, HIGH, tuner, "abc", source_models=models)).warnings
     matches(found, [
-        r"^C=10 set in SVMRegressor \(source_models\['a'\], source_models\['c'\]\) will be replaced by C=50, "
-        r"fixed in space for every SVMRegressor of the fusion\. .* remove C from the entry 'SVMRegressor'"
+        r"^C=10 set in SVR \(source_models\['a'\], source_models\['c'\]\) will be replaced by C=50, "
+        r"fixed in space for every SVR of the fusion\. .* remove C from the entry 'SVR'"
     ])
 
 
 FUSIONS = {
     # The data are too small for the interval written: sources and final model.
     "low-reduced": (
-        LOW, {}, Tuner(space={"PLSRegressor": {"n_components": (1, 9)}}),
-        [r"^PLSRegressor: n_components is limited by the size of the data to 8 for a; 6 for b$"],
+        LOW, {}, Tuner(space={"PLSRegression": {"n_components": (1, 9)}}),
+        [r"^PLSRegression: n_components is limited by the size of the data to 8 for a; 6 for b$"],
     ),
     "mid-reduced": (
-        MID, {}, Tuner(space={"PLSRegressor": {"n_components": (1, 7)}}), [r"limited .* to 6 for b$"],
+        MID, {}, Tuner(space={"PLSRegression": {"n_components": (1, 7)}}), [r"limited .* to 6 for b$"],
     ),
     "mid-final-reduced": (
         MID, {"model": PCRRegressor(), "extractor": P(3)},
-        Tuner(space={"PLSRegressor": {}, "PCRRegressor": {"n_components": (1, 7)}}),
+        Tuner(space={"PLSRegression": {}, "PCRRegressor": {"n_components": (1, 7)}}),
         [r"^PCRRegressor: n_components is limited by the size of the data to 6 for a\+b$"],
     ),
     "high-final-reduced": (
-        HIGH, {"model": P(), "source_models": M()}, Tuner(space={"PLSRegressor": {"n_components": (1, 4)}}),
-        [r"^PLSRegressor: n_components is limited by the size of the data to 2 for a\+b$"],
+        HIGH, {"model": P(), "source_models": M()}, Tuner(space={"PLSRegression": {"n_components": (1, 4)}}),
+        [r"^PLSRegression: n_components is limited by the size of the data to 2 for a\+b$"],
     ),
     # Nothing is optimized, although a strategy was given.
     "mlr-search": (LOW, {"model": M()}, Tuner(search=FEW), [r"^RandomSearch has no effect .* no model is"]),
     "svm-search": (
-        LOW, {"model": S(C=2, epsilon=0.2)}, Tuner(search=GridSearch(), space={"SVMRegressor": {}}),
+        LOW, {"model": S(C=2, epsilon=0.2)}, Tuner(search=GridSearch(), space={"SVR": {}}),
         [r"^GridSearch has no effect in this fusion, since no model is optimized\.$"],
     ),
     "pls-search": (
-        LOW, {"model": P(3)}, Tuner(search=GeneticSearch(), space={"PLSRegressor": {}}),
+        LOW, {"model": P(3)}, Tuner(search=GeneticSearch(), space={"PLSRegression": {}}),
         [r"^GeneticSearch has no effect in this fusion, since no model is optimized\.$"],
     ),
     "pls-strategy": (
-        LOW, {}, Tuner(search=RandomSearch(9), space={"PLSRegressor": {"n_components": [1, 2]}}),
-        [r"^RandomSearch has no effect in this fusion, since PLSRegressor always tries all numbers of latent"],
+        LOW, {}, Tuner(search=RandomSearch(9), space={"PLSRegression": {"n_components": [1, 2]}}),
+        [r"^RandomSearch has no effect in this fusion, since PLSRegression always tries all numbers of latent"],
     ),
     # Values without effect.
     "useless-value": (
         LOW, {"model": S("linear", C=2, epsilon=0.2, gamma=0.5)}, None,
-        [r"^gamma=0.5 set in SVMRegressor \(model\) has no effect with kernel=linear\. Remove gamma"],
+        [r"^gamma=0.5 set in SVR \(model\) has no effect with kernel=linear\. Remove gamma"],
     ),
     "useless-item": (
         HIGH, {"source_models": {"a": S("linear", C=2, epsilon=0.2), "b": P(3)}},
-        Tuner(space={"SVMRegressor": {"gamma": (0.1, 1)}, "PLSRegressor": {}}),
-        [r"^The space of the tuner contains gamma, which has no effect on SVMRegressor "
+        Tuner(space={"SVR": {"gamma": (0.1, 1)}, "PLSRegression": {}}),
+        [r"^The space of the tuner contains gamma, which has no effect on SVR "
          r"\(source_models\['a'\]\) with kernel=linear, so nothing will be optimized in this model\. Remove"],
     ),
     # Only fixed values.
     "rf-only-fixed": (
-        LOW, {"model": forest()}, Tuner(space={"RFRegressor": {"max_depth": 3}}),
-        [r"^RFRegressor will not be optimized, because its space contains only fixed values\. .*_depth': 3"],
+        LOW, {"model": forest()}, Tuner(space={"RandomForestRegressor": {"max_depth": 3}}),
+        [r"^RandomForestRegressor will not be optimized, because its space contains only fixed values\. .*_depth': 3"],
     ),
     "pls-only-scale": (
-        MID, {"extractor": P(3)}, Tuner(space={"PLSRegressor": {"scale": True}}),
-        [r"^PLSRegressor will not be optimized, .*\{\*\*PLSRegressor\.default_space\(\), 'scale': True\}\}\.$"],
+        MID, {"extractor": P(3)}, Tuner(space={"PLSRegression": {"scale": True}}),
+        [r"^scale=False set in PLSRegression \(extractor\) will be replaced by scale=True, fixed in space for every",
+         r"^PLSRegression will not be optimized, .*"
+         r"\{\*\*Regressor\(PLSRegression\(\)\)\.default_space\(\), 'scale': True\}\}\.$"],
     ),
     # Values that do not change the predictions: one warning with all the places.
     "technical": (
         HIGH, {"model": forest(), "source_models": {"a": forest(), "b": P(3)}},
-        Tuner(search=FEW, space={"PLSRegressor": {}, "RFRegressor": {"n_jobs": [1, 2], "max_depth": [2, 3]}}),
-        [r"^The space of the tuner optimizes n_jobs, which does not change the predictions of RFRegressor "
+        Tuner(
+            search=FEW,
+            space={"PLSRegression": {}, "RandomForestRegressor": {"n_jobs": [1, 2], "max_depth": [2, 3]}},
+        ),
+        [r"^The space of the tuner optimizes n_jobs, which does not change the predictions of RandomForestRegressor "
          r"\((model, source_models\['a'\]|source_models\['a'\], model)\), so all its options are equivalent"],
     ),
     # Linear regression follows the same rules when the space or the constructor mentions it.
     "mlr-replaced": (
-        HIGH, {"model": M(positive=True)}, Tuner(space={"MLRRegressor": {"positive": [True, False]}}),
-        [r"^positive=True set in MLRRegressor \(model\) will be ignored, because space optimizes positive"],
+        HIGH, {"model": M(positive=True)}, Tuner(space={"LinearRegression": {"positive": [True, False]}}),
+        [r"^positive=True set in LinearRegression \(model\) will be ignored, because space optimizes positive"],
     ),
     # Fewer combinations than the number of candidates written.
     "few": (
-        LOW, {"model": S(epsilon=0.2)}, Tuner(search=RandomSearch(7), space={"SVMRegressor": {"C": [1, 2]}}),
-        [r"^RandomSearch\(n_iter=7\) is going to evaluate only 2 candidates of SVMRegressor"],
+        LOW, {"model": S(epsilon=0.2)}, Tuner(search=RandomSearch(7), space={"SVR": {"C": [1, 2]}}),
+        [r"^RandomSearch\(n_iter=7\) is going to evaluate only 2 candidates of SVR"],
     ),
     # All values are equivalent: the final model of the high level has one column per source.
     "rf-final": (
         HIGH, {"model": forest(), "source_models": M()},
-        Tuner(search=FEW, space={"RFRegressor": {"max_features": (0.1, 0.4), "max_depth": (2, 3)}}),
-        [r"^RFRegressor: with 2 columns \(a\+b\), all values of max_features .* 'max_features': \[1, 2\]\.$"],
+        Tuner(search=FEW, space={"RandomForestRegressor": {"max_features": (0.1, 0.4), "max_depth": (2, 3)}}),
+        [r"^RandomForestRegressor: with 2 columns \(a\+b\), all values of max_features .* 'max_features': \[1, 2\]\.$"],
     ),
 }
 
@@ -594,16 +592,16 @@ def test_fusion_explains_each_situation(sources, observe, case):
 
 def test_messages_of_a_fusion(sources, observe):
     """The decisions of the package are described without a warning."""
-    space = {"SVMRegressor": {"C": [1, 2], "epsilon": 1}}
+    space = {"SVR": {"C": [1, 2], "epsilon": 1}}
     tuner = Tuner(search=GridSearch(one_standard_error=True), space=space)
     found = observe(lambda: fuse(sources, HIGH, tuner, "abc", model=S()))
     assert found.warnings == []
     for text in (
-        "PLSRegressor: optimized: n_components | default space, because the space of the tuner has no entry "
-        "for PLSRegressor",
-        "one_standard_error applies to PLSRegressor; SVMRegressor: the candidate with the smallest error is "
+        "PLSRegression: optimized: n_components | fixed: scale=False | default space, because the space of the "
+        "tuner has no entry for PLSRegression",
+        "one_standard_error applies to PLSRegression; SVR: the candidate with the smallest error is "
         "selected",
-        "PLSRegressor: n_components is limited by the size of the data to 8 for a; 6 for b; 5 for c",
+        "PLSRegression: n_components is limited by the size of the data to 8 for a; 6 for b; 5 for c",
     ):
         assert found.messages.count(f"[HighLevelFusion] {text}") == 1, text
     found = observe(lambda: fuse(sources, HIGH, Tuner(search=FEW), "abc", model=forest()))
@@ -617,13 +615,17 @@ def test_linear_regression_is_mentioned_only_if_the_user_configures_it(sources, 
     """It has no default space, so that a message about it would only be noise."""
     for arguments, space, expected in (
         ({}, None, None),
-        ({}, {"MLRRegressor": {}}, None),
-        ({"model": M(positive=True)}, None, "Not optimized: MLRRegressor(positive=True)"),
-        ({}, {"MLRRegressor": {"positive": True}}, "Not optimized: MLRRegressor(positive=True)"),
-        ({}, {"MLRRegressor": {"positive": [True, False]}}, "MLRRegressor: optimized: positive"),
+        ({}, {"LinearRegression": {}}, None),
+        ({"model": M(positive=True)}, None, "Not optimized: LinearRegression(positive=True)"),
+        ({}, {"LinearRegression": {"positive": True}}, "Not optimized: LinearRegression(positive=True)"),
+        ({}, {"LinearRegression": {"positive": [True, False]}}, "LinearRegression: optimized: positive"),
     ):
         found = observe(lambda a=arguments, s=space: fuse(sources, HIGH, Tuner(space=s), **a))
-        mentions = [text for text in found.messages if "MLRRegressor" in text and "Combination" not in text]
+        listed = ("Combination", "-> LinearRegression")  # The results and the list of the steps.
+        mentions = [
+            text for text in found.messages
+            if "LinearRegression" in text and not any(part in text for part in listed)
+        ]
         assert found.warnings == []
         assert mentions == ([] if expected is None else [f"[HighLevelFusion] {expected}"])
 
@@ -636,14 +638,14 @@ def test_technical_parameters_are_stored_but_not_shown(small, observe):
         (P(3), "tol", 1e-3), (M(), "copy_X", False),
     ):  # fmt: skip
         standard = observe(lambda model=model: train(model, OFF, X=X, y=y)).result
-        changed = type(model)(**{**model.get_params(deep=False), name: value})
+        changed = clone(model).set_params(**{name: value})
         other = observe(lambda changed=changed: train(changed, OFF, X=X, y=y)).result
         assert repr(other) == repr(standard) and name not in repr(other)
         assert other.metadata["parameters"] == {**standard.metadata["parameters"], name: value}
 
 
 def test_default_entries_are_described_only_beside_others(sources, observe):
-    for tuner in (Tuner(), Tuner(space={"PLSRegressor": {"n_components": (1, 3)}})):
+    for tuner in (Tuner(), Tuner(space={"PLSRegression": {"n_components": (1, 3)}})):
         assert not any("default space" in text for text in observe(
             lambda tuner=tuner: fuse(sources, LOW, tuner)).messages)
 
@@ -656,11 +658,11 @@ def test_empty_space_of_a_fusion_is_an_error(sources, observe, readable):
             LowLevelFusion(model, tuner=Tuner(space={})).run(X, y)
         text = str(caught.value)
         readable(text)
-        owner = type(model).__name__
+        owner = name_of(model)
         for advice in ("tuner=Tuner()", "tuner=None", f"tuner=Tuner(space={{'{owner}': {{}}}})"):
             assert f"{advice}." in text
             tuner = eval(advice.removeprefix("tuner="), dict(NAMES))
-            if tuner and tuner.space is None and owner != "PLSRegressor":
+            if tuner and tuner.space is None and owner != "PLSRegression":
                 tuner.set_params(search=FEW)
             result = observe(lambda model=model, tuner=tuner: fuse(sources, LOW, tuner, model=model)).result
             assert (result.metadata["n_optimizations"]["sources"] > 0) == (advice == "tuner=Tuner()")
@@ -669,10 +671,10 @@ def test_empty_space_of_a_fusion_is_an_error(sources, observe, readable):
 # ----------------------------------------------------------------------------- the advice is correct
 def follow(text, model, space, search):
     """Do exactly what a warning recommends, as a user would."""
-    standard = type(model)().get_params()
+    standard = fresh(model).hyperparameters()
     if found := re.search(r"use (?:tuner=Tuner\()?space=(\{.*?\})\)?\.", text):
         advised = eval(found[1], dict(NAMES))
-        return model, advised.get(type(model).__name__, advised), search
+        return model, advised.get(name_of(model), advised), search
     if re.search(r"use \w+ directly, without a tuner", text):
         return model, OFF, None
     if found := re.search(r"[Rr]emove (.+?) from (?:space|the entry)", text):
@@ -687,7 +689,7 @@ def follow(text, model, space, search):
         return model.set_params(**values), space, search
     elif found := re.search(r"or start from the default intervals: \{(.*), \.\.\.\}", text):
         return model, {**eval(f"{{{found[1]}}}", dict(NAMES)), **space}, search
-    elif found := re.search(r"e\.g\. (\w+\(\d\)), or", text):
+    elif found := re.search(r"e\.g\. (\w+\(\d[^)]*\)), or", text):
         return eval(found[1], dict(NAMES)), space, search
     elif found := re.search(r"write integers, e\.g\. (.*)\.$", text):
         return model, {**space, **eval(f"{{{found[1]}}}", dict(NAMES))}, search
@@ -705,7 +707,7 @@ def follow(text, model, space, search):
 def test_advice_for_an_individual_model_solves_the_problem(small, observe, case):
     model, space, search, columns, _ = INDIVIDUAL[case]
     X, y = small[0][:, :columns], small[1]
-    model = type(model)(**model.get_params())
+    model = clone(model)
     for _ in range(4):
         found = observe(lambda: train(model, space, search, X, y)).warnings
         if not found:
@@ -720,7 +722,7 @@ def test_advice_for_an_individual_model_solves_the_problem(small, observe, case)
 @pytest.mark.parametrize("kind", ["replaced", "ignored", "default", "keep", "off", "empty", "one-of-two"])
 def test_advice_for_a_fusion_solves_the_problem(sources, observe, name, kind):
     model, parameter, _, fixed, interval = MODELS[name]
-    owner, other = type(model).__name__, {"svm": {"gamma": (0.1, 1)}, "rf": {"max_depth": (2, 3)}}.get(name, {})
+    owner, other = name_of(model), {"svm": {"gamma": (0.1, 1)}, "rf": {"max_depth": (2, 3)}}.get(name, {})
     entry = {
         "replaced": {parameter: fixed},
         "ignored": {parameter: interval},
@@ -729,10 +731,10 @@ def test_advice_for_a_fusion_solves_the_problem(sources, observe, name, kind):
     if kind == "empty":
         entry = {}
     if kind in ("off", "empty"):
-        model = forest() if name == "rf" else type(model)()
-    model = type(model)(**model.get_params())
+        model = forest() if name == "rf" else fresh(model)
+    model = clone(model)
     for _ in range(4):
-        search = None if isinstance(model, EXTRACTORS) or not entry and entry is not None else FEW
+        search = None if name_of(model) in EXTRACTORS or not entry and entry is not None else FEW
         tuner = None if kind == "off" else Tuner(search=search, space=None if entry is None else {owner: entry})
         found = observe(lambda tuner=tuner: fuse(sources, LOW, tuner, model=model, combinations=[("a", "b")]))
         texts = [text for text in found.warnings if "no effect in this fusion" not in text]
@@ -755,7 +757,7 @@ def test_warnings_do_not_depend_on_verbose(small, sources, observe):
     quiet = observe(lambda: train(S(C=5), None, FEW, X, y, verbose=0))
     assert quiet.warnings == loud.warnings and len(loud.warnings) == 1
     assert quiet.messages == [] and loud.messages
-    tuner = Tuner(space={"PLSRegressor": {"n_components": (1, 9)}})
+    tuner = Tuner(space={"PLSRegression": {"n_components": (1, 9)}})
     loud = observe(lambda: fuse(sources, HIGH, tuner, "abc", model=S(C=5, epsilon=1)))
     quiet = observe(lambda: fuse(sources, HIGH, tuner, "abc", model=S(C=5, epsilon=1), verbose=0))
     assert quiet.warnings == loud.warnings and len(loud.warnings) == 2
@@ -771,14 +773,14 @@ def test_one_warning_per_execution(sources, observe, fusion):
     models = {"model": S(C=5)} if fusion is LOW else {"model": S(C=5), LEVEL_ARGUMENT[fusion]: P(4)}
     found = observe(lambda: fuse(sources, fusion, Tuner(search=FEW), "abc", **models)).warnings
     assert len(found) == len(models)
-    assert sum("C=5 set in SVMRegressor (model) will be ignored" in text for text in found) == 1
+    assert sum("C=5 set in SVR (model) will be ignored" in text for text in found) == 1
 
     # The tuner of each source and combination would give these explanations by itself.
-    space = {"SVMRegressor": {"C": [1, 2]}, "PLSRegressor": {"n_components": (1, 7)}}
+    space = {"SVR": {"C": [1, 2]}, "PLSRegression": {"n_components": (1, 7)}}
     tuner = Tuner(search=RandomSearch(7), space=space)
     found = observe(lambda: fuse(sources, fusion, tuner, "abc", model=S())).warnings
-    limits = "mentions PLSRegressor, which is not used" if fusion is LOW else "limited .* to 6 for b; 5 for c"
-    matches(found, ["^SVMRegressor .* epsilon=0.1", r"^RandomSearch\(n_iter=7\) .* only 2", limits])
+    limits = "mentions PLSRegression, which is not used" if fusion is LOW else "limited .* to 6 for b; 5 for c"
+    matches(found, ["^SVR .* epsilon=0.1", r"^RandomSearch\(n_iter=7\) .* only 2", limits])
 
 
 # Configuration with a warning, and the same request written without ambiguity.
@@ -802,7 +804,7 @@ def test_explanations_do_not_change_the_numbers(small, observe, case):
     X, y = small
     outcomes = []
     for model, space, *search in EQUIVALENT[case]:
-        search = search[0] if search else (None if isinstance(model, P) else FEW)
+        search = search[0] if search else (None if name_of(model) == "PLSRegression" else FEW)
         outcomes.append(observe(lambda m=model, s=space, q=search: train(m, s, q, X, y)))
     one, other = outcomes
     assert len(one.warnings) > len(other.warnings)
@@ -836,7 +838,7 @@ def test_equivalent_values_agree_with_scikit_learn(columns, observe):
     for value in VALUES:
         fitted = forest(max_features=value, random_state=0).fit(X, y)
         used[value, type(value)] = fitted.estimator_.estimators_[0].max_features_
-        assert RFRegressor._effective_value("max_features", value, columns) == used[value, type(value)]
+        assert Regressor._effective_value("max_features", value, columns) == used[value, type(value)]
     for options in ([0.05, 0.3, 0.5], ["sqrt", "log2"], [0.7, 1.0], [1, 0.05], [1, 2], [None, 1.0]):
         equivalent = len({used[value, type(value)] for value in options}) == 1
         space = {"max_features": options, "max_depth": [2, 3]}
@@ -855,8 +857,8 @@ def test_one_variable_and_all_variables_are_written_differently(small, observe):
     """``1`` is one variable per split, whereas ``1.0`` is all of them."""
     assert "max_features=1.0" in describe_model(forest(max_features=1.0))
     assert describe_model(forest(max_features=1)).endswith("max_features=1)")
-    assert RFRegressor(max_features=1)._changed_parameters() == {"max_features": 1}
-    assert RFRegressor(max_features=1.0)._changed_parameters() == {}
+    assert rf_model(max_features=1)._changed_parameters() == {"max_features": 1}
+    assert rf_model(max_features=1.0)._changed_parameters() == {}
     X, y = small
     errors = []
     for value in (1, 1.0):
@@ -874,7 +876,7 @@ def test_reference_estimators_ignore_what_the_warnings_say(small):
     X, y = small
     values = {"gamma": 0.03, "degree": 5, "coef0": 2.0}
     for kernel in ("linear", "rbf", "poly", "sigmoid"):
-        useless = S._inactive_parameters({"kernel": kernel})
+        useless = S()._inactive_parameters({"kernel": kernel})
         base = S(kernel, C=0.5, epsilon=0.2, gamma=0.01).fit(X, y).predict(X)
         for name, value in values.items():
             other = S(**{"kernel": kernel, "C": 0.5, "epsilon": 0.2, "gamma": 0.01, name: value})

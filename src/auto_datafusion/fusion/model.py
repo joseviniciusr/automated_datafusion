@@ -41,6 +41,7 @@ import numpy as np
 import pandas as pd
 
 from .._validation import check_same_index, check_y, located
+from ..models.base import name_of
 from ..preprocessing import PreprocessingChain
 from ..tasks import get_task_profile
 from ._checks import SourceLayout, check_new_data, label_of
@@ -56,7 +57,7 @@ class FusedModel:
 
     Parameters
     ----------
-    final_model : BaseModel
+    final_model : Regressor
         Fitted final model.
     stage : SourceStage
         Fitted calculations that precede the final model.
@@ -74,9 +75,9 @@ class FusedModel:
         Sources used.
     level : str
         Level of the fusion.
-    final_model_ : BaseModel
+    final_model_ : Regressor
         Final model of this package. PLS offers, for instance, ``vip_scores()``.
-    source_models_ : dict of str to BaseModel
+    source_models_ : dict of str to Regressor
         Model of each source: the PLS that provides the scores (mid level) or the one that provides
         the predictions (high level). Empty at low level.
     source_preprocessing_ : dict of str to PreprocessingChain or None
@@ -92,7 +93,7 @@ class FusedModel:
     >>> result = HighLevelFusion(random_state=0, verbose=0).run(data.X, data.y)
     >>> model = result["source_1", "source_2"].model
     >>> model
-    FusedModel(source_1+source_2, high level, MLRRegressor)
+    FusedModel(source_1+source_2, high level, LinearRegression)
     >>> model.features
                     column    source    variable
     0  source_1:prediction  source_1  prediction
@@ -239,7 +240,7 @@ class FusedModel:
 
     def __repr__(self) -> str:
         """Return a short description."""
-        final = type(self.final_model_).__name__
+        final = name_of(self.final_model_)
         return f"{type(self).__name__}({label_of(self.combination)}, {self.level} level, {final})"
 
     def _joined(self, X: Any) -> pd.DataFrame:

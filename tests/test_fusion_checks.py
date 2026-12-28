@@ -6,24 +6,13 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.svm import SVR
 
 from auto_datafusion import (
-    SNV,
-    AutoScaler,
-    GeneticSearch,
-    GridSearch,
-    HighLevelFusion,
-    LowLevelFusion,
-    MeanCenter,
-    MidLevelFusion,
-    MLRRegressor,
-    PLSRegressor,
-    PoissonScaler,
-    RandomSearch,
-    RFRegressor,
-    SVMRegressor,
-    Tuner,
+    SNV, AutoScaler, GeneticSearch, GridSearch, HighLevelFusion, LowLevelFusion, MeanCenter, MidLevelFusion,
+    PoissonScaler, RandomSearch, Tuner,
 )
+from factories import mlr_model, pls_model, rf_model, svr_model
 
 LOW, MID, HIGH = LowLevelFusion, MidLevelFusion, HighLevelFusion
 LEVELS = [LOW, MID, HIGH]
@@ -39,13 +28,13 @@ def space(**content):
 COMMON = {
     "model-none": ({"model": None}, "model is indispensable.*Omit it to use the default"),
     "model-false": ({"model": False}, "model is indispensable"),
-    "model-list": ({"model": [PLSRegressor(), SVMRegressor()]}, "accepts a single model.*got list"),
-    "model-dict": ({"model": {"a": PLSRegressor()}}, "accepts a single model.*got dict"),
-    "model-tuner": ({"model": Tuner(SVMRegressor())}, "model received a Tuner.*model=SVMRegressor()"),
-    "model-class": ({"model": SVMRegressor}, r"received the class SVMRegressor.*SVMRegressor\(\)"),
-    "model-text": ({"model": "pls"}, "model must be a model of this package.*'pls'"),
+    "model-list": ({"model": [pls_model(), svr_model()]}, "accepts a single model.*got list"),
+    "model-dict": ({"model": {"a": pls_model()}}, "accepts a single model.*got dict"),
+    "model-tuner": ({"model": Tuner(svr_model())}, "model received a Tuner.*model=SVR()"),
+    "model-class": ({"model": SVR}, r"received the class SVR.*SVR\(\)"),
+    "model-text": ({"model": "pls"}, "model must be a model, such as .*'pls'"),
     "model-steps": (
-        {"model": PLSRegressor(preprocessing=AutoScaler())},
+        {"model": pls_model(preprocessing=AutoScaler())},
         "cannot have preprocessing steps.*fused_preprocessing",
     ),
     "steps-class": ({"preprocessing": SNV}, r"preprocessing.*class SNV.*SNV\(\)"),
@@ -54,7 +43,7 @@ COMMON = {
     "steps-data": ({"preprocessing": {"b": [MeanCenter(), PoissonScaler()]}}, "source 'b'.*PoissonScaler .step 2"),
     "fused-dict": ({"fused_preprocessing": {"a": AutoScaler()}}, "fused_preprocessing.*dictionary"),
     "fused-class": ({"fused_preprocessing": AutoScaler}, "fused_preprocessing.*class AutoScaler"),
-    "tuner-model": ({"tuner": Tuner(SVMRegressor())}, "tuner contains a model.*without a model"),
+    "tuner-model": ({"tuner": Tuner(svr_model())}, "tuner contains a model.*without a model"),
     "tuner-class": ({"tuner": Tuner}, r"class Tuner.*Tuner\(\)"),
     "tuner-search": ({"tuner": RandomSearch(5)}, "tuner must be a Tuner without a model"),
     "tuner-true": ({"tuner": True}, "tuner must be a Tuner.*got True"),
@@ -72,12 +61,12 @@ COMMON = {
         {"tuner": Tuner(space={})},
         r"is empty.*tuner=Tuner\(\)\..*tuner=None\..*tuner=Tuner\(space=\{'\w+': \{\}\}\)\.",
     ),
-    "space-name": ({"tuner": space(SVM={"C": 1})}, "'SVM', which does not exist.*Did you mean"),
-    "space-value": ({"tuner": space(SVMRegressor=[1])}, r"space\['SVMRegressor'\] must be a dict"),
+    "space-name": ({"tuner": space(SVM={"C": 1})}, "mentions 'SVM', which is not a model of this fusion.*Did you mean 'SVR'"),
+    "space-value": ({"tuner": space(SVR=[1])}, r"space\['SVR'\] must be a dict"),
     "space-list": ({"tuner": Tuner(space=[1])}, "one entry per model"),
     "space-mlr": (
-        {"model": MLRRegressor(), "tuner": space(MLRRegressor={"C": 1})},
-        "Invalid parameter 'C' for estimator MLRRegressor",
+        {"model": mlr_model(), "tuner": space(LinearRegression={"C": 1})},
+        "Invalid parameter 'C' for estimator LinearRegression",
     ),
     "combinations-none": ({"combinations": None}, r"must be 'all' or a list.*\('a', 'b'\)"),
     "combinations-empty": ({"combinations": []}, "must be 'all' or a list"),
@@ -110,115 +99,115 @@ def test_wrong_arguments(sources, fits, readable, fusion, case):
 
 SPECIFIC = {
     "mid-none": (MID, {"extractor": None}, "extractor is indispensable"),
-    "mid-list": (MID, {"extractor": [PLSRegressor()]}, "one model for all sources, or a dictionary"),
-    "mid-scores": (MID, {"extractor": SVMRegressor()}, "does not provide scores.*HighLevelFusion"),
-    "mid-missing": (MID, {"extractor": {"a": PLSRegressor()}}, "sources 'b', 'c'"),
+    "mid-list": (MID, {"extractor": [pls_model()]}, "one model for all sources, or a dictionary"),
+    "mid-scores": (MID, {"extractor": svr_model()}, "does not provide scores.*HighLevelFusion"),
+    "mid-missing": (MID, {"extractor": {"a": pls_model()}}, "sources 'b', 'c'"),
     "mid-unknown": (
         MID,
-        {"extractor": dict.fromkeys("abcd", PLSRegressor())},
+        {"extractor": dict.fromkeys("abcd", pls_model())},
         "extractor mentions the source 'd'",
     ),
     "mid-poisson": (MID, {"fused_preprocessing": PoissonScaler()}, "PoissonScaler received data"),
     "high-none": (HIGH, {"source_models": None}, "source_models is indispensable"),
     "high-empty": (HIGH, {"source_models": []}, "empty list"),
-    "high-missing": (HIGH, {"source_models": {"a": PLSRegressor(), "b": MLRRegressor()}}, "source 'c'"),
+    "high-missing": (HIGH, {"source_models": {"a": pls_model(), "b": mlr_model()}}, "source 'c'"),
     "high-inner-list": (
         HIGH,
-        {"source_models": {"a": [PLSRegressor()], "b": PLSRegressor(), "c": PLSRegressor()}},
+        {"source_models": {"a": [pls_model()], "b": pls_model(), "c": pls_model()}},
         r"source_models\['a'\] is a list.*list instead of the dictionary",
     ),
     "high-inner-none": (
         HIGH,
-        {"source_models": {"a": PLSRegressor(), "b": None, "c": PLSRegressor()}},
+        {"source_models": {"a": pls_model(), "b": None, "c": pls_model()}},
         r"source_models\['b'\] is indispensable",
     ),
     "high-inner-tuner": (
         HIGH,
-        {"source_models": [PLSRegressor(), Tuner(SVMRegressor())]},
+        {"source_models": [pls_model(), Tuner(svr_model())]},
         r"source_models\[1\] received a Tuner",
     ),
-    "high-same": (HIGH, {"source_models": [SVMRegressor(), SVMRegressor()]}, "Candidates 1 and 2"),
+    "high-same": (HIGH, {"source_models": [svr_model(), svr_model()]}, "Candidates 1 and 2"),
     "high-same-tuned": (
         HIGH,
-        {"source_models": [SVMRegressor(C=1), SVMRegressor(C=5)]},
+        {"source_models": [svr_model(C=1), svr_model(C=5)]},
         "Candidates 1 and 2.*once the hyperparameters optimized",
     ),
     "high-oof-none": (HIGH, {"oof": None}, "oof must be True"),
     "high-oof-number": (HIGH, {"oof": 1}, "oof must be True"),
     "high-pls": (
         HIGH,
-        {"model": PLSRegressor(), "tuner": space(PLSRegressor={"n_components": (3, 20)})},
+        {"model": pls_model(), "tuner": space(PLSRegression={"n_components": (3, 20)})},
         r"a\+b.*\(3, 20\).*receives 2 columns.*at most 2.*e\.g\. \(1, 20\)",
     ),
     "high-kernel": (
         HIGH,
-        {"source_models": SVMRegressor(), "tuner": space(SVMRegressor={"kernel": ["rbf", "lin"]})},
-        "sources 'a', 'b', 'c', SVMRegressor.*'lin'",
+        {"source_models": svr_model(), "tuner": space(SVR={"kernel": ["rbf", "lin"]})},
+        "sources 'a', 'b', 'c', SVR.*'lin'",
     ),
     "high-parameter": (
         HIGH,
-        {"model": SVMRegressor(), "tuner": space(SVMRegressor={"c": [1, 2]})},
-        "Invalid parameter 'c' for estimator SVMRegressor.*'C'",
+        {"model": svr_model(), "tuner": space(SVR={"c": [1, 2]})},
+        "Invalid parameter 'c' for estimator SVR.*'C'",
     ),
-    "high-final-value": (HIGH, {"model": SVMRegressor(C=-1), "tuner": None}, "'C' parameter.*-1"),
-    "high-forest": (HIGH, {"source_models": RFRegressor(n_estimators=0)}, "n_estimators.*0"),
+    "high-final-value": (HIGH, {"model": svr_model(C=-1), "tuner": None}, "'C' parameter.*-1"),
+    "high-forest": (HIGH, {"source_models": rf_model(n_estimators=0)}, "n_estimators.*0"),
     "high-genetic": (
         HIGH,
         {
-            "model": SVMRegressor(),
+            "model": svr_model(),
             "tuner": Tuner(search=GeneticSearch(crossover_probability=0.9, mutation_probability=0.9)),
         },
         "probabilit",
     ),
     "low-grid": (
         LOW,
-        {"model": SVMRegressor(), "tuner": Tuner(GridSearch(one_standard_error=True))},
+        {"model": svr_model(), "tuner": Tuner(GridSearch(one_standard_error=True))},
         "tuner contains a model",
     ),
     "low-standard-error": (
         LOW,
-        {"model": SVMRegressor(), "tuner": Tuner(search=GridSearch(one_standard_error=True))},
-        "applies only to the number of latent variables of PLSRegressor",
+        {"model": svr_model(), "tuner": Tuner(search=GridSearch(one_standard_error=True))},
+        "applies only to the number of latent variables of PLSRegression",
     ),
     "low-standard-error-fixed": (
         LOW,
         {
             "tuner": Tuner(
-                search=GridSearch(one_standard_error=True), space={"PLSRegressor": {"n_components": 3}}
+                search=GridSearch(one_standard_error=True), space={"PLSRegression": {"n_components": 3}}
             )
         },
-        "PLSRegressor, which is not optimized in this fusion",
+        "PLSRegression, which is not optimized in this fusion",
     ),
     "high-fixed-for-all": (
         HIGH,
-        {"model": PLSRegressor(), "tuner": space(PLSRegressor={"n_components": 4})},
-        r"combination a\+b.*= 4 is used by every PLSRegressor.*receives 2 columns and accepts at "
-        r"most 2.*PLSRegressor\(2\).*space=\{'PLSRegressor': \{\}\}",
+        {"model": pls_model(), "tuner": space(PLSRegression={"n_components": 4})},
+        r"combination a\+b.*= 4 is used by every PLSRegression.*receives 2 columns and accepts at "
+        r"most 2.*PLSRegression\(2\).*space=\{'PLSRegression': \{\}\}",
     ),
     "high-final-number": (
         HIGH,
-        {"model": PLSRegressor(4), "tuner": None},
+        {"model": pls_model(4), "tuner": None},
         r"combination a\+b.*n_components=4, but its maximum is 2",
     ),
     "high-same-fixed": (
         HIGH,
         {
-            "source_models": [SVMRegressor(C=1), SVMRegressor(C=5)],
-            "tuner": space(SVMRegressor={"C": 10}),
+            "source_models": [svr_model(C=1), svr_model(C=5)],
+            "tuner": space(SVR={"C": 10}),
         },
         "Candidates 1 and 2",
     ),
-    "mid-number": (MID, {"extractor": PLSRegressor(7), "tuner": None}, "source.* 'b'.*maximum is 6"),
-    "mid-type": (MID, {"extractor": PLSRegressor("3"), "tuner": None}, "Got '3'"),
+    "mid-number": (MID, {"extractor": pls_model(7), "tuner": None}, "source.* 'b'.*maximum is 6"),
+    "mid-type": (MID, {"extractor": pls_model("3"), "tuner": None}, "Got '3'"),
     "low-space-value": (
         LOW,
-        {"model": SVMRegressor(), "tuner": space(SVMRegressor={"kernel": "rfb"})},
-        "SVMRegressor: .*Got 'rfb'",
+        {"model": svr_model(), "tuner": space(SVR={"kernel": "rfb"})},
+        "SVR: .*Got 'rfb'",
     ),
     "low-space-name": (
         LOW,
-        {"model": SVMRegressor(), "tuner": space(SVMRegressor={"c": 1})},
-        "SVMRegressor: Invalid parameter 'c'.*'C'",
+        {"model": svr_model(), "tuner": space(SVR={"c": 1})},
+        "SVR: Invalid parameter 'c'.*'C'",
     ),
 }
 
@@ -237,7 +226,7 @@ def test_wrong_arguments_of_one_level(sources, fits, readable, case):
 @pytest.mark.parametrize("fusion", LEVELS)
 def test_single_number_of_latent_variables_is_accepted(sources, fusion, value):
     X, y, *_ = sources
-    result = fusion(tuner=space(PLSRegressor={"n_components": value}), **TINY).run(X, y)
+    result = fusion(tuner=space(PLSRegression={"n_components": value}), **TINY).run(X, y)
     for individual in result.sources.values():
         assert individual.model.estimator_.n_components == 4
 
@@ -330,7 +319,7 @@ def test_wrong_data(sources, fits, readable, fusion, case):
 def test_linear_regression_with_too_many_variables(sources, fits):
     X, y, *_ = sources
     with pytest.raises(ValueError, match=r"a\+b\+c.*n_samples = 16 and n_features = 19.*PLSReg"):
-        LowLevelFusion(MLRRegressor(), **TINY).run({k: t[:20] for k, t in X.items()}, y[:20])
+        LowLevelFusion(mlr_model(), **TINY).run({k: t[:20] for k, t in X.items()}, y[:20])
     assert not fits
 
 
@@ -346,7 +335,7 @@ def test_preprocessing_incompatible_with_the_test_set(sources, fits):
 def test_independent_mistakes_are_listed_together(sources, fits):
     X, y, *_ = sources
     fusion = HighLevelFusion(
-        source_models={"a": SVMRegressor()}, tuner=Tuner(cv=3), oof=None, combinations=[("a", "z")]
+        source_models={"a": svr_model()}, tuner=Tuner(cv=3), oof=None, combinations=[("a", "z")]
     )
     with pytest.raises(ValueError) as caught:
         fusion.run(edited(X, "c", X["c"][:-1]), y)
@@ -358,41 +347,41 @@ def test_independent_mistakes_are_listed_together(sources, fits):
     assert not fits
 
 
-MISSING = {"a": PLSRegressor(), "b": PLSRegressor()}  # Without the source "c".
+MISSING = {"a": pls_model(), "b": pls_model()}  # Without the source "c".
 SEPARATE = {
     "missing-model-and-interval": (
         {
             "source_models": MISSING,
-            "model": PLSRegressor(),
-            "tuner": space(PLSRegressor={"n_components": (3, 20)}),
+            "model": pls_model(),
+            "tuner": space(PLSRegression={"n_components": (3, 20)}),
         },
         lambda X, y: (X, y),
         ("no model for the source 'c'", r"combination a\+b: .*\(3, 20\).*2 columns.*at most 2"),
     ),
     "values-of-two-models": (
-        {"source_models": SVMRegressor(C=-1), "model": RFRegressor(n_estimators=0), "tuner": None},
+        {"source_models": svr_model(C=-1), "model": rf_model(n_estimators=0), "tuner": None},
         lambda X, y: (X, y),
-        (r"sources 'a', 'b', 'c', SVMRegressor: .*C.*-1", r"combination a\+b \(and 3 more\): .*n_estimators.*0"),
+        (r"sources 'a', 'b', 'c', SVR: .*C.*-1", r"combination a\+b \(and 3 more\): .*n_estimators.*0"),
     ),
     "test-set-and-values": (
-        {"source_models": SVMRegressor(epsilon=-1), "tuner": None},
+        {"source_models": svr_model(epsilon=-1), "tuner": None},
         lambda X, y: (X, y, edited(X, "b", X["b"].iloc[:, 1:]), y),
-        (r"X_test\['b'\]", r"SVMRegressor: .*epsilon"),
+        (r"X_test\['b'\]", r"SVR: .*epsilon"),
     ),
     "combinations-and-values": (
-        {"source_models": SVMRegressor(epsilon=-1), "tuner": None, "combinations": [("a", "z")]},
+        {"source_models": svr_model(epsilon=-1), "tuner": None, "combinations": [("a", "z")]},
         lambda X, y: (X, y),
-        ("'z'", r"SVMRegressor: .*epsilon"),
+        ("'z'", r"SVR: .*epsilon"),
     ),
     "steps-of-a-source-model-and-oof": (
-        {"source_models": SVMRegressor(preprocessing="autoscale"), "oof": 1},
+        {"source_models": svr_model(preprocessing="autoscale"), "oof": 1},
         lambda X, y: (X, y),
         ("oof", "source_models: .*autoscale"),
     ),
     "one-invalid-candidate": (
-        {"source_models": [PLSRegressor(), SVMRegressor(preprocessing=3), SVMRegressor(C=-1)], "tuner": None},
+        {"source_models": [pls_model(), svr_model(preprocessing=3), svr_model(C=-1)], "tuner": None},
         lambda X, y: (X, y),
-        (r"source_models\[1\]: .*3", r"sources 'a', 'b', 'c', SVMRegressor: .*C.*-1"),
+        (r"source_models\[1\]: .*3", r"sources 'a', 'b', 'c', SVR: .*C.*-1"),
     ),
 }
 
@@ -416,10 +405,10 @@ def test_mistake_in_one_part_does_not_hide_the_others(sources, fits, readable, c
 @pytest.mark.parametrize("fusion", [MidLevelFusion, HighLevelFusion])
 def test_same_mistake_in_all_sources_is_reported_once(sources, fits, fusion):
     X, y, *_ = sources
-    tuner = space(PLSRegressor={"n_components": (60, 70)})
+    tuner = space(PLSRegression={"n_components": (60, 70)})
     with pytest.raises(ValueError, match=r"'n_components'\] = \(60, 70\).*at most") as caught:
         fusion(tuner=tuner, random_state=0, verbose=0).run({name: X["b"] for name in "abc"}, y)
-    assert str(caught.value).startswith("sources 'a', 'b', 'c', PLSRegressor: ")
+    assert str(caught.value).startswith("sources 'a', 'b', 'c', PLSRegression: ")
     assert "problems were found" not in str(caught.value)
     assert not fits
 
@@ -427,7 +416,7 @@ def test_same_mistake_in_all_sources_is_reported_once(sources, fits, fusion):
 def test_same_mistake_in_all_combinations_is_reported_once(sources):
     X, y, *_ = sources
     with pytest.raises(ValueError, match=r"combination a\+b \(and 3 more\).*epsilon") as caught:
-        HighLevelFusion(SVMRegressor(epsilon=-1), tuner=None, **TINY).run(X, y)
+        HighLevelFusion(svr_model(epsilon=-1), tuner=None, **TINY).run(X, y)
     assert "problems were found" not in str(caught.value)
 
 
@@ -437,18 +426,18 @@ VALID = {
     "dead-channel": (MID, {}, lambda X: edited(X, "b", X["b"] * [0, 1, 1, 1, 1, 1])),
     "wide-interval": (
         HIGH,
-        {"model": PLSRegressor(), "tuner": space(PLSRegressor={"n_components": (1, 20)})},
+        {"model": pls_model(), "tuner": space(PLSRegression={"n_components": (1, 20)})},
         None,
     ),
     "second-interval": (
         MID,
-        {"model": PLSRegressor(), "tuner": space(PLSRegressor={"n_components": (2, 5)})},
+        {"model": pls_model(), "tuner": space(PLSRegression={"n_components": (2, 5)})},
         None,
     ),
     "off": (
         MID,
         {
-            "extractor": PLSRegressor(3),
+            "extractor": pls_model(3),
             "preprocessing": False,
             "fused_preprocessing": False,
             "tuner": False,
@@ -462,18 +451,18 @@ VALID = {
     "fixed-svm": (
         HIGH,
         {
-            "model": SVMRegressor(),
-            "tuner": space(SVMRegressor={"C": 10, "epsilon": (0.1, 1), "kernel": "linear"}),
+            "model": svr_model(),
+            "tuner": space(SVR={"C": 10, "epsilon": (0.1, 1), "kernel": "linear"}),
         },
         None,
     ),
-    "fixed-pls": (LOW, {"tuner": space(PLSRegressor={"n_components": 4})}, None),
+    "fixed-pls": (LOW, {"tuner": space(PLSRegression={"n_components": 4})}, None),
     "own-values": (
         HIGH,
         {
-            "model": PLSRegressor(1),
-            "source_models": {"a": PLSRegressor(4), "b": PLSRegressor(2), "c": RFRegressor(3)},
-            "tuner": space(PLSRegressor={}, RFRegressor={}),
+            "model": pls_model(1),
+            "source_models": {"a": pls_model(4), "b": pls_model(2), "c": rf_model(3)},
+            "tuner": space(PLSRegression={}, RandomForestRegressor={}),
         },
         None,
     ),
@@ -484,7 +473,7 @@ VALID = {
 EXPLAINED = {
     "wide-interval": r"limited by the size of the data to 8 for a; .*; 2 for a\+b, a\+c, b\+c; 3 for a\+b\+c",
     "second-interval": r"limited by the size of the data to \d for a\+b",
-    "own-values": r"PLSRegressor \(source_models\['b'\]\) is going to use n_components=2",
+    "own-values": r"PLSRegression \(source_models\['b'\]\) is going to use n_components=2",
 }
 
 
@@ -506,12 +495,12 @@ def test_one_tuner_serves_all_levels(sources):
     X, y, *_ = sources
     tuner = Tuner(
         search=RandomSearch(2),
-        space={"SVMRegressor": SVMRegressor.default_space(), "PLSRegressor": {"n_components": (1, 4)}},
+        space={"SVR": svr_model.default_space(), "PLSRegression": {"n_components": (1, 4)}},
     )
     before = repr(tuner)
-    with pytest.warns(UserWarning, match="mentions SVMRegressor, which is not used"):
+    with pytest.warns(UserWarning, match="mentions SVR, which is not used"):
         LowLevelFusion(tuner=tuner, **TINY).run(X, y)
-    HighLevelFusion(model=SVMRegressor(), tuner=tuner, **TINY).run(X, y)
+    HighLevelFusion(model=svr_model(), tuner=tuner, **TINY).run(X, y)
     assert repr(tuner) == before
 
 

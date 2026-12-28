@@ -38,34 +38,37 @@ What is optimized
 -----------------
 Without ``space``, the default intervals of the model are searched. With it, **only what it contains**
 is searched, if an interval or a list, or fixed, if a single value. Everything else keeps the value of
-the model. The first message of ``fit`` states what is optimized and what is fixed, and
-:mod:`auto_datafusion.spaces` describes the notation.
+the model. The first messages of ``fit`` list the preprocessing steps in the order of execution and state
+what is optimized and what is fixed, and :mod:`auto_datafusion.spaces` describes the notation.
 
 Which strategy to use
 ---------------------
-==============  ===================================  ========================================
-Model           ``search=None``                      Alternatives
-==============  ===================================  ========================================
-PLSRegressor    ``GridSearch()``, 1 to 10 LVs        none: other strategies are replaced
-SVMRegressor    ``RandomSearch(n_iter=60)``          ``GeneticSearch``, ``GridSearch``
-RFRegressor     ``RandomSearch(n_iter=30)``          ``GeneticSearch``, ``GridSearch``
-==============  ===================================  ========================================
+=========================  =============================  ===================================
+Model                      ``search=None``                Alternatives
+=========================  =============================  ===================================
+``PLSRegression``          ``GridSearch()``, 1 to 10 LVs  none: other strategies are replaced
+``SVR``                    ``RandomSearch(n_iter=60)``    ``GeneticSearch``, ``GridSearch``
+``RandomForestRegressor``  ``RandomSearch(n_iter=30)``    ``GeneticSearch``, ``GridSearch``
+any other                  ``RandomSearch(n_iter=60)``    ``GeneticSearch``, ``GridSearch``
+=========================  =============================  ===================================
 
 PLS optimizes only the number of latent variables, an integer with few values. Trying all of them is
 fast and cannot miss the best one, hence ``RandomSearch`` and ``GeneticSearch`` are replaced by
 ``GridSearch`` with a warning. No error is raised, so that one strategy may be given to several models
 at once.
 
-``MLRRegressor`` optimizes nothing by default. It requires a ``space``, such as
-``{"positive": [True, False]}``, and then uses the strategies of the other models.
+The first three models have default intervals. Any other requires a ``space``, such as
+``{"alpha": (0.01, 100, "log")}`` for ``Ridge``, because the package does not know which intervals are
+suitable for it.
 
 Examples
 --------
->>> from auto_datafusion import AutoScaler, PLSRegressor, Tuner
+>>> from auto_datafusion import AutoScaler, Regressor, Tuner
+>>> from sklearn.cross_decomposition import PLSRegression
 >>> from auto_datafusion.datasets import load_recipe
 >>> data = load_recipe("reference_linear")
 >>> X, y = data.X["source_2"], data.y
->>> tuner = Tuner(PLSRegressor(preprocessing=AutoScaler()), random_state=0, verbose=0)
+>>> tuner = Tuner(Regressor(PLSRegression(scale=False), AutoScaler()), random_state=0, verbose=0)
 >>> tuner = tuner.fit(X[:90], y[:90])
 >>> sorted(tuner.best_params_)
 ['n_components']
@@ -94,9 +97,10 @@ from ._notices import (
     is_written,
     single_effects,
 )
+from ._steps import autoscales, describe_path, find_notes, scaling_undone_afterwards
 from ._validation import check_X_y
-from .models.base import BaseModel
-from .preprocessing import PreprocessingChain
+from .models.base import Regressor, as_model, name_of
+from .preprocessing import PreprocessingChain, as_steps
 from .search import (
     GridSearch,
     RandomSearch,
@@ -129,6 +133,47 @@ class _Preparation:
     factors: dict[str, float]
 
 
+def announce_steps(model: Any, X: np.ndarray, y: np.ndarray, reporter: Reporter) -> None:
+    """List the preprocessing steps in the order of execution, with the notes about them.
+
+    Parameters
+    ----------
+    model : Regressor
+        Model with its preprocessing steps.
+    X, y : numpy.ndarray
+        Validated calibration data. They are used only to verify what the steps do.
+    reporter : Reporter
+        Destination of the messages. Nothing is computed if it is silent.
+
+    Returns
+    -------
+    None
+        The messages are sent to ``reporter``.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from sklearn.svm import SVR
+    >>> from auto_datafusion import AutoScaler, ParetoScaler, Regressor
+    >>> from auto_datafusion._logging import Reporter
+    >>> from auto_datafusion.tuning import announce_steps
+    >>> X = np.random.RandomState(0).normal(size=(20, 3)) * [1, 5, 9]
+    >>> model = Regressor(SVR(), [ParetoScaler(), AutoScaler()])
+    >>> reporter = Reporter(1, "example")
+    >>> reporter.info = print  # Only to show the messages here.
+    >>> announce_steps(model, X, X[:, 0], reporter)
+    Preprocessing: ParetoScaler() -> AutoScaler() -> SVR
+      Note: ParetoScaler() has no effect, because of the steps that follow it
+    """
+    if not reporter.verbose:
+        return
+    steps = as_steps(model.preprocessing)
+    reporter.info(f"Preprocessing: {describe_path(steps, model)}")
+    undone = scaling_undone_afterwards(steps) if autoscales(model) else ()  # Explained by a warning.
+    for note in find_notes(steps, X, y, model, explained=undone):
+        reporter.info(f"  Note: {note}")
+
+
 def _model_transforms(tuner: "Tuner") -> bool:
     """Tell whether the wrapped model provides scores."""
     return hasattr(tuner.model, "transform")
@@ -139,20 +184,20 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
 
     Parameters
     ----------
-    model : PLSRegressor, SVMRegressor, RFRegressor or MLRRegressor, optional
-        Model to be optimized, with its preprocessing steps. It is not modified. ``MLRRegressor`` also
-        requires ``space``, because it optimizes nothing by default. The model is omitted only
-        when the tuner is given to a data fusion class, which applies it to every model of the
-        fusion.
+    model : regressor or Regressor, optional
+        Model to be optimized, such as ``SVR()``, or ``Regressor(SVR(), steps)`` with its preprocessing
+        steps. It is not modified. Models without default intervals, such as ``Ridge``, also require
+        ``space``. The model is omitted only when the tuner is given to a data fusion class, which
+        applies it to every model of the fusion.
     search : None, RandomSearch, GridSearch or GeneticSearch, default=None
         Search strategy. ``None`` selects the one recommended for the model.
     space : dict, optional
         Search space, e.g. ``{"C": (0.1, 100, "log"), "kernel": ["rbf", "linear"], "epsilon": 0.1}``.
         Tuples are intervals, lists are options and other values are fixed. Every hyperparameter of the
-        scikit-learn estimator is accepted. **Only what it contains is optimized**: hyperparameters
-        that are not mentioned keep the value of the model. Omitted, the default intervals are
-        searched. To change one of them and keep the others, use
-        ``{**SVMRegressor.default_space(), "kernel": "rbf"}``. See :mod:`auto_datafusion.spaces`.
+        model is accepted. **Only what it contains is optimized**: hyperparameters that are not
+        mentioned keep the value of the model. Omitted, the default intervals are searched. To change
+        one of them and keep the others, use ``{**Regressor(SVR()).default_space(), "kernel": "rbf"}``.
+        See :mod:`auto_datafusion.spaces`.
     criterion : {"rmsecv", "maecv"}, default="rmsecv"
         Quantity to be minimized. ``"maecv"`` is less sensitive to samples with large errors.
     cv : int or splitter, default=5
@@ -173,8 +218,9 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
 
     Attributes
     ----------
-    best_model_ : BaseModel
-        Model with the best hyperparameters, fitted with all calibration samples.
+    best_model_ : Regressor
+        Model with the best hyperparameters, fitted with all calibration samples. To use the same model
+        elsewhere, prefer it to ``best_params_``, which does not contain the values that were fixed.
     best_params_ : dict
         Hyperparameters selected by the search. Those that were fixed, or that have no effect in the
         winner (``gamma`` with the linear kernel), are found in ``best_model_``.
@@ -223,13 +269,14 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
 
     Examples
     --------
-    >>> from auto_datafusion import RandomSearch, SNV, SVMRegressor, Tuner
+    >>> from auto_datafusion import RandomSearch, Regressor, SNV, Tuner
+    >>> from sklearn.svm import SVR
     >>> from auto_datafusion.datasets import load_recipe
     >>> data = load_recipe("small_sample")
     >>> tuner = Tuner(
-    ...     SVMRegressor(preprocessing=SNV()),
+    ...     Regressor(SVR(), SNV()),
     ...     search=RandomSearch(n_iter=5),
-    ...     space={**SVMRegressor.default_space(), "kernel": "rbf"},
+    ...     space={**Regressor(SVR()).default_space(), "kernel": "rbf"},
     ...     random_state=0,
     ...     verbose=0,
     ... )
@@ -307,12 +354,8 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
 
         ``random_state`` is the seed given by the user or, in its absence, the one that was drawn.
         """
-        profile = get_task_profile(self if self.model is None else self.model)
-        if not isinstance(self.model, BaseModel):
-            raise TypeError(
-                f"{type(self.model).__name__} has no search space. Use a model of this package, "
-                "such as SVMRegressor."
-            )
+        profile = get_task_profile(self)
+        given = as_model(self.model)
         if self.search is not None and not isinstance(self.search, SearchStrategy):
             raise TypeError(
                 "search must be None, RandomSearch(...), GridSearch(...) or GeneticSearch(...), "
@@ -321,28 +364,29 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         criterion = profile.get_criterion(self.criterion)
         features, target = check_X_y(self, X, y, reset=True)
         seed = resolve_seed(random_state)
-        model = clone(self.model)
-        if getattr(model, "random_state", 0) is None:
-            model.set_params(random_state=seed)
+        model = clone(given)
+        model._set_seed(seed)
 
-        owner = type(model).__name__
+        owner = name_of(model)
         reporter.info(
             f"{owner} | {profile.name} | {features.shape[0]} samples x {features.shape[1]} features"
         )
         folds = make_folds(self.cv, features, target, profile, seed)
         chain = PreprocessingChain(model.preprocessing)
         processed = chain.fit_transform(features, target)
-        reporter.info(f"Preprocessing: {' -> '.join(chain.names) or 'none'}")
 
         factors = self._scale_factors(model, processed, target)
-        space = resolve_space(model, self.space, factors)
+        space = resolve_space(given, self.space, factors)  # Mistakes are shown without the seed.
         smallest = min(train.size for train, _ in folds)
         limits = model._space_limits(smallest, processed.shape[1])
         space = self._apply_limits(space, limits, reporter)
         use = describe_use(model, space)
+        model.set_params(**space.fixed)  # A scaling done by the model itself may be fixed by the space.
+        if self._explains:
+            announce_steps(model, features, target, reporter)
         reporter.info(use[0].upper() + use[1:])
         problem = SearchProblem(
-            model=model.set_params(**space.fixed),
+            model=model,
             X=features,
             y=target,
             folds=folds,
@@ -363,7 +407,7 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         self, space: ResolvedSpace, strategy: SearchStrategy, n_features: int, reporter: Reporter
     ) -> None:
         """Warn about everything that is not going to be used as the user wrote it."""
-        model = self.model
+        model = as_model(self.model)
         for text in explain_tuned_model(model, self.space, space):
             reporter.warn(text.replace(WHERE, ""))
         for text in explain_reduced_search(self.search, model, space):
@@ -371,7 +415,7 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         effects = single_effects(model, space, n_features, isinstance(strategy, GridSearch))
         for name, effect in effects.items():
             written = is_written(model, self.space, name)
-            owner = type(model).__name__
+            owner = name_of(model)
             text = explain_equivalent_values(owner, name, effect, {n_features: []}, written)
             (reporter.warn if written else reporter.info)(text)
 
@@ -386,7 +430,7 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
         best_model = winner.fit(X, y)
 
         self.best_model_ = best_model
-        inactive = best_model._inactive_parameters(best_model.get_params(deep=False))
+        inactive = best_model._inactive_parameters(best_model.hyperparameters())
         self.best_params_ = {
             name: outcome.best_params[name] for name in space.dimensions if name not in inactive
         }
@@ -500,8 +544,9 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
     def __sklearn_tags__(self) -> Any:
         """Present the tuner to scikit-learn as an estimator of the same type as the model."""
         tags = super().__sklearn_tags__()
-        if hasattr(self.model, "__sklearn_tags__"):
-            inner = get_tags(self.model)
+        model = as_model(self.model)
+        if hasattr(model, "__sklearn_tags__"):
+            inner = get_tags(model)
             tags.estimator_type = inner.estimator_type
             tags.regressor_tags = inner.regressor_tags
             tags.classifier_tags = inner.classifier_tags
@@ -554,7 +599,7 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
                 raise ValueError(f"No value of {name} is possible: its maximum is {limit} here.")
             if not self._explains:
                 pass  # The fusion has already explained it.
-            elif is_written(self.model, self.space, name):
+            elif is_written(as_model(self.model), self.space, name):
                 reporter.warn(message)
             else:
                 reporter.info(message)
@@ -584,7 +629,7 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
             if value is not standard[option] and value != standard[option]
         ]
         message = (
-            f"{type(model).__name__} optimizes only {name}, an integer, so {requested} "
+            f"{name_of(model)} optimizes only {name}, an integer, so {requested} "
             f"was replaced by an exhaustive GridSearch over {len(values)} values "
             f"({min(values)} to {max(values)})."
         )
@@ -608,7 +653,7 @@ def _check_values(problem: SearchProblem, strategy: SearchStrategy) -> None:
         name: dimension.to_list() if enumerated else probe_values(dimension)
         for name, dimension in problem.space.dimensions.items()
     }
-    owner = type(problem.model).__name__
+    owner = name_of(problem.model)
     reference = {name: options[0] for name, options in values.items()}
     for name, options in values.items():
         for value in options:

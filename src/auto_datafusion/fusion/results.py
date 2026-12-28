@@ -90,7 +90,7 @@ class FusionResult(SavedResult):
         High level only. One row per source and candidate of ``source_models``, with figures of
         merit, hyperparameters and the column ``selected``.
     weights : pandas.DataFrame or None
-        High level with ``MLRRegressor`` only. Intercept and weight of each source in each
+        High level with ``LinearRegression`` only. Intercept and weight of each source in each
         combination, in the original unit of the target:
         ``y = intercept + sum(weight * prediction of the source)``.
     n_scores : dict of str to int or None
@@ -476,11 +476,12 @@ def flatten_metrics(result: ModelResult) -> dict[str, float]:
 
     Examples
     --------
-    >>> from auto_datafusion import PLSRegressor, fit_report
+    >>> from auto_datafusion import fit_report
+    >>> from sklearn.cross_decomposition import PLSRegression
     >>> from auto_datafusion.datasets import load_recipe
     >>> from auto_datafusion.fusion.results import flatten_metrics
     >>> data = load_recipe("small_sample")
-    >>> result = fit_report(PLSRegressor(2), data.X["source_1"], data.y, random_state=0)
+    >>> result = fit_report(PLSRegression(2, scale=False), data.X["source_1"], data.y, random_state=0)
     >>> list(flatten_metrics(result))[:3]
     ['RMSE_cv', 'MAE_cv', 'R2_cv']
     """
@@ -508,13 +509,15 @@ def describe_results(results: list[ModelResult]) -> pd.DataFrame:
 
     Examples
     --------
-    >>> from auto_datafusion import PLSRegressor, fit_report
+    >>> from auto_datafusion import fit_report
+    >>> from sklearn.cross_decomposition import PLSRegression
     >>> from auto_datafusion.datasets import load_recipe
     >>> from auto_datafusion.fusion.results import describe_results
     >>> data = load_recipe("small_sample")
-    >>> result = fit_report(PLSRegressor(2), data.X["source_1"], data.y, random_state=0, source="nir")
+    >>> model, X = PLSRegression(2, scale=False), data.X["source_1"]
+    >>> result = fit_report(model, X, data.y, random_state=0, source="nir")
     >>> describe_results([result])[["combination", "model", "hyperparameters"]].values.tolist()
-    [['nir', 'PLSRegressor', 'n_components=2']]
+    [['nir', 'PLSRegression', 'n_components=2, scale=False']]
     """
     rows = [{**result._description(), **flatten_metrics(result)} for result in results]
     return pd.DataFrame(rows).astype(_COLUMN_TYPES)

@@ -5,11 +5,12 @@ Purpose
 A search space states which values of each hyperparameter may be tried. This module defines a
 neutral description of these values, reads the compact notation used in the ``space`` argument
 of the :class:`~auto_datafusion.tuning.Tuner`, and translates the result into the objects
-required by each search strategy. Every model therefore declares its default space only once.
+required by each search strategy. Every default space is therefore declared only once.
 
 Position in the architecture
 ----------------------------
-Models declare their defaults with :class:`Real`, :class:`Integer` and :class:`Choice`.
+Profiles of models (:mod:`auto_datafusion.models.profiles`) declare the default spaces with
+:class:`Real`, :class:`Integer` and :class:`Choice`.
 :func:`resolve_space` chooses between them and the values given by the user, and the strategies of
 :mod:`auto_datafusion.search` convert each dimension to their own format.
 
@@ -29,7 +30,17 @@ not given                             the default intervals         value of the
 The *value of the model* is the one given to its constructor or, in its absence, the default value of
 the library. To change one item and keep the default intervals of the others, start from them::
 
-    space={**SVMRegressor.default_space(), "kernel": "rbf"}
+    space={**Regressor(SVR()).default_space(), "kernel": "rbf"}
+
+Only ``PLSRegression``, ``SVR`` and ``RandomForestRegressor`` have default intervals. For any other model,
+``space`` must be given.
+
+Limit of iterations of support vector machines
+----------------------------------------------
+``SVR`` has no limit of iterations by default, and a single unfavorable candidate might take longer than
+all the others together. **During a search**, ``max_iter=100000`` is therefore used, unless the user wrote
+another value in the constructor or in ``space``. As ``SVR(max_iter=-1)`` cannot be distinguished from
+``SVR()``, the limit is removed with ``"max_iter": -1`` in ``space``.
 
 Hyperparameters without effect are never searched: ``gamma`` is left out when the kernel is fixed as
 linear.
@@ -47,8 +58,9 @@ SciPy distribution              accepted by ``RandomSearch`` only
 ``sklearn_genetic.space``       accepted by ``GeneticSearch`` only
 ==============================  ==========================================================
 
-Every parameter of the scikit-learn estimator may be part of ``space``, except ``random_state``. Names
-and values are verified by scikit-learn itself, before any model is fitted.
+Every hyperparameter of the model may be part of ``space``, except ``random_state``. Those of a model within
+the model have names such as ``regressor__alpha``. Names and values are verified by scikit-learn itself,
+before any model is fitted.
 
 Whether an interval is continuous or integer depends on the **parameter**, not on how the
 limits were typed: ``"C": (1, 100)`` is continuous although both limits are integers.
@@ -65,7 +77,7 @@ Interval                        Values
 ``(0, 1)``                      fractions, since 0 is not a valid number for them
 ==============================  ==========================================================
 
-``PLSRegressor`` optimizes only the number of latent variables. Its other parameters accept a single
+``PLSRegression`` optimizes only the number of latent variables. Its other parameters accept a single
 value in ``space``.
 
 Default ranges proportional to the data
@@ -107,16 +119,17 @@ values must be listed.
 
 Examples
 --------
->>> from auto_datafusion import SVMRegressor
+>>> from sklearn.svm import SVR
+>>> from auto_datafusion import Regressor
 >>> from auto_datafusion.spaces import resolve_space
->>> space = {**SVMRegressor.default_space(), "C": (1, 50), "kernel": "rbf"}
->>> resolved = resolve_space(SVMRegressor(), space, {"y_std": 2.0, "x_gamma": 1.0})
+>>> space = {**Regressor(SVR()).default_space(), "C": (1, 50), "kernel": "rbf"}
+>>> resolved = resolve_space(Regressor(SVR()), space, {"y_std": 2.0, "x_gamma": 1.0})
 >>> resolved.dimensions["C"]
 Real(low=1.0, high=50.0, log=False)
 >>> resolved.dimensions["epsilon"]
 Real(low=0.02, high=1.0, log=True)
 >>> resolved.fixed
-{'kernel': 'rbf'}
+{'kernel': 'rbf', 'max_iter': 100000}
 """
 
 from __future__ import annotations
@@ -148,6 +161,9 @@ __all__ = [
     "unit_dependent_values",
     "probe_values",
 ]
+
+# Hyperparameters that only state when the calculation ends, which are not examples of what to optimize.
+_RULES_OF_THE_SOLVER = ("max_iter", "tol")
 
 # Parameters of the models that are not hyperparameters.
 _NOT_SEARCHABLE = {
@@ -571,7 +587,7 @@ def resolve_space(
 
     Parameters
     ----------
-    model : BaseModel
+    model : Regressor
         Model to be tuned. It provides the defaults and the type of each hyperparameter.
     space : mapping or None
         Values given by the user, in the notation described in this module. Only what it contains is
@@ -600,12 +616,13 @@ def resolve_space(
 
     Examples
     --------
-    >>> from auto_datafusion import PLSRegressor
+    >>> from sklearn.cross_decomposition import PLSRegression
+    >>> from auto_datafusion import Regressor
     >>> from auto_datafusion.spaces import resolve_space
-    >>> resolve_space(PLSRegressor(), {"n_components": (1, 8)}, None).dimensions
+    >>> resolve_space(Regressor(PLSRegression()), {"n_components": (1, 8)}, None).dimensions
     {'n_components': Integer(low=1, high=8)}
     """
-    owner = type(model).__name__
+    owner = model.name
     given = model.default_space() if space is None else space
     if not isinstance(given, Mapping):
         raise TypeError(
@@ -643,8 +660,16 @@ def resolve_space(
     dimensions = {name: value for name, value in dimensions.items() if name not in unused}
     if not dimensions and not allow_fixed:
         _refuse_empty(model, space is None, fixed, unused, owner)
+    if dimensions:
+        fixed = {**_values_of_a_search(model, dimensions), **fixed}
     order = list(model.parameter_kinds)
     return ResolvedSpace(_sorted_by(order, dimensions), _sorted_by(order, fixed), unused)
+
+
+def _values_of_a_search(model: Any, dimensions: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the values used only while many candidates are fitted, unless the user wrote others."""
+    written = {*dimensions, *model._changed_parameters()}
+    return {name: value for name, value in model.profile.fixed.items() if name not in written}
 
 
 def kept_values(model: Any, space: ResolvedSpace) -> dict[str, Any]:
@@ -652,7 +677,7 @@ def kept_values(model: Any, space: ResolvedSpace) -> dict[str, Any]:
 
     Parameters
     ----------
-    model : BaseModel
+    model : Regressor
         Model whose constructor provides the values that ``space`` does not mention.
     space : ResolvedSpace
         Space of the search.
@@ -665,11 +690,12 @@ def kept_values(model: Any, space: ResolvedSpace) -> dict[str, Any]:
 
     Examples
     --------
-    >>> from auto_datafusion import SVMRegressor
+    >>> from sklearn.svm import SVR
+    >>> from auto_datafusion import Regressor
     >>> from auto_datafusion.spaces import kept_values, resolve_space
-    >>> model = SVMRegressor(C=5)
+    >>> model = Regressor(SVR(C=5))
     >>> kept_values(model, resolve_space(model, {"gamma": (0.1, 1)}, None))
-    {'kernel': 'rbf', 'C': 5, 'epsilon': 0.1}
+    {'kernel': 'rbf', 'C': 5, 'epsilon': 0.1, 'max_iter': 100000}
     """
     complete = clone(model).set_params(**space.fixed)
     inactive = _without_effect(model, space.dimensions, space.fixed)
@@ -682,7 +708,7 @@ def describe_use(model: Any, space: ResolvedSpace) -> str:
 
     Parameters
     ----------
-    model : BaseModel
+    model : Regressor
         Model whose constructor provides the values that ``space`` does not mention.
     space : ResolvedSpace
         Space of the search.
@@ -694,11 +720,12 @@ def describe_use(model: Any, space: ResolvedSpace) -> str:
 
     Examples
     --------
-    >>> from auto_datafusion import SVMRegressor
+    >>> from sklearn.svm import SVR
+    >>> from auto_datafusion import Regressor
     >>> from auto_datafusion.spaces import describe_use, resolve_space
-    >>> model = SVMRegressor(C=5)
+    >>> model = Regressor(SVR(C=5))
     >>> describe_use(model, resolve_space(model, {"epsilon": (0.1, 1), "kernel": "linear"}, None))
-    'optimized: epsilon | fixed: kernel=linear, C=5'
+    'optimized: epsilon | fixed: kernel=linear, C=5, max_iter=100000'
     """
     fixed = kept_values(model, space)
     parts = [f"optimized: {', '.join(space.dimensions) or 'nothing'}"]
@@ -759,7 +786,7 @@ def ineffective_names(model: Any, space: ResolvedSpace) -> list[str]:
 
     Parameters
     ----------
-    model : BaseModel
+    model : Regressor
         Model whose constructor provides the values that ``space`` does not mention.
     space : ResolvedSpace
         Space of the search, without dimensions if nothing is searched.
@@ -771,9 +798,10 @@ def ineffective_names(model: Any, space: ResolvedSpace) -> list[str]:
 
     Examples
     --------
-    >>> from auto_datafusion import SVMRegressor
+    >>> from sklearn.svm import SVR
+    >>> from auto_datafusion import Regressor
     >>> from auto_datafusion.spaces import ResolvedSpace, ineffective_names
-    >>> ineffective_names(SVMRegressor(kernel="linear"), ResolvedSpace({}, {}))
+    >>> ineffective_names(Regressor(SVR(kernel="linear")), ResolvedSpace({}, {}))
     ['gamma', 'degree', 'coef0']
     """
     inactive = _without_effect(model, space.dimensions, space.fixed)
@@ -785,7 +813,7 @@ def deciding_options(model: Any, space: ResolvedSpace) -> dict[str, list[Any]]:
 
     Parameters
     ----------
-    model : BaseModel
+    model : Regressor
         Model whose constructor provides the values that ``space`` does not mention.
     space : ResolvedSpace
         Space of the search, without dimensions if nothing is searched.
@@ -797,12 +825,13 @@ def deciding_options(model: Any, space: ResolvedSpace) -> dict[str, list[Any]]:
 
     Examples
     --------
-    >>> from auto_datafusion import SVMRegressor
+    >>> from sklearn.svm import SVR
+    >>> from auto_datafusion import Regressor
     >>> from auto_datafusion.spaces import ResolvedSpace, deciding_options
-    >>> deciding_options(SVMRegressor(kernel="linear"), ResolvedSpace({}, {}))
+    >>> deciding_options(Regressor(SVR(kernel="linear")), ResolvedSpace({}, {}))
     {'kernel': ['linear']}
     """
-    values = {**model.get_params(deep=False), **space.fixed}
+    values = {**model.hyperparameters(), **space.fixed}
     return {
         name: probe_values(space.dimensions[name]) if name in space.dimensions else [values[name]]
         for name in model.main_parameters
@@ -815,7 +844,7 @@ def unit_dependent_values(model: Any, space: Mapping[str, Any] | None) -> dict[s
 
     Parameters
     ----------
-    model : BaseModel
+    model : Regressor
         Model to be tuned.
     space : mapping or None
         Values given by the user.
@@ -828,15 +857,16 @@ def unit_dependent_values(model: Any, space: Mapping[str, Any] | None) -> dict[s
 
     Examples
     --------
-    >>> from auto_datafusion import SVMRegressor
+    >>> from sklearn.svm import SVR
+    >>> from auto_datafusion import Regressor
     >>> from auto_datafusion.spaces import unit_dependent_values
-    >>> unit_dependent_values(SVMRegressor(C=20), {"gamma": (0.1, 1)})
+    >>> unit_dependent_values(Regressor(SVR(C=20)), {"gamma": (0.1, 1)})
     {'epsilon': 0.1}
     """
     if space is None:
         return {}
-    current = model.get_params(deep=False)
-    standard = type(model)().get_params(deep=False)
+    current = model.hyperparameters()
+    standard = model._standard_values()
     return {
         name: current[name]
         for name, dimension in model.default_space().items()
@@ -903,7 +933,7 @@ def _without_effect(
     model: Any, dimensions: Mapping[str, Any], fixed: Mapping[str, Any]
 ) -> set[str]:
     """Name the hyperparameters without effect, whatever the options of the others."""
-    values = {**model.get_params(deep=False), **fixed}
+    values = {**model.hyperparameters(), **fixed}
     searched = [name for name in dimensions if model.parameter_kinds[name] == "categorical"]
     options = [probe_values(dimensions[name]) for name in searched]
     inactive = [
@@ -922,7 +952,7 @@ def _refusal_of_options(name: str, value: Any, defaults: Mapping[str, Any], owne
     if name == "scale":
         return (
             f"{text} Scaling is a step of preprocessing: write {{..., 'scale': True}}, or its equivalent "
-            f"{owner}(preprocessing=AutoScaler()), and compare the result with that of another model."
+            f"Regressor({owner}(), AutoScaler()), and compare the result with that of another model."
         )
     return f"{text} To compare its options, fit one model with each of them."
 
@@ -957,19 +987,37 @@ def _refuse_empty(
             f"interval, or use {direct} directly, without a tuner."
         )
     if not model.default_space():
-        switches = [name for name in model.parameter_kinds if isinstance(getattr(model, name), bool)]
-        example = f", e.g. space={{{switches[0]!r}: [True, False]}}," if switches else ""
         raise ValueError(
-            f"There is nothing to be optimized: {reason}. State in space what to optimize{example} or "
-            f"use {direct} directly, without a tuner."
+            f"There is nothing to be optimized: {reason}. State in space what to optimize"
+            f"{_example_of_space(model)} or use {direct} directly, without a tuner."
         )
     example = "".join(f", {name!r}: {value!r}" for name, value in fixed.items()) or ", ..."
     raise ValueError(
         f"There is nothing to be optimized: {reason}, and hyperparameters that space does not "
         "mention keep the values of the model. Give an interval or a list of options, start from "
-        f"the default intervals with space={{**{owner}.default_space(){example}}}, or use {owner} "
+        f"the default intervals with space={{**Regressor({owner}()).default_space(){example}}}, or use {owner} "
         "directly, without a tuner."
     )
+
+
+def _example_of_space(model: Any) -> str:
+    """Suggest a space for a model without a default one, from its own hyperparameters."""
+    current, technical = model.hyperparameters(), model.technical_parameters
+    names = [
+        name
+        for name in model.parameter_kinds
+        if name not in technical and name.split("__")[-1] not in _RULES_OF_THE_SOLVER
+    ]
+    numbers = [name for name in names if model.parameter_kinds[name] != "categorical"]
+    # The hyperparameters of the model itself are more relevant than those of a model within it.
+    if numbers := [name for name in numbers if "__" not in name] or numbers:
+        listed = format_params({name: current[name] for name in numbers})
+        return (
+            f". Its numeric hyperparameters are {listed}. For instance, use "
+            f"space={{{numbers[0]!r}: (low, high)}},"
+        )
+    switches = [name for name in names if current[name] is False]
+    return f", e.g. space={{{switches[0]!r}: [True, False]}}," if switches else ""
 
 
 def _parse(value: Any, kind: str, factors: Mapping[str, float] | None) -> Any:
@@ -1018,12 +1066,12 @@ def _check_name(name: Any, model: Any) -> None:
     """Refuse the names that cannot be searched and, with the text of scikit-learn, the unknown ones."""
     if name in model.parameter_kinds:
         return
-    owner, outer = type(model), str(name).partition("__")[0]
+    outer = str(name).partition("__")[0]
     if outer in _NOT_SEARCHABLE:
         raise ValueError(f"{name!r} cannot be part of space: {_NOT_SEARCHABLE[outer]}.")
     if outer not in model.parameter_kinds:
-        owner().set_params(**{str(name): None})
-    raise ValueError(f"{name!r} cannot be part of space: it is not a hyperparameter of {owner.__name__}.")
+        model._refuse_name(str(name))
+    raise ValueError(f"{name!r} cannot be part of space: it is not a hyperparameter of {model.name}.")
 
 
 def _is_genetic(value: Any) -> bool:

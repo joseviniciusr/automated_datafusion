@@ -9,7 +9,7 @@ Calibration, cross-validation and prediction results of every model go through
 Position in the architecture
 ----------------------------
 ``metrics`` depends only on the internal validation module. It is used by
-:meth:`BaseModel.evaluate <auto_datafusion.models.base.BaseModel.evaluate>`, by the
+:meth:`Regressor.evaluate <auto_datafusion.models.base.Regressor.evaluate>`, by the
 regression :class:`~auto_datafusion.tasks.TaskProfile` and by
 :func:`~auto_datafusion.results.fit_report`.
 

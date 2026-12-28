@@ -11,28 +11,16 @@ import pandas as pd
 import pytest
 from scipy.signal import savgol_filter
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.ensemble import RandomForestRegressor
 from sklearn.preprocessing import FunctionTransformer
 
 from auto_datafusion import (
-    MSC,
-    SNV,
-    AutoScaler,
-    FrobeniusScaler,
-    HighLevelFusion,
-    LowLevelFusion,
-    MidLevelFusion,
-    MLRRegressor,
-    PLSRegressor,
-    PoissonScaler,
-    RandomSearch,
-    RFRegressor,
-    SVMRegressor,
-    Tuner,
-    compare_levels,
-    compute_regression_metrics,
-    load_result,
+    MSC, SNV, AutoScaler, FrobeniusScaler, HighLevelFusion, LowLevelFusion, MidLevelFusion, PoissonScaler,
+    RandomSearch, Tuner, compare_levels, compute_regression_metrics, load_result,
     make_multisource_regression,
 )
+from auto_datafusion.models.base import name_of
+from factories import mlr_model, pls_model, rf_model, svr_model
 
 pytestmark = pytest.mark.filterwarnings("ignore:Solver terminated early")
 
@@ -203,7 +191,7 @@ def test_weights_reproduce_the_predictions(sources, scaler, oof):
 def test_weights_exist_only_for_linear_combinations(sources, results):
     X, y, *_ = sources
     assert results["low"].weights is None and results["mid"].weights is None
-    forest = HighLevelFusion(RFRegressor(n_estimators=5), tuner=None, **QUIET).run(X, y)
+    forest = HighLevelFusion(rf_model(n_estimators=5), tuner=None, **QUIET).run(X, y)
     assert forest.weights is None
     mixed = HighLevelFusion(fused_preprocessing=SNV(), combinations=[("a", "b", "c")], **QUIET)
     assert mixed.run(X, y).weights.isna().all(axis=None)
@@ -222,9 +210,9 @@ def test_attributes_of_each_level(results):
 # --------------------------------------------------------------------------------------- new data
 FUSIONS = {
     "low": LowLevelFusion(preprocessing={"a": PoissonScaler(), "b": MSC()}, fused_preprocessing=FrobeniusScaler()),
-    "mid": MidLevelFusion(SVMRegressor(), preprocessing=AutoScaler(), tuner=None),
+    "mid": MidLevelFusion(svr_model(), preprocessing=AutoScaler(), tuner=None),
     "high": HighLevelFusion(preprocessing={"a": SNV()}),
-    "high-refit": HighLevelFusion(SVMRegressor(), RFRegressor(n_estimators=5), oof=False, tuner=None),
+    "high-refit": HighLevelFusion(svr_model(), rf_model(n_estimators=5), oof=False, tuner=None),
 }
 
 
@@ -295,20 +283,13 @@ def test_sources_outside_the_combination_are_ignored(sources, result):
 
 
 # --------------------------------------------------------------------------------------- failures
-class Fragile(RFRegressor):
+class Fragile(RandomForestRegressor):
     """Forest that fails when a value above 900 is present, as occurs only in source ``a``."""
 
-    def _make_estimator(self):
-        forest = super()._make_estimator()
-        original = forest.fit
-
-        def fit(X, y):
-            if np.max(X) > 900:
-                raise RuntimeError("simulated defect")
-            return original(X, y)
-
-        forest.fit = fit
-        return forest
+    def fit(self, X, y):
+        if np.max(X) > 900:
+            raise RuntimeError("simulated defect")
+        return super().fit(X, y)
 
 
 def test_failure_of_a_source_prevents_only_its_combinations(sources, monkeypatch):
@@ -335,11 +316,11 @@ def test_failure_of_a_source_prevents_only_its_combinations(sources, monkeypatch
 
 def test_failure_of_one_candidate_does_not_eliminate_the_source(sources):
     X, y, *_ = sources
-    models = [Fragile(n_estimators=5), PLSRegressor()]
+    models = [Fragile(n_estimators=5), pls_model()]
     notice = r"^1 model could not be trained and is absent .*\(a\)\. First reason: Fragile: sim"
     with pytest.warns(UserWarning, match=notice):
         result = HighLevelFusion(source_models=models, tuner=None, **QUIET).run(X, y)
-    assert len(result.fusions) == 4 and result["a"].metadata["model"] == "PLSRegressor"
+    assert len(result.fusions) == 4 and result["a"].metadata["model"] == "PLSRegression"
     assert result.failures["message"].tolist() == ["Fragile: simulated defect"]
 
 
@@ -355,7 +336,7 @@ def test_too_many_scores_for_linear_regression_is_a_failure():
     rng = np.random.RandomState(0)
     latent = rng.normal(size=(15, 4)) * [4, 3, 2, 1]
     X = {name: latent @ np.linalg.qr(rng.normal(size=(4, 4)))[0] for name in "abc"}
-    with pytest.warns(UserWarning, match=r"\(a\+b\+c\)\. First reason: MLRRegressor requires fewer"):
+    with pytest.warns(UserWarning, match=r"\(a\+b\+c\)\. First reason: LinearRegression requires fewer"):
         result = MidLevelFusion(cv=3, **QUIET).run(X, latent @ [1, -1, 2, 3])
     assert result.n_scores == {"a": 4, "b": 4, "c": 4}
     assert len(result.fusions) == 3 and result.failures["combination"].tolist() == ["a+b+c"]
@@ -405,7 +386,7 @@ print(json.dumps(found))
 
 def test_temporary_calculations_are_released(sources, tmp_path):
     X, y, new, _ = sources
-    result = MidLevelFusion(SVMRegressor(), tuner=None, **QUIET).run(X, y)
+    result = MidLevelFusion(svr_model(), tuner=None, **QUIET).run(X, y)
     memory = result["a", "b"].model._stage.memory
     result.predict(new)
     assert not memory._values and not memory._open
@@ -447,19 +428,26 @@ def test_messages(sources, caplog):
     assert lines[0].endswith("3 sources | 50 calibration and 20 test samples | 5 folds | seed 0")
     assert lines[1].endswith("All checks passed")
     assert lines[2].endswith("4 combinations | optimizations: 3 (sources) + 0 (combinations) = 3")
-    assert lines[3].endswith("PLSRegressor: optimized: n_components")
-    assert lines[4].endswith("n_components is limited by the size of the data to 8 for a; 6 for b; 5 for c")
-    assert len(lines) == 5 + 3 + 4 + 1 and all(line.startswith("[HighLevelFusion]") for line in lines)
-    assert re.search(r"Source 1/3 a: PLSRegressor\(n_components=\d\) \| RMSECV .* RMSEP", lines[5])
+    assert [line.removeprefix("[HighLevelFusion] ") for line in lines[3:8]] == [
+        "Preprocessing, in order of execution",
+        "  1. Each source, before its base model",
+        "     a, b, c: none -> PLSRegression",
+        "  2. Fused matrix, before the final model",
+        "     AutoScaler() [fused_preprocessing] -> LinearRegression",
+    ]
+    assert lines[8].endswith("PLSRegression: optimized: n_components | fixed: scale=False")
+    assert lines[9].endswith("n_components is limited by the size of the data to 8 for a; 6 for b; 5 for c")
+    assert len(lines) == 10 + 3 + 4 + 1 and all(line.startswith("[HighLevelFusion]") for line in lines)
+    assert re.search(r"Source 1/3 a: PLSRegression\(n_components=\d, scale=False\) \| RMSECV .* RMSEP", lines[10])
     caplog.clear()
     HighLevelFusion(verbose=0, random_state=0).run(X, y)
     assert not caplog.records
     tuner = Tuner(search=RandomSearch(2))
-    LowLevelFusion(SVMRegressor(), tuner=tuner, verbose=2, random_state=0).run(X, y)
+    LowLevelFusion(svr_model(), tuner=tuner, verbose=2, random_state=0).run(X, y)
     assert sum("[Tuner]" in record.getMessage() for record in caplog.records) >= 7 * 2
     caplog.clear()
-    LowLevelFusion(SVMRegressor(C=3), tuner=None, random_state=0).run(X, y)
-    assert re.search(r"Not optimized \(tuner turned off\): SVMRegressor\(.*C=3", caplog.text)
+    LowLevelFusion(svr_model(C=3), tuner=None, random_state=0).run(X, y)
+    assert re.search(r"Not optimized \(tuner turned off\): SVR\(.*C=3", caplog.text)
 
 
 def test_scaling_that_the_autoscaler_undoes(sources, recwarn):
@@ -514,7 +502,7 @@ def test_compare_levels(results, sources):
 
 def test_compare_levels_requires_the_same_target(sources):
     X, y, *_ = sources
-    fusion = LowLevelFusion(MLRRegressor(), combinations=[("b", "c")], **QUIET)
+    fusion = LowLevelFusion(mlr_model(), combinations=[("b", "c")], **QUIET)
     clay = fusion.run(X, y.rename("clay"))
     shorter = fusion.run({name: table[:40] for name, table in X.items()}, y[:40].rename("clay"))
     with pytest.raises(ValueError, match=r"different targets \(clay, pH\)"):
@@ -553,12 +541,12 @@ def configured(sources):
     X, y, *test = sources
     y = y.rename("clay")
     models = {
-        "a": PLSRegressor(2, preprocessing=SAVGOL[3]),
-        "b": SVMRegressor(kernel="linear", C=5, epsilon=0.2),
-        "c": PLSRegressor(1, preprocessing=[SAVGOL[5], SNV()]),
+        "a": pls_model(2, preprocessing=SAVGOL[3]),
+        "b": svr_model(kernel="linear", C=5, epsilon=0.2),
+        "c": pls_model(1, preprocessing=[SAVGOL[5], SNV()]),
     }
     options = {"preprocessing": {"b": AutoScaler(ddof=0)}, "tuner": None, **QUIET}
-    final = RFRegressor(n_estimators=5, max_depth=3)
+    final = rf_model(n_estimators=5, max_depth=3)
     return {
         "low": LowLevelFusion(final, **options).run(X, y, *test),
         "mid": MidLevelFusion(final, **options).run(X, y, *test),
@@ -575,7 +563,7 @@ def test_each_row_states_the_model_that_produced_it(configured, level, sources):
         entry = result[row["combination"]]
         # The class stated is that of the object whose predictions are in the table.
         final = entry.model if single else entry.model.final_model_
-        assert row["model"] == type(final).__name__
+        assert row["model"] == name_of(final)
         data = new[row["combination"]] if single else new
         rows = predictions.get_group(row["combination"])
         np.testing.assert_allclose(rows["y_pred"], entry.model.predict(data))
@@ -597,7 +585,7 @@ def test_configuration_of_each_source_is_stated(configured):
     assert ranking.at["a", "source_preprocessing"] == f"a: {a}"
     assert ranking.at["a+b+c", "source_preprocessing"] == f"a: {a}; b: {b}; c: {c}"
     assert ranking.at["b+c", "source_models"] == (
-        "b: SVMRegressor(kernel=linear, C=5, epsilon=0.2); c: PLSRegressor(n_components=1)"
+        "b: SVR(kernel=linear, C=5, epsilon=0.2); c: PLSRegression(n_components=1, scale=False)"
     )
     assert ranking.at["b", "hyperparameters"] == "kernel=linear, C=5, epsilon=0.2"
     assert ranking.at["a+b", "fused_preprocessing"] == "AutoScaler()"
@@ -605,12 +593,12 @@ def test_configuration_of_each_source_is_stated(configured):
     assert ranking["oof"].dropna().all() and ranking["oof"].isna().sum() == 3
     data = configured["high"].metadata
     assert data["source_preprocessing"] == {"a": [a], "b": [b], "c": c.split(" -> ")}
-    assert data["source_models"]["a"] == "PLSRegressor(n_components=2)" and data["target"] == "clay"
+    assert data["source_models"]["a"] == "PLSRegression(n_components=2, scale=False)" and data["target"] == "clay"
     assert "0x" not in str(data["arguments"]) and "savgol_filter" in str(data["arguments"])
     assert "0x" not in repr(configured["high"].best)
     text = repr(configured["high"]["a+b"])
     assert "High-level fusion: a+b | target: clay" in text
-    assert f"a: PLSRegressor(n_components=2) | preprocessing: {a}" in text
+    assert f"a: PLSRegression(n_components=2, scale=False) | preprocessing: {a}" in text
 
 
 def test_level_does_not_change_the_columns(configured):
@@ -630,7 +618,7 @@ def test_failures_are_identified(sources):
     names = ["target", "level", "combination", "model", "stage", "error", "message"]
     assert table.columns.tolist() == names
     assert set(table["target"]) == {"clay"} and set(table["level"]) == {"high"}
-    assert table["model"].tolist() == ["Fragile", *["MLRRegressor"] * 3]
+    assert table["model"].tolist() == ["Fragile", *["LinearRegression"] * 3]
 
 
 # ------------------------------------------------------------------------- the idea of the fusion
@@ -662,10 +650,10 @@ def test_held_out_predictions_are_better_with_models_that_memorize():
         good = latent @ rng.normal(size=(2, 6)) + 0.3 * rng.normal(size=(200, 6))
         X = {"good": good, "noise": rng.normal(size=(200, 6))}
         y = latent.sum(axis=1) + 0.3 * rng.normal(size=200)
-        models = {"good": PLSRegressor(), "noise": SVMRegressor(C=1000, gamma=1.0, epsilon=0.001)}
+        models = {"good": pls_model(), "noise": svr_model(C=1000, gamma=1.0, epsilon=0.001)}
         parts = [{name: table[rows] for name, table in X.items()} for rows in (slice(60), slice(60, None))]
         for oof in errors:
-            fusion = HighLevelFusion(MLRRegressor(), models, oof=oof, tuner=None, **QUIET)
+            fusion = HighLevelFusion(mlr_model(), models, oof=oof, tuner=None, **QUIET)
             table = fusion.run(parts[0], y[:60], parts[1], y[60:])
             errors[oof].append(table.best.metrics.at["pred", "RMSE"])
     assert np.mean(errors[True]) < 0.7 * np.mean(errors[False])

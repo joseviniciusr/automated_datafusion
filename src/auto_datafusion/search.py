@@ -7,7 +7,7 @@ A strategy decides **which candidates are evaluated**. Three are available:
 ========================  =========================================  ==========================
 Strategy                  Principle                                  Recommended for
 ========================  =========================================  ==========================
-:class:`RandomSearch`     draws candidates independently             SVM and RF (default)
+:class:`RandomSearch`     draws candidates independently             most models (default)
 :class:`GridSearch`       evaluates every combination                PLS (default), chosen values
 :class:`GeneticSearch`    evolves a population of candidates         large or rugged spaces
 ========================  =========================================  ==========================
@@ -40,9 +40,10 @@ The function ``evaluate_candidates`` performs the cross-validation of any list o
 
 Examples
 --------
->>> from auto_datafusion import GeneticSearch, RandomSearch, SVMRegressor, Tuner
->>> fast = Tuner(SVMRegressor(), search=RandomSearch(n_iter=20), verbose=0)
->>> thorough = Tuner(SVMRegressor(), search=GeneticSearch(population_size=20), verbose=0)
+>>> from auto_datafusion import GeneticSearch, RandomSearch, Tuner
+>>> from sklearn.svm import SVR
+>>> fast = Tuner(SVR(), search=RandomSearch(n_iter=20), verbose=0)
+>>> thorough = Tuner(SVR(), search=GeneticSearch(population_size=20), verbose=0)
 """
 
 from __future__ import annotations
@@ -118,7 +119,7 @@ class SearchProblem:
 
     Parameters
     ----------
-    model : BaseModel
+    model : Regressor
         Unfitted model with the fixed hyperparameters already set.
     X : numpy.ndarray of shape (n_samples, n_features)
         Calibration data, before preprocessing.
@@ -363,17 +364,17 @@ class GridSearch(SearchStrategy):
     The default grid takes equally spaced points, on a logarithmic scale, from the default
     intervals, which are also those of the other strategies:
 
-    ================  ====================================================  ==========
-    Model             Values                                                Candidates
-    ================  ====================================================  ==========
-    PLSRegressor      1 to 10 latent variables                              10
-    SVMRegressor      ``kernel`` rbf and linear; ``C`` 0.1, 1, 10 and 100   60
-                      and ``epsilon`` 0.01, 0.07 and 0.5, times the
-                      standard deviation of ``y``; ``gamma`` 0.01, 0.1, 1
-                      and 10, times ``1 / (p Var(X))``
-    RFRegressor       ``max_features`` 0.05, 0.11, 0.23 and 0.5;            16
-                      ``min_samples_leaf`` 1, 2, 5 and 10; unlimited depth
-    ================  ====================================================  ==========
+    =====================  ====================================================  ==========
+    Model                  Values                                                Candidates
+    =====================  ====================================================  ==========
+    PLSRegression          1 to 10 latent variables                              10
+    SVR                    ``kernel`` rbf and linear; ``C`` 0.1, 1, 10 and 100   60
+                           and ``epsilon`` 0.01, 0.07 and 0.5, times the
+                           standard deviation of ``y``; ``gamma`` 0.01, 0.1, 1
+                           and 10, times ``1 / (p Var(X))``
+    RandomForestRegressor  ``max_features`` 0.05, 0.11, 0.23 and 0.5;            16
+                           ``min_samples_leaf`` 1, 2, 5 and 10; unlimited depth
+    =====================  ====================================================  ==========
 
     Values of your own are given as lists, e.g. ``space={"C": [1, 10, 100], "epsilon": 0.1}``. An
     interval such as ``"C": (1, 50, "log")`` is represented by as many points as the default
@@ -387,11 +388,12 @@ class GridSearch(SearchStrategy):
 
     Examples
     --------
-    >>> from auto_datafusion import GridSearch, SVMRegressor, Tuner
+    >>> from auto_datafusion import GridSearch, Tuner
+    >>> from sklearn.svm import SVR
     >>> from auto_datafusion.datasets import load_recipe
     >>> data = load_recipe("small_sample")
     >>> tuner = Tuner(
-    ...     SVMRegressor(), search=GridSearch(), space={"C": (1, 100, "log"), "epsilon": [0.1, 1]},
+    ...     SVR(), search=GridSearch(), space={"C": (1, 100, "log"), "epsilon": [0.1, 1]},
     ...     random_state=0, verbose=0,
     ... )
     >>> len(tuner.fit(data.X["source_1"], data.y).search_history_)  # 4 of C x 2 of epsilon
@@ -418,7 +420,7 @@ class GridSearch(SearchStrategy):
         if self.one_standard_error and not problem.model.exhaustive_search_only:
             raise ValueError(
                 "one_standard_error requires a model that searches a single integer, such as the "
-                f"number of latent variables of PLSRegressor. {type(problem.model).__name__} has no "
+                f"number of latent variables of PLSRegression. {problem.model.name} has no "
                 "unique order of complexity."
             )
 
@@ -745,7 +747,7 @@ def possible_combinations(space: ResolvedSpace) -> int | None:
 
 def _grid_candidates(problem: SearchProblem) -> list[dict[str, Any]]:
     """List the combinations of the grid, without those that define the same model."""
-    fixed = problem.model.get_params(deep=False)
+    fixed = problem.model.hyperparameters()
     candidates, known = [], set()
     for params in ParameterGrid(_as_grid(problem.space.convert("to_list", "GridSearch"))):
         inactive = problem.model._inactive_parameters({**fixed, **params})
@@ -830,11 +832,11 @@ def held_out_predictions(
     Examples
     --------
     >>> import numpy as np
-    >>> from auto_datafusion import PLSRegressor
+    >>> from sklearn.cross_decomposition import PLSRegression
     >>> from auto_datafusion.search import held_out_predictions
     >>> X = np.arange(6.0)[:, None]
     >>> folds = [(np.array([0, 2, 3, 5]), np.array([1, 4])), (np.array([1, 4]), np.array([0, 2, 3, 5]))]
-    >>> held_out_predictions(PLSRegressor(1), X, X.ravel(), folds).round(6).tolist()
+    >>> held_out_predictions(PLSRegression(1, scale=False), X, X.ravel(), folds).round(6).tolist()
     [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
     """
     parallel = joblib.Parallel(n_jobs=n_jobs, backend="threading")
@@ -944,7 +946,7 @@ class _FoldScorer:
         problem = self._problem
         total = float(np.sum(problem.criterion.sample_loss(np.asarray(y), model.predict(X))))
         n_folds = len(problem.folds)
-        params = {name: getattr(model, name) for name in problem.space.dimensions}
+        params = {name: model.hyperparameters()[name] for name in problem.space.dimensions}
         with self._lock:
             parts = self._partial.setdefault(repr(params), [])
             parts.append(total)

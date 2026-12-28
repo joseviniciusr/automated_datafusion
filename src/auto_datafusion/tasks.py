@@ -32,9 +32,9 @@ monotonic functions of the RMSECV and would select the same model.
 
 Examples
 --------
->>> from auto_datafusion import SVMRegressor
+>>> from sklearn.svm import SVR
 >>> from auto_datafusion.tasks import get_task_profile
->>> profile = get_task_profile(SVMRegressor())
+>>> profile = get_task_profile(SVR())
 >>> profile.name, sorted(profile.criteria)
 ('regression', ['maecv', 'rmsecv'])
 """
@@ -47,7 +47,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from sklearn.base import is_classifier, is_regressor
+from sklearn.base import is_classifier
 from sklearn.model_selection import KFold
 
 from .metrics import compute_regression_metrics
@@ -55,6 +55,9 @@ from .metrics import compute_regression_metrics
 __all__ = ["Criterion", "TaskProfile", "get_task_profile", "make_folds", "resolve_seed"]
 
 Folds = list[tuple[np.ndarray, np.ndarray]]
+
+# What the pipelines require from a model of any library.
+_REQUIRED_METHODS = ("fit", "predict", "get_params", "set_params")
 
 
 @dataclass(frozen=True)
@@ -193,10 +196,13 @@ REGRESSION = TaskProfile(
 def get_task_profile(model: Any) -> TaskProfile:
     """Identify the task of a model and return its profile.
 
+    The object is also verified, before any fit: it must be an instance of a regressor with the methods
+    that the pipelines require.
+
     Parameters
     ----------
     model : estimator
-        Any estimator that follows the scikit-learn conventions.
+        Regressor of any library, :class:`~auto_datafusion.models.base.Regressor` or tuner.
 
     Returns
     -------
@@ -208,37 +214,75 @@ def get_task_profile(model: Any) -> TaskProfile:
     NotImplementedError
         If the model is a classifier; this task is not available yet.
     TypeError
-        If the object is not a supervised estimator.
+        If the object cannot be used as a model.
+    ValueError
+        If a tuner has no model.
 
     Examples
     --------
-    >>> from auto_datafusion import PLSRegressor
+    >>> from sklearn.cross_decomposition import PLSRegression
     >>> from auto_datafusion.tasks import get_task_profile
-    >>> get_task_profile(PLSRegressor()).name
+    >>> get_task_profile(PLSRegression(scale=False)).name
     'regression'
     """
-    if model is not None and getattr(model, "model", model) is None:
-        raise ValueError(
-            f"This {type(model).__name__} has no model. Give one, e.g. Tuner(PLSRegressor()). A "
-            "tuner without a model can only be given to a data fusion class, in the argument "
-            "'tuner'."
-        )
+    from .models.base import Regressor  # The models depend on this module.
+    from .tuning import Tuner
+
+    if isinstance(model, Tuner):
+        if model.model is None:
+            raise ValueError(
+                "This Tuner has no model. Give one, e.g. Tuner(SVR()). A tuner without a model can only be "
+                "given to a data fusion class, in the argument 'tuner'."
+            )
+        return get_task_profile(model.model)
+    if isinstance(model, Regressor):
+        _refuse_misplaced(model.model)
+        model = model.model
     if isinstance(model, type):
         raise TypeError(
             f"Expected a model, got the class {model.__name__}. Create an instance: {model.__name__}()."
         )
-    if not hasattr(model, "fit"):
+    if not (hasattr(model, "fit") or hasattr(model, "predict")):
         short = model is None or isinstance(model, str)
         given = repr(model) if short else f"an object of the type {type(model).__name__}"
-        raise TypeError(f"Expected a model, such as SVMRegressor(), got {given}.")
-    if is_regressor(model):
-        return REGRESSION
-    if is_classifier(model):
-        raise NotImplementedError(
-            f"{type(model).__name__} is a classifier. Only regression is available in this "
-            "version of the package."
+        raise TypeError(f"Expected a model, such as SVR(), got {given}.")
+    name = type(model).__name__
+    if missing := [method for method in _REQUIRED_METHODS if not hasattr(model, method)]:
+        raise TypeError(
+            f"{name} cannot be used as a model, because it has no {' and no '.join(missing)}. A model needs "
+            f"the methods {', '.join(_REQUIRED_METHODS)}."
         )
-    raise TypeError(f"{type(model).__name__} is neither a regressor nor a classifier.")
+    if _is_classifier(model):
+        raise NotImplementedError(
+            f"{name} is a classifier. Only regression is available in this version of the package."
+        )
+    return REGRESSION
+
+
+def _refuse_misplaced(model: Any) -> None:
+    """Explain what cannot be placed inside a :class:`~auto_datafusion.models.base.Regressor`."""
+    from .models.base import Regressor
+    from .tuning import Tuner
+
+    if model is None:
+        raise TypeError("Regressor received no model. Give one, e.g. Regressor(SVR(), preprocessing=[...]).")
+    if isinstance(model, Regressor):
+        raise TypeError(
+            "Regressor received another Regressor. Give the model itself and all steps in one list: "
+            f"Regressor({model.name}(), preprocessing=[...])."
+        )
+    if isinstance(model, Tuner):
+        raise TypeError(
+            "Regressor received a Tuner. Do the opposite: Tuner(Regressor(SVR(), preprocessing=[...]))."
+        )
+
+
+def _is_classifier(model: Any) -> bool:
+    """Tell whether a model declares that it is a classifier; models of other libraries may not."""
+    try:
+        return bool(is_classifier(model))
+    except AttributeError:
+        return False
 
 
 def make_folds(

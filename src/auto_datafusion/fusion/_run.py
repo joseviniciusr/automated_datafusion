@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from .._logging import Reporter
-from ..models.base import BaseModel
+from ..models.base import Regressor, name_of
 from ..results import ModelResult, Training
 from ..tasks import Criterion, TaskProfile
 from ._checks import SourceLayout, clean_message, label_of
@@ -35,7 +35,7 @@ class Run:
 
     reporter: Reporter
     shared: SharedTuner
-    final: BaseModel
+    final: Regressor
     fused_steps: list[Any]
     layout: SourceLayout
     blocks: dict[str, np.ndarray]
@@ -53,7 +53,7 @@ class Run:
     memory: FitMemory
     level: str = ""
     target_name: str | None = None
-    candidates: dict[str, list[BaseModel]] = field(default_factory=dict)
+    candidates: dict[str, list[Regressor]] = field(default_factory=dict)
     entries: list[Entry] = field(default_factory=list)
     trainings: dict[str, Training] = field(default_factory=dict)
     sources: dict[str, ModelResult] = field(default_factory=dict)
@@ -72,7 +72,7 @@ class Run:
         return self.layout.join(self.test_blocks, combination)
 
     def fail(
-        self, combination: Sequence[str], stage: str, model: BaseModel, error: Exception, note: str = ""
+        self, combination: Sequence[str], stage: str, model: Regressor, error: Exception, note: str = ""
     ) -> None:
         """Register a model that could not be fitted."""
         self.failures.append(
@@ -80,7 +80,7 @@ class Run:
                 "target": self.target_name or "",
                 "level": self.level,
                 "combination": label_of(combination),
-                "model": type(model).__name__,
+                "model": name_of(model),
                 "stage": stage,
                 "error": type(error).__name__,
                 "message": note + clean_message(error),

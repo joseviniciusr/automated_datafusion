@@ -20,15 +20,24 @@ absent                                  the default intervals
 ======================================  =======================================================
 
 With ``tuner=None``, nothing is optimized. PLS differs only in the strategy: all numbers of latent
-variables are tried, whatever the ``search`` of the tuner. ``MLRRegressor`` has no default intervals, so
-that it is optimized only if the space has an entry for it.
+variables are tried, whatever the ``search`` of the tuner.
 
-The rules follow what the models declare (``parameter_kinds``, ``default_space`` and
-``exhaustive_search_only``), not their names, so that they also apply to models added later.
+A model **without default intervals** is optimized only if the space has an entry for it. Otherwise it
+keeps its values, and the other models are optimized normally. A warning is issued if these values were
+chosen by nobody, as in ``Ridge()``. ``LinearRegression``, which needs no optimization, is the exception.
+
+Names in the space
+------------------
+The tuner may be the same for several fusions, so that its space may mention models that one of them does
+not have. This causes only a warning. Names that are almost certainly mistakes, such as ``"Rigde"`` when
+the fusion has a ``Ridge``, or ``"SVM"``, are refused, because the model would silently be optimized
+with other intervals.
 """
 
 from __future__ import annotations
 
+import contextlib
+import difflib
 import inspect
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -37,36 +46,44 @@ from typing import Any
 import numpy as np
 from sklearn.base import clone
 
-from .. import models as package_models
 from .._notices import (
     WHERE,
     explain_equivalent_values,
     explain_fixed_model,
     explain_reduced_search,
     explain_tuned_model,
+    explain_unknown_model,
     is_written,
     shortened,
     single_effects,
 )
-from ..models.base import BaseModel, describe_model
+from ..models.base import Regressor, describe_model, name_of
+from ..models.profiles import NO_PROFILE, PROFILES
 from ..search import GeneticSearch, GridSearch, RandomSearch, SearchStrategy
-from ..spaces import (
-    Choice,
-    ResolvedSpace,
-    describe_use,
-    resolve_space,
-)
+from ..spaces import Choice, ResolvedSpace, describe_use, resolve_space
 from ..tasks import REGRESSION, Folds
 from ..tuning import Tuner
-from ._checks import Problems, is_off, suggestion
+from ._checks import Problems, is_off
 
 __all__ = ["FixedFolds", "Settings", "SharedTuner"]
 
 # Settings that belong to the fusion class, because they must be the same for all models.
 _RESERVED = ("cv", "random_state", "n_jobs", "verbose")
 
+# Usual abbreviations of the models that have a profile, which are not the names of their classes.
+_ABBREVIATIONS = {
+    "pls": "PLSRegression",
+    "svm": "SVR",
+    "rf": "RandomForestRegressor",
+    "mlr": "LinearRegression",
+}
+
+# A name with at least this similarity to that of a model of the fusion is a mistake. Of the 2,970 pairs of
+# regressors of scikit-learn, 33 are more similar than this, such as Ridge and RidgeCV.
+_SIMILAR = 0.8
+
 # Label of a source or combination, its model and the number of columns that reach the estimator.
-Entry = tuple[str, BaseModel, int]
+Entry = tuple[str, Regressor, int]
 
 
 class FixedFolds:
@@ -134,7 +151,7 @@ class SharedTuner:
             return
         if tuner.model is not None:
             problems.add(
-                f"tuner contains a model ({type(tuner.model).__name__}). In data fusion, the tuner "
+                f"tuner contains a model ({name_of(tuner.model)}). In data fusion, the tuner "
                 "states only how to optimize and serves all models: use Tuner(...) without a model "
                 f"and give the models in the other arguments of {owner}."
             )
@@ -156,19 +173,14 @@ class SharedTuner:
         with problems.record():
             REGRESSION.get_criterion(tuner.criterion)
 
-    def check_space(self, models: Mapping[str, Sequence[BaseModel]], problems: Problems) -> None:
+    def check_space(self, models: Mapping[str, Sequence[Regressor]], problems: Problems) -> None:
         """Verify the names of the search space, which are those of the model classes."""
         space = self.tuner.space
         if space is None:
             return
-        present = {type(model).__name__: model for group in models.values() for model in group}
-        known = {
-            name: getattr(package_models, name)()
-            for name in package_models.__all__
-            if name != "BaseModel"
-        }
-        known.update(present)
-        example = next((name for name, model in present.items() if model.default_space()), "SVMRegressor")
+        present = {name_of(model): model for group in models.values() for model in group}
+        known = {**_models_with_profile(), **present}
+        example = next((name for name, model in present.items() if model.default_space()), "SVR")
         if not isinstance(space, Mapping):
             problems.add(
                 TypeError(
@@ -196,17 +208,19 @@ class SharedTuner:
             )
             return
         for name, content in space.items():
-            if name not in known:
+            meant = None if name in known else intended_model(name, present)
+            if meant or (name not in known and not isinstance(content, Mapping)):
+                hint = f" Did you mean {meant!r}?" if meant else ""
                 problems.add(
-                    f"The space of the tuner mentions the model {name!r}, which does not exist."
-                    f"{suggestion(name, list(known))} Models of this fusion: {', '.join(present)}."
+                    f"The space of the tuner mentions {name!r}, which is not a model of this fusion.{hint} "
+                    f"Models of this fusion: {', '.join(present)}."
                 )
             elif not isinstance(content, Mapping):
                 problems.add(
                     f"space[{name!r}] must be a dictionary of hyperparameters, got {content!r}."
                 )
 
-    def notices(self, models: Mapping[str, Sequence[BaseModel]]) -> tuple[list[str], list[str]]:
+    def notices(self, models: Mapping[str, Sequence[Regressor]]) -> tuple[list[str], list[str]]:
         """Return the messages and the warnings that explain what is optimized and what is not."""
         messages: list[str] = []
         every = [(argument, model) for argument, group in models.items() for model in group]
@@ -216,6 +230,10 @@ class SharedTuner:
         for argument, model in concerned:
             for text in self._explain(model):
                 places.setdefault(text, []).append(argument)
+        for argument, model in every:
+            unknown = model.profile is NO_PROFILE and self._space_of(model) is None
+            if self.active and unknown and not model._changed_parameters():
+                places.setdefault(explain_unknown_model(model), []).append(argument)
         warnings = [
             text.replace(WHERE, f" ({', '.join(dict.fromkeys(arguments))})")
             for text, arguments in places.items()
@@ -226,7 +244,7 @@ class SharedTuner:
             messages.append(self._describe(model))
             warnings += explain_reduced_search(self.tuner.search, model, self._resolved(model))
         if fixed:
-            listed = dict.fromkeys(describe_model(self._effective(model)) for model in fixed)
+            listed = dict.fromkeys(describe_model(self.effective(model)) for model in fixed)
             reason = "" if self.active else " (tuner turned off)"
             messages.append(f"Not optimized{reason}: {'; '.join(listed)}")
 
@@ -263,32 +281,32 @@ class SharedTuner:
             )
         return list(dict.fromkeys(messages)), list(dict.fromkeys(warnings))
 
-    def _explain(self, model: BaseModel) -> list[str]:
+    def _explain(self, model: Regressor) -> list[str]:
         """Return the warnings about the values that one model is going to use."""
         if not self.active:
             return explain_fixed_model(model, shared=True)
         return explain_tuned_model(model, self._space_of(model), self._resolved(model), shared=True)
 
-    def _describe(self, model: BaseModel) -> str:
+    def _describe(self, model: Regressor) -> str:
         """Return the message about what is searched in one model."""
-        owner = type(model).__name__
+        owner = name_of(model)
         text = f"{owner}: {describe_use(model, self._resolved(model))}"
         if self.tuner.space and self._space_of(model) is None:
             text += f" | default space, because the space of the tuner has no entry for {owner}"
         return text
 
-    def check_strategy(self, models: Mapping[str, Sequence[BaseModel]], problems: Problems) -> None:
+    def check_strategy(self, models: Mapping[str, Sequence[Regressor]], problems: Problems) -> None:
         """Verify options of the strategy that depend on the models present."""
         group = [model for models_ in models.values() for model in models_]
         applicable = any(m.exhaustive_search_only and self.is_searched(m) for m in group)
         if self._one_standard_error and not applicable:
             problems.add(
                 "GridSearch(one_standard_error=True) applies only to the number of latent variables of "
-                "PLSRegressor, which is not optimized in this fusion."
+                "PLSRegression, which is not optimized in this fusion."
             )
 
     # ------------------------------------------------------------------------------ application
-    def assign(self, model: BaseModel, settings: Settings, n_columns: int | None = None) -> Any:
+    def assign(self, model: Regressor, settings: Settings, n_columns: int | None = None) -> Any:
         """Return the model ready to be trained: within its own tuner, or as it is.
 
         ``n_columns`` is the number of columns that the model receives. It limits the number of
@@ -320,7 +338,7 @@ class SharedTuner:
             verbose=2 if settings.verbose == 2 else 0,
         )
 
-    def is_searched(self, model: BaseModel) -> bool:
+    def is_searched(self, model: Regressor) -> bool:
         """Tell whether any hyperparameter of a model is subject to a search."""
         if not (self.active and self._concerned(model)):
             return False
@@ -342,7 +360,7 @@ class SharedTuner:
         for label, model, n_columns in entries:
             if not self.is_searched(model):
                 continue
-            owner, given, resolved = type(model).__name__, self._space_of(model), self._resolved(model)
+            owner, given, resolved = name_of(model), self._space_of(model), self._resolved(model)
             possible = model._space_limits(settings.smallest_fold, n_columns)
             for name, limit in possible.items():
                 dimension = resolved.dimensions.get(name)
@@ -363,7 +381,7 @@ class SharedTuner:
             (warnings if written else messages).append(text)
         return messages, warnings
 
-    def smallest_value(self, model: BaseModel, settings: Settings, n_columns: int) -> int:
+    def smallest_value(self, model: Regressor, settings: Settings, n_columns: int) -> int:
         """Return the smallest number of latent variables that a model may have.
 
         An impossible number is replaced, since the verification of the source reports it.
@@ -374,39 +392,39 @@ class SharedTuner:
         if self.is_searched(model):
             number = min(self._resolved(model).dimensions[name].to_list())
         else:
-            number = getattr(self._effective(model), name)
+            number = self.effective(model).hyperparameters()[name]
         if not isinstance(number, (int, np.integer)):
             return 1
         limits = model._space_limits(settings.smallest_fold, n_columns)
         return max(1, min(number, limits.get(name, number)))
 
-    def without_ignored_values(self, model: BaseModel) -> BaseModel:
+    def without_ignored_values(self, model: Regressor) -> Regressor:
         """Return a copy in which the values replaced by the tuner are the default ones."""
         if not self.active:
             return clone(model)
-        standard, given = type(model)().get_params(deep=False), self._space_of(model)
+        standard, given = model._standard_values(), self._space_of(model)
         replaced = model.default_space() if given is None else given
         names = [name for name in replaced if name in model.parameter_kinds]
         return clone(model).set_params(**{name: standard[name] for name in names})
 
-    def _resolved(self, model: BaseModel) -> ResolvedSpace:
+    def _resolved(self, model: Regressor) -> ResolvedSpace:
         """Return what is searched and what is fixed in a model, before the limits of the data."""
         plain, given = self.without_ignored_values(model), self._space_of(model)
         return resolve_space(plain, given, None, allow_fixed=True)
 
-    def _effective(self, model: BaseModel) -> BaseModel:
-        """Return a model that is not searched with the values that it is going to use."""
+    def effective(self, model: Regressor) -> Regressor:
+        """Return a model with the values that it is going to use, except those that are searched."""
         if not self.active:
             return clone(model)
         return self.without_ignored_values(model).set_params(**self._resolved(model).fixed)
 
     def _check_fixed(
-        self, model: BaseModel, fixed: dict[str, Any], settings: Settings, n_columns: int | None
+        self, model: Regressor, fixed: dict[str, Any], settings: Settings, n_columns: int | None
     ) -> None:
         """Refuse a value fixed for all models of a class that one of them cannot have."""
         if n_columns is None:
             return
-        owner = type(model).__name__
+        owner = name_of(model)
         for name, limit in model._space_limits(settings.smallest_fold, n_columns).items():
             number = fixed.get(name)
             if isinstance(number, (int, np.integer)) and number > limit:
@@ -428,7 +446,7 @@ class SharedTuner:
         """Restrict the interval given by the user to what the model accepts."""
         if given is None or n_columns is None:
             return given
-        owner = type(model).__name__
+        owner = name_of(model)
         limits = model._space_limits(settings.smallest_fold, n_columns)
         for name, dimension in resolved.dimensions.items():
             options, limit = dimension.to_list(), limits.get(name)
@@ -443,18 +461,18 @@ class SharedTuner:
                 return {**given, name: Choice(tuple(allowed))}
         return given
 
-    def _concerned(self, model: BaseModel) -> bool:
+    def _concerned(self, model: Regressor) -> bool:
         """Tell whether there is anything to optimize, to replace or to explain in a model.
 
         It is false for a model without a default space that keeps the values of the library, such as
-        ``MLRRegressor()`` when the space of the tuner does not mention it.
+        ``LinearRegression()`` when the space of the tuner does not mention it.
         """
         return bool(model.default_space() or self._space_of(model) or model._changed_parameters())
 
-    def _space_of(self, model: BaseModel) -> dict[str, Any] | None:
+    def _space_of(self, model: Regressor) -> dict[str, Any] | None:
         """Return what the user gave for the class of the model; ``None`` if it is not mentioned."""
         space = self.tuner.space if self.active else None
-        entry = space.get(type(model).__name__) if isinstance(space, Mapping) else None
+        entry = space.get(name_of(model)) if isinstance(space, Mapping) else None
         return None if entry is None else dict(entry)
 
     @property
@@ -463,6 +481,28 @@ class SharedTuner:
         return self.active and bool(getattr(self.tuner.search, "one_standard_error", False))
 
 
-def _class_names(models: Iterable[BaseModel]) -> list[str]:
+def intended_model(name: Any, present: Iterable[str]) -> str | None:
+    """Return the model that a wrong name certainly means, ``None`` if it may be another model.
+
+    ``present`` contains the names of the models of the fusion.
+    """
+    given, options = str(name).lower(), {option.lower(): option for option in present}
+    if usual := _ABBREVIATIONS.get(given.removesuffix("regressor")):  # "SVM" or "SVMRegressor"
+        return usual
+    close = [option for option in options if given and option.startswith(given)]
+    close = close or difflib.get_close_matches(given, options, n=1, cutoff=_SIMILAR)
+    return options[close[0]] if close else None
+
+
+def _models_with_profile() -> dict[str, Regressor]:
+    """Return one model of each class that has a profile, by name."""
+    found = {}
+    for kind in PROFILES:
+        with contextlib.suppress(TypeError):  # The constructor has mandatory arguments.
+            found[kind.__name__] = Regressor(kind())
+    return found
+
+
+def _class_names(models: Iterable[Regressor]) -> list[str]:
     """Return the names of the classes, without repetitions."""
-    return list(dict.fromkeys(type(model).__name__ for model in models))
+    return list(dict.fromkeys(name_of(model) for model in models))

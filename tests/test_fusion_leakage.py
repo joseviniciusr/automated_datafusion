@@ -6,32 +6,23 @@ import pytest
 from sklearn.model_selection import KFold, PredefinedSplit
 
 from auto_datafusion import (
-    MSC,
-    AutoScaler,
-    FrobeniusScaler,
-    HighLevelFusion,
-    LowLevelFusion,
-    MidLevelFusion,
-    MinMaxScaler,
-    MLRRegressor,
-    PLSRegressor,
+    MSC, AutoScaler, FrobeniusScaler, HighLevelFusion, LowLevelFusion, MidLevelFusion, MinMaxScaler,
     PoissonScaler,
-    RFRegressor,
-    SVMRegressor,
 )
+from factories import mlr_model, pls_model, rf_model, svr_model
 
 QUIET = {"random_state": 0, "verbose": 0, "tuner": None}
-FIXED_SVM = SVMRegressor(C=10, epsilon=0.1)
+FIXED_SVM = svr_model(C=10, epsilon=0.1)
 CASES = {
     "low-pls": LowLevelFusion(**QUIET),
     "low-svm": LowLevelFusion(FIXED_SVM, {"a": PoissonScaler(), "b": MSC()}, FrobeniusScaler(), **QUIET),
     "low-minmax": LowLevelFusion(FIXED_SVM, fused_preprocessing=MinMaxScaler(), **QUIET),
     "mid-mlr": MidLevelFusion(**QUIET),
     "mid-svm": MidLevelFusion(FIXED_SVM, preprocessing=AutoScaler(), **QUIET),
-    "mid-forest": MidLevelFusion(RFRegressor(n_estimators=10), **QUIET),
+    "mid-forest": MidLevelFusion(rf_model(n_estimators=10), **QUIET),
     "high-refit": HighLevelFusion(oof=False, **QUIET),
     "high-refit-svm": HighLevelFusion(
-        FIXED_SVM, SVMRegressor(C=5, preprocessing=AutoScaler()), oof=False, **QUIET
+        FIXED_SVM, svr_model(C=5, preprocessing=AutoScaler()), oof=False, **QUIET
     ),
     "high-oof": HighLevelFusion(**QUIET),
     "high-oof-svm": HighLevelFusion(FIXED_SVM, preprocessing=AutoScaler(), **QUIET),
@@ -149,10 +140,10 @@ def test_ranking_follows_cross_validation_and_not_the_test_set(sources):
 def test_forests_that_memorize_are_only_trusted_without_held_out_predictions(sources):
     """The reason for ``oof``: a source of pure noise seems perfect to a model that has seen it."""
     X, y, *_ = sources
-    models = {"a": PLSRegressor(), "b": PLSRegressor(), "c": RFRegressor(n_estimators=30)}
+    models = {"a": pls_model(), "b": pls_model(), "c": rf_model(n_estimators=30)}
     weight = {}
     for oof in (True, False):
-        fusion = HighLevelFusion(MLRRegressor(), models, oof=oof, **QUIET)
+        fusion = HighLevelFusion(mlr_model(), models, oof=oof, **QUIET)
         weight[oof] = fusion.run(X, y).weights.loc["a+b+c", "c"]
     assert abs(weight[True]) < 0.4
     assert weight[False] > 0.6

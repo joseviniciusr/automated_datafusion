@@ -60,11 +60,12 @@ is refused at once and not after the optimization.
 
 Examples
 --------
->>> from auto_datafusion import PLSRegressor, fit_report
+>>> from auto_datafusion import fit_report
+>>> from sklearn.cross_decomposition import PLSRegression
 >>> from auto_datafusion.datasets import load_recipe
 >>> data = load_recipe("reference_linear")
 >>> X, y = data.X["source_2"], data.y
->>> result = fit_report(PLSRegressor(3), X[:90], y[:90], X[90:], y[90:], random_state=0)
+>>> result = fit_report(PLSRegression(3, scale=False), X[:90], y[:90], X[90:], y[90:], random_state=0)
 >>> list(result.metrics.index)
 ['cal', 'cv', 'pred']
 >>> result.predictions.columns.tolist()
@@ -90,12 +91,12 @@ from sklearn.base import clone
 from ._logging import PACKAGE_FOLDER, Reporter, format_params
 from ._notices import WHERE, explain_fixed_model
 from ._validation import check_ddof, check_test_set, check_X_y, located
-from .models.base import BaseModel, describe_model, reported_parameters
+from .models.base import Regressor, as_model, describe_model, name_of, reported_parameters
 from .preprocessing import PreprocessingChain
 from .search import GridSearch, held_out_predictions
 from .spaces import kept_values, to_notation
 from .tasks import Folds, TaskProfile, get_task_profile, make_folds, resolve_seed
-from .tuning import Tuner
+from .tuning import Tuner, announce_steps
 
 __all__ = ["ModelResult", "fit_report", "load_result"]
 
@@ -175,7 +176,7 @@ class ModelResult(SavedResult):
         the sample in its set, from 0), ``set``, ``fold`` (from 1, only in the set ``cv``: the fold in
         which the sample was held out), ``y_true``, ``y_pred`` and ``residual``
         (``y_true - y_pred``, whose mean is the ``Bias``).
-    model : BaseModel
+    model : Regressor
         Final model, fitted with all calibration samples.
     best_params : dict
         Hyperparameters selected by the tuner, without those that were fixed or have no effect; empty
@@ -189,12 +190,13 @@ class ModelResult(SavedResult):
 
     Examples
     --------
-    >>> from auto_datafusion import PLSRegressor, fit_report
+    >>> from auto_datafusion import fit_report
+    >>> from sklearn.cross_decomposition import PLSRegression
     >>> from auto_datafusion.datasets import load_recipe
     >>> data = load_recipe("small_sample")
-    >>> result = fit_report(PLSRegressor(2), data.X["source_1"], data.y, random_state=0)
+    >>> result = fit_report(PLSRegression(2, scale=False), data.X["source_1"], data.y, random_state=0)
     >>> result.metadata["model"], result.metadata["n_folds"]
-    ('PLSRegressor', 5)
+    ('PLSRegression', 5)
     """
 
     metrics: pd.DataFrame
@@ -336,14 +338,15 @@ def fit_report(
     random_state: int | None = None,
     ddof: int = 1,
     source: str | None = None,
+    verbose: int | None = None,
 ) -> ModelResult:
     """Fit a model and gather predictions and figures of merit of all sets.
 
     Parameters
     ----------
-    model : BaseModel or Tuner
-        Model with fixed hyperparameters or tuner. The object received is not modified: a copy is
-        fitted and delivered in the result.
+    model : regressor, Regressor or Tuner
+        Model with fixed hyperparameters, such as ``SVR(C=10)`` or ``Regressor(SVR(C=10), steps)``, or
+        tuner. The object received is not modified: a copy is fitted and delivered in the result.
     X_cal : array-like of shape (n_samples, n_features)
         Calibration data, before preprocessing.
     y_cal : array-like of shape (n_samples,)
@@ -362,6 +365,9 @@ def fit_report(
     source : str, optional
         Name of the technique or of the data, e.g. ``"xrf"``, which identifies the result when it is
         joined to others. It must not contain ``+`` or ``:``.
+    verbose : {0, 1, 2}, optional
+        Whether to list the preprocessing steps, in the order of execution; 1 by default, and 0 is
+        silent. A tuner uses its own ``verbose``.
 
     Returns
     -------
@@ -371,15 +377,15 @@ def fit_report(
     Raises
     ------
     ValueError
-        If the data are invalid, if ``y_test`` is given without ``X_test``, or if ``cv`` or
-        ``random_state`` is given together with a tuner.
+        If the data are invalid, if ``y_test`` is given without ``X_test``, or if ``cv``,
+        ``random_state`` or ``verbose`` is given together with a tuner.
 
     Warns
     -----
     UserWarning
         For a model without a tuner, if a value was not chosen by anybody and matters (the number of
-        latent variables of PLS, or ``C`` and ``epsilon`` of SVM), or if a value has no effect, such as
-        ``gamma`` with the linear kernel.
+        latent variables of PLS, or ``C`` and ``epsilon`` of SVM), if a value has no effect, such as
+        ``gamma`` with the linear kernel, or if the model undoes a scaling of ``preprocessing``.
 
     Notes
     -----
@@ -388,26 +394,29 @@ def fit_report(
 
     Examples
     --------
-    >>> from auto_datafusion import PLSRegressor, Tuner, fit_report
+    >>> from auto_datafusion import Tuner, fit_report
+    >>> from sklearn.cross_decomposition import PLSRegression
     >>> from auto_datafusion.datasets import load_recipe
     >>> data = load_recipe("small_sample")
-    >>> tuner = Tuner(PLSRegressor(), random_state=0, verbose=0)
+    >>> tuner = Tuner(PLSRegression(scale=False), random_state=0, verbose=0)
     >>> result = fit_report(tuner, data.X["source_1"], data.y, source="xrf")
     >>> list(result.best_params), result.metadata["combination"]
     (['n_components'], ['xrf'])
     """
     check_ddof(ddof)
+    model = as_model(model)
     if source is not None:
         check_source_name(source)
     if X_test is None and y_test is not None:
         raise ValueError("y_test was given without X_test.")
     get_task_profile(model)
-    if isinstance(model, Tuner) and not (cv is None and random_state is None):
+    if isinstance(model, Tuner) and not (cv is None and random_state is None and verbose is None):
         raise ValueError(
-            "cv and random_state apply only to models that are not tuned. Set them in the Tuner."
+            "cv, random_state and verbose apply only to models that are not tuned. Set them in the Tuner."
         )
+    reporter = Reporter(1 if verbose is None else verbose, "fit_report")
     layout = clone(model)
-    _, target = check_X_y(layout, X_cal, y_cal, reset=True)
+    features, target = check_X_y(layout, X_cal, y_cal, reset=True)
     reference = None
     if X_test is not None:
         test, reference = check_test_set(layout, X_test, y_test)
@@ -418,6 +427,8 @@ def fit_report(
             with located("X_test"):
                 chain.transform(test)
         if not isinstance(model, Tuner):  # The tuner gives its own explanations.
+            if chain.steps_:
+                announce_steps(model, features, target, reporter)
             for text in explain_fixed_model(model):
                 message = text.replace(WHERE, "")
                 warnings.warn(message, UserWarning, skip_file_prefixes=PACKAGE_FOLDER)
@@ -526,7 +537,7 @@ def train(
 
     Parameters
     ----------
-    model : BaseModel or Tuner
+    model : Regressor or Tuner
         Model with fixed hyperparameters or tuner. A copy is fitted.
     X : array-like of shape (n_samples, n_features)
         Calibration data, before preprocessing.
@@ -549,13 +560,14 @@ def train(
 
     Examples
     --------
-    >>> from auto_datafusion import PLSRegressor
+    >>> from sklearn.cross_decomposition import PLSRegression
     >>> from auto_datafusion.datasets import load_recipe
     >>> from auto_datafusion.results import train
     >>> data = load_recipe("small_sample")
-    >>> train(PLSRegressor(2), data.X["source_1"], data.y, random_state=0).held_out.shape
+    >>> train(PLSRegression(2, scale=False), data.X["source_1"], data.y, random_state=0).held_out.shape
     (30,)
     """
+    model = as_model(model)
     profile = get_task_profile(model)
     fitted = clone(model)
     if isinstance(fitted, Tuner):
@@ -607,7 +619,7 @@ def _describe_space(tuner: Tuner) -> dict[str, dict[str, Any]]:
         "searched": {
             name: to_notation(dimension, exhaustive) for name, dimension in space.dimensions.items()
         },
-        "fixed": kept_values(tuner.model, space),
+        "fixed": kept_values(as_model(tuner.model), space),
     }
 
 
@@ -618,7 +630,7 @@ def rehearse(
 
     Parameters
     ----------
-    model : BaseModel or Tuner
+    model : Regressor or Tuner
         Model with fixed hyperparameters or tuner. It is not modified.
     X : array-like of shape (n_samples, n_features)
         Calibration data, before preprocessing.
@@ -642,15 +654,16 @@ def rehearse(
     Examples
     --------
     >>> import numpy as np
-    >>> from auto_datafusion import PLSRegressor
+    >>> from sklearn.cross_decomposition import PLSRegression
     >>> from auto_datafusion.results import rehearse
     >>> X = np.random.RandomState(0).normal(size=(20, 5))
     >>> try:
-    ...     rehearse(PLSRegressor(6), X, X[:, 0])
+    ...     rehearse(PLSRegression(6, scale=False), X, X[:, 0])
     ... except ValueError as error:
     ...     print(error)
-    PLSRegressor received n_components=6, but its maximum is 5 for n_samples = 16 and n_features = 5.
+    PLSRegression received n_components=6, but its maximum is 5 for n_samples = 16 and n_features = 5.
     """
+    model = as_model(model)
     get_task_profile(model)
     copy = clone(model)
     if isinstance(copy, Tuner):
@@ -664,10 +677,10 @@ def _prepare_fixed(
     """Validate data, folds, preprocessing and hyperparameters of a model that is not tuned."""
     features, target = check_X_y(clone(model), X, y, reset=True)
     seed = resolve_seed(random_state)
-    if getattr(model, "random_state", 0) is None:
-        model.set_params(random_state=seed)
+    if isinstance(model, Regressor):
+        model._set_seed(seed)
     folds = make_folds(5 if cv is None else cv, features, target, get_task_profile(model), seed)
-    if not isinstance(model, BaseModel):
+    if not isinstance(model, Regressor):
         return features, target, seed, folds, None
     model._check_hyperparameters()
     chain = PreprocessingChain(model.preprocessing)
@@ -735,11 +748,10 @@ def summarize(
         parts.append(part)
     predictions = pd.concat(parts, ignore_index=True)
     final = training.model
-    parameters = final.get_params(deep=False)
-    parameters.pop("preprocessing", None)
+    parameters = final.hyperparameters()
     metadata = {
         **_NOT_APPLICABLE,
-        "model": type(final).__name__,
+        "model": name_of(final),
         "task": training.profile.name,
         "parameters": parameters,
         "n_samples_cal": int(sizes["cal"]),
@@ -794,10 +806,11 @@ def load_result(path: str | Path) -> Any:
     --------
     >>> import tempfile
     >>> from pathlib import Path
-    >>> from auto_datafusion import PLSRegressor, fit_report, load_result
+    >>> from auto_datafusion import fit_report, load_result
+    >>> from sklearn.cross_decomposition import PLSRegression
     >>> from auto_datafusion.datasets import load_recipe
     >>> data = load_recipe("small_sample")
-    >>> result = fit_report(PLSRegressor(2), data.X["source_1"], data.y, random_state=0)
+    >>> result = fit_report(PLSRegression(2, scale=False), data.X["source_1"], data.y, random_state=0)
     >>> with tempfile.TemporaryDirectory() as folder:
     ...     loaded = load_result(result.save(Path(folder) / "pls.joblib"))
     >>> loaded.metrics.equals(result.metrics)

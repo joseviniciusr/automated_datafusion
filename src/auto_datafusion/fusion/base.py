@@ -51,6 +51,7 @@ True
 from __future__ import annotations
 
 import contextlib
+import copy
 import dataclasses
 import inspect
 import time
@@ -64,9 +65,18 @@ import pandas as pd
 from sklearn.base import BaseEstimator, clone
 
 from .._logging import Reporter, format_params
+from .._steps import (
+    autoscales,
+    describe_path,
+    explain_crossed_steps,
+    explain_undone_scaling,
+    find_notes,
+    group_by_text,
+    scaling_undone_afterwards,
+)
 from .._validation import check_ddof, located
-from ..models.base import BaseModel, describe_model, reported_parameters
-from ..preprocessing import PreprocessingChain, describe_value
+from ..models.base import Regressor, as_models, describe_model, name_of, reported_parameters
+from ..preprocessing import PreprocessingChain, as_steps, describe_value
 from ..results import (
     ModelResult,
     Training,
@@ -79,12 +89,7 @@ from ..results import (
     train,
 )
 from ..search import preserved_random_state
-from ..tasks import (
-    REGRESSION,
-    get_task_profile,
-    make_folds,
-    resolve_seed,
-)
+from ..tasks import REGRESSION, get_task_profile, make_folds, resolve_seed
 from ..tuning import Tuner
 from ._checks import (
     Problems,
@@ -99,13 +104,15 @@ from ._checks import (
 )
 from ._optimization import Entry, FixedFolds, Settings, SharedTuner
 from ._run import FAILURE_COLUMNS, Run
-from ._stages import FitMemory, SourceStage
+from ._stages import FitMemory, SourceStage, apply_per_source
 from .model import FusedModel
 from .results import FusionResult
 
 __all__ = ["BaseFusion"]
 
 _MANY_COMBINATIONS = 100
+# Label of the matrix that the final model receives, in the messages about the steps.
+_FUSED_MATRIX = "fused matrix"
 # Errors that describe a mistake of the user; any other type reveals a defect of the package.
 _MISTAKES = (ValueError, TypeError, NotImplementedError)
 
@@ -129,6 +136,13 @@ class BaseFusion(BaseEstimator):
 
     # Whether the size of the fused matrix is known only when the sources have been trained.
     _late_size: ClassVar[bool] = False
+    # Arguments that receive models, and the one with those of the sources, if there is any.
+    _model_arguments: ClassVar[tuple[str, ...]] = ("model",)
+    _source_argument: ClassVar[str | None] = None
+    # When the steps of each source are executed, and how many columns each one delivers in a simulation.
+    _source_moment: ClassVar[str] = ""
+    _fused_moment: ClassVar[str] = "before the final model"
+    _simulated_columns: ClassVar[int] = 1
 
     def __getattr__(self, name: str) -> Any:
         """Explain how a fusion is executed to those who look for the methods of a model.
@@ -160,15 +174,15 @@ class BaseFusion(BaseEstimator):
 
     def _source_candidates(
         self, names: Sequence[str], steps: dict[str, list[Any]], fused: list[Any], problems: Problems
-    ) -> dict[str, list[BaseModel]]:
+    ) -> dict[str, list[Regressor]]:
         """Return the candidate models of each source, with all their preprocessing steps."""
         raise NotImplementedError
 
-    def _model_groups(self, candidates: dict[str, list[BaseModel]]) -> dict[str, list[BaseModel]]:
+    def _model_groups(self, candidates: dict[str, list[Regressor]]) -> dict[str, list[Regressor]]:
         """Return the models of the fusion by the text of the argument that contains them."""
         raise NotImplementedError
 
-    def _check_groups(self, candidates: dict[str, list[BaseModel]], shared: SharedTuner) -> None:
+    def _check_groups(self, candidates: dict[str, list[Regressor]], shared: SharedTuner) -> None:
         """Verify rules that involve several models of the sources."""
 
     def _rehearse(self, combination: tuple[str, ...], run: Run) -> int:
@@ -181,10 +195,6 @@ class BaseFusion(BaseEstimator):
     def _fit(self, combination: tuple[str, ...], run: Run) -> tuple[Training, FusedModel]:
         """Train the final model of a combination."""
         raise NotImplementedError
-
-    def _notices(self, run: Run) -> list[str]:
-        """Return additional warnings of this level."""
-        return []
 
     def _extras(self, run: Run, fusions: dict[tuple[str, ...], ModelResult]) -> dict[str, Any]:
         """Return the attributes of the result that exist only in this level."""
@@ -230,6 +240,21 @@ class BaseFusion(BaseEstimator):
         The data and the objects given by the user are never modified, and the same fusion object
         may be used with other data. The test set never influences any choice.
         """
+        # The object keeps the models as the user gave them, which scikit-learn requires. The execution
+        # uses a copy of the object, in which each one is a Regressor.
+        ready = copy.copy(self)
+        for name in self._model_arguments:
+            setattr(ready, name, as_models(getattr(self, name)))
+        arguments = {name: describe_value(value) for name, value in self.get_params(deep=False).items()}
+        return ready._execute(X_cal, y_cal, X_test, y_test, ddof, arguments)
+
+    def _execute(
+        self, X_cal: Any, y_cal: Any, X_test: Any, y_test: Any, ddof: Any, arguments: dict[str, str]
+    ) -> FusionResult:
+        """Verify everything, train the sources and the combinations, and gather the results.
+
+        ``arguments`` describes what the user gave to the constructor.
+        """
         started = time.perf_counter()
         # The context below restores the global generators. A seed drawn within it would be the same
         # in all executions.
@@ -248,7 +273,7 @@ class BaseFusion(BaseEstimator):
             result = FusionResult(
                 sources=run.sources,
                 fusions=fusions,
-                metadata=self._describe(run, seconds),
+                metadata=self._describe(run, seconds, arguments),
                 failures=pd.DataFrame(run.failures, columns=FAILURE_COLUMNS),
                 **extras,
             )
@@ -366,11 +391,11 @@ class BaseFusion(BaseEstimator):
         if isinstance(self.model, (list, tuple, Mapping)):
             raise TypeError(
                 "model accepts a single model, used as the final model of all combinations, got "
-                f"{type(self.model).__name__}. To compare final models, run one fusion for each."
+                f"{name_of(self.model)}. To compare final models, run one fusion for each."
             )
         check_model(self.model, "model", default)
-        if self.model.preprocessing is not None:
-            name = type(self.model).__name__
+        if as_steps(self.model.preprocessing):
+            name = name_of(self.model)
             raise ValueError(
                 f"The final model cannot have preprocessing steps of its own ({name} received "
                 f"{self.model.preprocessing!r}). Use {type(self).__name__}(model={name}(), "
@@ -412,13 +437,13 @@ class BaseFusion(BaseEstimator):
                         if chain is not None:
                             run.entries.append((name, model, chain.n_features_out_))
                     except _MISTAKES as error:
-                        key = (type(model).__name__, clean_message(error))
+                        key = (name_of(model), clean_message(error))
                         repeated.setdefault(key, []).append((name, error))
             for (owner, _), cases in repeated.items():
                 names = list(dict.fromkeys(name for name, _ in cases))
                 text = f"source{'s' * (len(names) > 1)} {', '.join(map(repr, names))}, {owner}"
                 problems.add(_rephrased(cases[0][1], text))
-            if type(run.final).__name__ in {owner for owner, _ in repeated}:
+            if name_of(run.final) in {owner for owner, _ in repeated}:
                 return  # The combinations would only repeat the mistakes of the same model.
             for combination in run.combinations:
                 if not all(run.candidates.get(name) for name in combination):
@@ -435,7 +460,7 @@ class BaseFusion(BaseEstimator):
             others = f" (and {len(failed) - 1} more)" if len(failed) > 1 else ""
             problems.add(_rephrased(error, f"combination {label_of(combination)}{others}"))
 
-    def _announce(self, run: Run, groups: dict[str, list[BaseModel]]) -> None:
+    def _announce(self, run: Run, groups: dict[str, list[Regressor]]) -> None:
         """Report the amount of work and what is not going to be used."""
         tested = f" and {len(run.test_labels)} test" if run.test_labels else ""
         run.reporter.info(
@@ -448,6 +473,7 @@ class BaseFusion(BaseEstimator):
             f"{len(run.combinations)} combination{'s' * (len(run.combinations) > 1)} | "
             f"optimizations: {first} (sources) + {second} (combinations) = {first + second}"
         )
+        about_steps = self._announce_steps(run)
         messages, notices = run.shared.notices(groups)
         for message in messages:
             run.reporter.info(message)
@@ -457,9 +483,89 @@ class BaseFusion(BaseEstimator):
                 f"{len(run.combinations)} combinations are going to be evaluated. To reduce the "
                 "time, list only those of interest in the argument 'combinations'."
             )
-        for notice in [*notices, *self._notices(run)]:
+        for notice in [*notices, *about_steps]:
             run.reporter.warn(notice)
 
+    # ------------------------------------------------------------------------- preprocessing steps
+    def _announce_steps(self, run: Run) -> list[str]:
+        """List the steps of all moments, with notes about them, and return the warnings."""
+        final = run.shared.effective(run.final).set_params(preprocessing=run.fused_steps or None)
+        models = {
+            name: [run.shared.effective(model) for model in group]
+            for name, group in run.candidates.items()
+        }
+        warnings_, explained = self._explain_steps(run, models, final)
+        if not run.reporter.verbose:
+            return warnings_
+        lines = ["Preprocessing, in order of execution", f"  1. Each source, {self._source_moment}"]
+        lines += [f"     {line}" for line in group_by_text(self._source_paths(run, models))]
+        lines.append(f"  2. {_FUSED_MATRIX.capitalize()}, {self._fused_moment}")
+        origins = ["fused_preprocessing"] * len(run.fused_steps)
+        lines.append(f"     {describe_path(run.fused_steps, final, origins)}")
+        if notes := group_by_text(self._step_notes(run, models, final, explained)):
+            lines += ["  Notes", *(f"     {note}" for note in notes)]
+        for line in lines:
+            run.reporter.info(line)
+        return warnings_
+
+    def _source_paths(
+        self, run: Run, models: Mapping[str, Sequence[Regressor]]
+    ) -> list[tuple[str, str]]:
+        """Describe the steps of each source, with the argument in which each one was written."""
+        found = []
+        for name, group in models.items():
+            shared = len(run.source_steps[name])
+            for model in group:
+                steps = as_steps(model.preprocessing)
+                own = len(steps) - shared
+                origins = ["preprocessing"] * shared + [str(self._source_argument)] * own
+                found.append((name, describe_path(steps, model, origins)))
+        return found
+
+    def _explain_steps(
+        self, run: Run, models: Mapping[str, Sequence[Regressor]], final: Regressor
+    ) -> tuple[list[str], dict[tuple[str, int], set[int]]]:
+        """Return the warnings about the steps, and which steps of each model they have explained."""
+        found, explained = explain_crossed_steps(run.source_steps, models, str(self._source_argument))
+        entries = [
+            (name, number, model) for name, group in models.items() for number, model in enumerate(group)
+        ]
+        entries.append((_FUSED_MATRIX, 0, final))
+        for name, number, model in entries:
+            if autoscales(model):
+                undone = scaling_undone_afterwards(as_steps(model.preprocessing))
+                explained.setdefault((name, number), set()).update(undone)
+        return found + explain_undone_scaling((name, model) for name, _, model in entries), explained
+
+    def _step_notes(
+        self,
+        run: Run,
+        models: Mapping[str, Sequence[Regressor]],
+        final: Regressor,
+        explained: Mapping[tuple[str, int], set[int]],
+    ) -> list[tuple[str, str]]:
+        """Describe the steps that have no effect, are undone or repeated, for each source and matrix.
+
+        The matrix that the final model receives does not exist yet, because it requires trained models.
+        It is replaced by random numbers whose columns have different means and deviations, so that no
+        step seems useless by chance.
+        """
+        found = []
+        for name, group in models.items():
+            data = run.layout.as_given(name, run.blocks[name])
+            for number, model in enumerate(group):
+                steps = as_steps(model.preprocessing)
+                done = explained.get((name, number), ())
+                found += [(name, note) for note in find_notes(steps, data, run.target, model, explained=done)]
+        names, sizes = list(models), [self._simulated_columns] * len(models)
+        columns = np.arange(1, sum(sizes) + 1)
+        simulated = np.random.RandomState(0).normal(10 * columns, columns, (run.target.size, columns.size))
+        steps = apply_per_source(run.fused_steps, names, sizes)
+        done = explained.get((_FUSED_MATRIX, 0), ())
+        notes = find_notes(steps, simulated, run.target, final, explained=done)
+        return found + [(_FUSED_MATRIX, note) for note in notes]
+
+    # ------------------------------------------------------------------------------------- limits
     def _announce_limits(self, entries: list[Entry], run: Run) -> None:
         """Report the matrices that are too small for what is searched."""
         messages, notices = run.shared.limits(entries, run.settings)
@@ -515,7 +621,7 @@ class BaseFusion(BaseEstimator):
                         preprocessing=training.model.preprocessing_.descriptions,
                     )
                 except Exception as error:
-                    note = f"{type(model).__name__}: " if len(models) > 1 else ""
+                    note = f"{name_of(model)}: " if len(models) > 1 else ""
                     run.fail((name,), "source", model, error, note)
                     run.causes[name] = error
                     continue
@@ -523,7 +629,7 @@ class BaseFusion(BaseEstimator):
                     "target": run.target_name or "",
                     "source": name,
                     "candidate": number,
-                    "model": type(model).__name__,
+                    "model": name_of(model),
                     "hyperparameters": format_params(reported_parameters(training.model)),
                     "preprocessing": chain_text(result.metadata["preprocessing"]),
                     "selected": False,
@@ -673,7 +779,7 @@ class BaseFusion(BaseEstimator):
             text += f" | RMSEP {result.metrics.at['pred', 'RMSE']:.4g}"
         return f"{text} | {result.metadata['seconds']:.1f}s"
 
-    def _describe(self, run: Run, seconds: float) -> dict[str, Any]:
+    def _describe(self, run: Run, seconds: float, arguments: dict[str, str]) -> dict[str, Any]:
         """Gather what is needed to understand and reproduce the fusion."""
         sources, combinations = self._count_optimizations(run)
         # At the low level, the steps of the fused matrix are not part of those of the sources.
@@ -691,11 +797,9 @@ class BaseFusion(BaseEstimator):
             "class": type(self).__name__,
             "sources": list(run.layout.names),
             "combinations": [label_of(combination) for combination in run.combinations],
-            "final_model": type(run.final).__name__,
+            "final_model": name_of(run.final),
             "source_models": models if separate else None,
-            "arguments": {
-                name: describe_value(value) for name, value in self.get_params(deep=False).items()
-            },
+            "arguments": arguments,
             "source_preprocessing": steps,
             "fused_preprocessing": _descriptions(PreprocessingChain(run.fused_steps)),
             "criterion": run.criterion.name,

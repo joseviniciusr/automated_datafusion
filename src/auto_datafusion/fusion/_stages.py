@@ -19,7 +19,8 @@ Repeated calculations
 The same source is needed by several combinations, and by every candidate of a search, always with
 the same training samples. :class:`FitMemory` keeps what was learned in each case. An entry is
 identified by the **content** of the data and by the settings, never by the number of a fold, so
-that one training set cannot be taken for another. The memory exists only during ``run``.
+that one training set cannot be taken for another. The memory exists only during ``run``. Models that
+cannot be identified, such as those that contain a ``lambda``, are fitted again each time.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from sklearn.utils.validation import check_is_fitted
 from .._validation import located
 from ..preprocessing import PreprocessingChain, as_steps
 
-__all__ = ["FitMemory", "PerSource", "SourceStage", "apply_per_source"]
+__all__ = ["FitMemory", "PerSource", "SourceStage", "apply_per_source", "content_key"]
 
 
 class FitMemory:
@@ -79,6 +80,18 @@ def _closed_memory() -> FitMemory:
     memory = FitMemory()
     memory.close()
     return memory
+
+
+def content_key(model: Any) -> Any:
+    """Return a value that is equal only for objects with the same content.
+
+    Functions and classes defined within others, and functions without a name, cannot be converted to
+    bytes. The value returned for them is never equal to another one, so that nothing is reused.
+    """
+    try:
+        return joblib.hash(model)
+    except Exception:  # The type of the error depends on the object and on the version of Python.
+        return object()
 
 
 class PerSource(TransformerMixin, BaseEstimator):
@@ -177,7 +190,7 @@ class SourceStage(TransformerMixin, BaseEstimator):
         encoders, keys = {}, {}
         target = b"" if y is None else _digest(np.asarray(y))
         for name, encoder, block in self._blocks(X, self.encoders):
-            key = (name, joblib.hash(encoder), _digest(block), target)
+            key = (name, content_key(encoder), _digest(block), target)
             data = self.layout.as_given(name, block)
             with located(f"source {name!r}"):
                 encoders[name] = self._remember(

@@ -14,15 +14,8 @@ from sklearn_genetic.callbacks import ConsecutiveStopping
 from sklearn_genetic.callbacks.base import BaseCallback
 from sklearn_genetic.schedules import ExponentialAdapter
 
-from auto_datafusion import (
-    GeneticSearch,
-    GridSearch,
-    PLSRegressor,
-    RandomSearch,
-    RFRegressor,
-    SVMRegressor,
-    Tuner,
-)
+from auto_datafusion import GeneticSearch, GridSearch, RandomSearch, Regressor, Tuner
+from factories import pls_model, rf_model, svr_model
 
 SPACE = {"C": (0.1, 1000, "log"), "epsilon": (0.01, 1, "log"), "gamma": "scale", "kernel": "rbf"}
 
@@ -30,7 +23,7 @@ SPACE = {"C": (0.1, 1000, "log"), "epsilon": (0.01, 1, "log"), "gamma": "scale",
 def tune(data, search, model=None, space=SPACE, **options):
     """Run a silent tuner with a fixed seed."""
     settings = {"random_state": 0, "verbose": 0, **options}
-    return Tuner(model or SVMRegressor(), search=search, space=space, **settings).fit(*data)
+    return Tuner(model or svr_model(), search=search, space=space, **settings).fit(*data)
 
 
 def small_genetic(**options):
@@ -76,7 +69,7 @@ def test_grid_search_evaluates_repeated_options_once(small):
 def test_the_number_and_the_fraction_are_different_options(search, small):
     """In a forest, 1 means one variable and 1.0 means all of them."""
     space = {"max_features": [1, 1.0, 1]}
-    history = tune(small, search, RFRegressor(n_estimators=5), space).search_history_
+    history = tune(small, search, rf_model(n_estimators=5), space).search_history_
     errors = {}
     for value, error in zip(history["max_features"], history["rmsecv"], strict=True):
         errors.setdefault(type(value), set()).add(error)
@@ -94,7 +87,7 @@ def test_pls_equals_scikit_learn(scale, small, fits):
         PLSRegression(scale=scale), {"n_components": range(1, 7)}, cv=folds, scoring="neg_mean_squared_error"
     ).fit(X, y)
     fits.clear()
-    tuner = tune(small, None, PLSRegressor(scale=scale), space=None)
+    tuner = tune(small, None, pls_model(scale=scale), space=None)
     # One fit for each number and fold, the held-out predictions of the winner and the final model.
     assert fits == ["PLSRegression"] * (6 * 5 + 5 + 1)
     np.testing.assert_allclose(
@@ -102,32 +95,32 @@ def test_pls_equals_scikit_learn(scale, small, fits):
     )
     assert tuner.best_params_ == reference.best_params_
     np.testing.assert_allclose(tuner.predict(X), reference.predict(X))
-    in_space = tune(small, None, PLSRegressor(), space={"n_components": (1, 6), "scale": scale})
+    in_space = tune(small, None, pls_model(), space={"n_components": (1, 6), "scale": scale})
     np.testing.assert_array_equal(in_space.predict(X), tuner.predict(X))
 
 
 def test_pls_grid_equals_separate_fits(small):
     X, y = small
-    tuner = tune(small, GridSearch(), PLSRegressor(), space=None, cv=7)
+    tuner = tune(small, GridSearch(), pls_model(), space=None, cv=7)
     for n_components, score in tuner.search_history_[["n_components", "rmsecv"]].to_numpy():
         predictions = np.empty_like(y)
         for train, test in tuner.folds_:
-            model = PLSRegressor(int(n_components)).fit(X[train], y[train])
+            model = pls_model(int(n_components)).fit(X[train], y[train])
             predictions[test] = model.predict(X[test])
         assert score == pytest.approx(np.sqrt(np.mean((y - predictions) ** 2)))
 
 
 def test_pls_values_may_be_an_arbitrary_list(small):
-    tuner = tune(small, None, PLSRegressor(), space={"n_components": [5, 1, 3]})
-    full = tune(small, None, PLSRegressor(), space=None).search_history_
+    tuner = tune(small, None, pls_model(), space={"n_components": [5, 1, 3]})
+    full = tune(small, None, pls_model(), space=None).search_history_
     selected = tuner.search_history_
     assert selected["n_components"].tolist() == [1, 3, 5]
     np.testing.assert_allclose(selected["rmsecv"], full["rmsecv"].iloc[[0, 2, 4]])
 
 
 def test_one_standard_error_prefers_fewer_components(small):
-    best = tune(small, GridSearch(), PLSRegressor(), space=None)
-    simple = tune(small, GridSearch(one_standard_error=True), PLSRegressor(), space=None)
+    best = tune(small, GridSearch(), pls_model(), space=None)
+    simple = tune(small, GridSearch(one_standard_error=True), pls_model(), space=None)
     table = best.search_history_
     minimum = table.loc[table["rmsecv"].idxmin()]
     limit = minimum["rmsecv"] + minimum["fold_sd"] / np.sqrt(5)
@@ -149,14 +142,14 @@ def test_one_standard_error_step_by_step(linear):
     rmsecv, deviation = np.sqrt(squares.mean(axis=1)), np.sqrt(squares).std(axis=1, ddof=1)
     limit = rmsecv.min() + deviation[rmsecv.argmin()] / np.sqrt(5)
     space, options = {"n_components": (1, 6)}, {"random_state": 1}
-    standard = tune((X, y), GridSearch(), PLSRegressor(), space, **options)
-    simple = tune((X, y), GridSearch(one_standard_error=True), PLSRegressor(), space, **options)
+    standard = tune((X, y), GridSearch(), pls_model(), space, **options)
+    simple = tune((X, y), GridSearch(one_standard_error=True), pls_model(), space, **options)
     np.testing.assert_allclose(simple.search_history_["rmsecv"], rmsecv)
     np.testing.assert_allclose(simple.search_history_["fold_sd"], deviation)
     assert standard.best_params_["n_components"] == rmsecv.argmin() + 1 == 2
     assert simple.best_params_["n_components"] == np.flatnonzero(rmsecv <= limit)[0] + 1 == 1
     shuffled = {"n_components": [5, 1, 6, 2, 4, 3]}
-    again = tune((X, y), GridSearch(one_standard_error=True), PLSRegressor(), shuffled, **options)
+    again = tune((X, y), GridSearch(one_standard_error=True), pls_model(), shuffled, **options)
     assert again.best_params_ == simple.best_params_
 
 
@@ -189,7 +182,7 @@ def test_default_grid_of_the_svm_equals_scikit_learn(small):
 
 
 def test_default_grid_of_the_forest(small):
-    tuner = tune(small, GridSearch(), RFRegressor(n_estimators=3), space=None)
+    tuner = tune(small, GridSearch(), rf_model(n_estimators=3), space=None)
     history = tuner.search_history_
     assert len(history) == 16 == len(history.drop_duplicates(["max_features", "min_samples_leaf"]))
     assert tuner.best_score_ == pytest.approx(history["rmsecv"].min())
@@ -207,9 +200,9 @@ def test_repeated_models_depend_on_the_kernel(small):
 @pytest.mark.filterwarnings("ignore:Solver terminated early")
 def test_default_grid_does_not_depend_on_the_unit_of_the_target(small):
     X, y = small
-    space = {**SVMRegressor.default_space(), "kernel": "rbf"}
+    space = {**svr_model.default_space(), "kernel": "rbf"}
     one, other = (
-        tune((X, unit * y), GridSearch(), SVMRegressor(tol=1e-6 * unit), space)
+        tune((X, unit * y), GridSearch(), svr_model(tol=1e-6 * unit), space)
         for unit in (1, 1000)
     )
     assert other.best_score_ == pytest.approx(1000 * one.best_score_, rel=1e-4)
@@ -243,10 +236,10 @@ def test_folds_of_different_sizes_are_weighted(small):
 @pytest.mark.parametrize(
     ("search", "model", "space"),
     [
-        (RandomSearch(8), SVMRegressor(), SPACE),
-        (small_genetic(), SVMRegressor(), SPACE),
-        (RandomSearch(3), RFRegressor(n_estimators=5), {"max_depth": [2, 4]}),
-        (None, PLSRegressor(), None),
+        (RandomSearch(8), svr_model(), SPACE),
+        (small_genetic(), svr_model(), SPACE),
+        (RandomSearch(3), rf_model(n_estimators=5), {"max_depth": [2, 4]}),
+        (None, pls_model(), None),
     ],
     ids=["random", "genetic", "forest", "pls"],
 )
@@ -266,14 +259,14 @@ def test_seeds_change_the_candidates(small):
 # -------------------------------------------------------------------------- failing candidates
 @pytest.mark.parametrize("search", [RandomSearch(12), small_genetic()], ids=["random", "genetic"])
 def test_failing_candidates_are_discarded(search, small, monkeypatch):
-    original = SVMRegressor._make_estimator
+    original = Regressor.fit
 
-    def fragile(self):
+    def fragile(self, X, y):
         if self.C < 10:
             raise ValueError("deliberate failure")
-        return original(self)
+        return original(self, X, y)
 
-    monkeypatch.setattr(SVMRegressor, "_make_estimator", fragile)
+    monkeypatch.setattr(Regressor, "fit", fragile)
     with pytest.warns(UserWarning, match="candidates failed.*deliberate failure"):
         tuner = tune(small, search)
     history = tuner.search_history_
@@ -284,16 +277,16 @@ def test_failing_candidates_are_discarded(search, small, monkeypatch):
 
 @pytest.mark.parametrize(
     ("search", "model"),
-    [(RandomSearch(12), SVMRegressor()), (small_genetic(), SVMRegressor()), (None, PLSRegressor())],
+    [(RandomSearch(12), svr_model()), (small_genetic(), svr_model()), (None, pls_model())],
     ids=["random", "genetic", "grid"],
 )
 def test_error_when_all_candidates_fail_shows_the_cause(search, model, small, monkeypatch):
-    def broken(self):
+    def broken(self, X, y):
         raise RuntimeError("deliberate failure")
 
-    monkeypatch.setattr(type(model), "_make_estimator", broken)
+    monkeypatch.setattr(Regressor, "fit", broken)
     with pytest.raises(ValueError, match="candidates failed.*RuntimeError: deliberate failure"):
-        tune(small, search, model, SPACE if isinstance(model, SVMRegressor) else None)
+        tune(small, search, model, SPACE if model.name == "SVR" else None)
 
 
 # ------------------------------------------------------------------------ genetic algorithm
@@ -431,7 +424,7 @@ def test_ctrl_c_interrupts_the_genetic_search(generation, n_jobs, small):
 
     handler = signal.getsignal(signal.SIGINT)
     tuner = Tuner(
-        SVMRegressor(), small_genetic(callbacks=[Interrupt()]), SPACE, verbose=0, n_jobs=n_jobs
+        svr_model(), small_genetic(callbacks=[Interrupt()]), SPACE, verbose=0, n_jobs=n_jobs
     )
     with pytest.raises(KeyboardInterrupt):
         tuner.fit(*small)
@@ -440,10 +433,10 @@ def test_ctrl_c_interrupts_the_genetic_search(generation, n_jobs, small):
 
 
 def test_ctrl_c_interrupts_the_random_search(small, monkeypatch):
-    def interrupted(self):
+    def interrupted(self, X, y):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(SVMRegressor, "_make_estimator", interrupted)
+    monkeypatch.setattr(Regressor, "fit", interrupted)
     with pytest.raises(KeyboardInterrupt):
         tune(small, RandomSearch(5))
 

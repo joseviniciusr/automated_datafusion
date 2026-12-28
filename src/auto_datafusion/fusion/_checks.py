@@ -29,7 +29,7 @@ from sklearn.base import BaseEstimator
 
 from .._logging import PACKAGE_FOLDER
 from .._validation import check_same_index, check_X, check_y, located
-from ..models.base import BaseModel
+from ..models.base import Regressor, name_of
 from ..preprocessing import as_steps
 from ..results import check_source_name
 from ..tasks import get_task_profile
@@ -210,7 +210,7 @@ def suggestion(name: Any, options: Sequence[str]) -> str:
 
 # ------------------------------------------------------------------------------------- arguments
 def check_model(model: Any, argument: str, default: Any) -> None:
-    """Require one model of the package, not wrapped in a tuner."""
+    """Require one model, already converted to a Regressor and not wrapped in a tuner."""
     if is_off(model):
         raise ValueError(
             f"{argument} is indispensable and cannot be {model!r}. Omit it to use the default, "
@@ -219,7 +219,7 @@ def check_model(model: Any, argument: str, default: Any) -> None:
     if isinstance(model, Tuner):
         raise ValueError(
             f"{argument} received a Tuner. Give the model itself, e.g. {argument}="
-            f"{type(model.model).__name__ if model.model is not None else 'SVMRegressor'}(), and "
+            f"{name_of(model.model) if model.model is not None else 'SVR'}(), and "
             "the settings of the optimization in the argument 'tuner', which serves all models."
         )
     if inspect.isclass(model):
@@ -227,10 +227,8 @@ def check_model(model: Any, argument: str, default: Any) -> None:
             f"{argument} received the class {model.__name__}; create an instance of it: "
             f"{model.__name__}()."
         )
-    if not isinstance(model, BaseModel):
-        raise TypeError(
-            f"{argument} must be a model of this package, such as {default!r}, got {model!r}."
-        )
+    if not isinstance(model, Regressor):
+        raise TypeError(f"{argument} must be a model, such as {default!r}, got {model!r}.")
     with located(argument):
         get_task_profile(model)
         as_steps(model.preprocessing)

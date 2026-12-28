@@ -2,9 +2,10 @@
 
 Purpose
 -------
-The package builds, optimizes and evaluates regression models for spectra and other multivariate
-measurements. Everything that is computed from the data, preprocessing included, is learned from
-calibration samples only, during cross-validation as well.
+The package optimizes regression models for spectra and other multivariate measurements and fuses the data
+of several techniques at three levels. The models are those of scikit-learn, or any other with the same
+methods. Everything that is computed from the data, preprocessing included, is learned from calibration
+samples only, during cross-validation as well.
 
 Modules
 -------
@@ -13,7 +14,9 @@ Module                 Content
 =====================  =====================================================================
 ``preprocessing``      MeanCenter, AutoScaler, ParetoScaler, PoissonScaler, MinMaxScaler,
                        FrobeniusScaler, MSC and SNV
-``models``             PLSRegressor, SVMRegressor, RFRegressor and MLRRegressor
+``models``             Regressor, which joins a model to its preprocessing steps, and the profiles
+                       of PLS, SVM, RF and MLR
+``interpretation``     vip_scores and explained_variance, for PLS
 ``tuning``             Tuner, which optimizes hyperparameters
 ``search``             RandomSearch, GridSearch and GeneticSearch
 ``spaces``             notation of the search spaces
@@ -28,7 +31,8 @@ Module                 Content
 Typical workflow
 ----------------
 1. Create or load the data and separate calibration from test samples.
-2. Choose a model and its preprocessing steps. **They are executed in the order of the list.**
+2. Choose a model and join it to its preprocessing steps with :class:`Regressor`. **They are executed in
+   the order of the list.** A model without steps may be used directly.
 3. Optionally wrap the model in a :class:`Tuner`.
 4. Call :func:`fit_report` to obtain calibration, cross-validation and test results together.
 5. With several sources, use one of the fusion classes, which evaluate all combinations.
@@ -36,12 +40,13 @@ Typical workflow
 
 Examples
 --------
->>> from auto_datafusion import MeanCenter, PLSRegressor, SNV, Tuner, fit_report
+>>> from auto_datafusion import MeanCenter, Regressor, SNV, Tuner, fit_report
+>>> from sklearn.cross_decomposition import PLSRegression
 >>> from auto_datafusion.datasets import load_recipe
 >>> data = load_recipe("reference_linear")
 >>> X, y = data.X["source_2"], data.y
 >>> tuner = Tuner(
-...     PLSRegressor(preprocessing=[SNV(), MeanCenter()]), random_state=0, verbose=0
+...     Regressor(PLSRegression(scale=False), [SNV(), MeanCenter()]), random_state=0, verbose=0
 ... )
 >>> result = fit_report(tuner, X[:90], y[:90], X[90:], y[90:])
 >>> result.metrics.shape
@@ -60,8 +65,9 @@ from .fusion import (
     MidLevelFusion,
     compare_levels,
 )
+from .interpretation import explained_variance, vip_scores
 from .metrics import RegressionMetrics, compute_regression_metrics
-from .models import MLRRegressor, PLSRegressor, RFRegressor, SVMRegressor
+from .models import PROFILES, Profile, Regressor
 from .preprocessing import (
     MSC,
     SNV,
@@ -90,10 +96,11 @@ __all__ = [
     "FrobeniusScaler",
     "MSC",
     "SNV",
-    "PLSRegressor",
-    "SVMRegressor",
-    "RFRegressor",
-    "MLRRegressor",
+    "Regressor",
+    "Profile",
+    "PROFILES",
+    "vip_scores",
+    "explained_variance",
     "Tuner",
     "RandomSearch",
     "GridSearch",

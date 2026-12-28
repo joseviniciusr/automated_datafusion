@@ -8,24 +8,10 @@ import pandas as pd
 import pytest
 
 from auto_datafusion import (
-    MSC,
-    SNV,
-    AutoScaler,
-    FrobeniusScaler,
-    GeneticSearch,
-    HighLevelFusion,
-    LowLevelFusion,
-    MidLevelFusion,
-    PLSRegressor,
-    PoissonScaler,
-    RandomSearch,
-    RFRegressor,
-    SVMRegressor,
-    Tuner,
-    fit_report,
-    load_recipe,
-    make_multisource_regression,
+    MSC, SNV, AutoScaler, FrobeniusScaler, GeneticSearch, HighLevelFusion, LowLevelFusion, MidLevelFusion,
+    PoissonScaler, RandomSearch, Tuner, fit_report, load_recipe, make_multisource_regression,
 )
+from factories import pls_model, rf_model, svr_model
 
 GOLDEN = Path(__file__).parent / "golden" / "reference_metrics.json"
 pytestmark = pytest.mark.filterwarnings("ignore:Solver terminated early")
@@ -38,28 +24,28 @@ def cross_validated_r2(model, X, y, search=None, space=None):
 
 
 # The default intervals of all hyperparameters, except for the kernel.
-RBF = {**SVMRegressor.default_space(), "kernel": "rbf"}
+RBF = {**svr_model.default_space(), "kernel": "rbf"}
 
 CASES = {
-    "pls": ("reference_linear", "source_1", PLSRegressor(preprocessing=PoissonScaler()), None, None),
+    "pls": ("reference_linear", "source_1", pls_model(preprocessing=PoissonScaler()), None, None),
     "svm": (
         "reference_linear",
         "source_2",
-        SVMRegressor(preprocessing=[SNV(), AutoScaler()]),
+        svr_model(preprocessing=[SNV(), AutoScaler()]),
         RandomSearch(8),
         RBF,
     ),
     "forest": (
         "reference_nonlinear",
         "source_1",
-        RFRegressor(n_estimators=10),
+        rf_model(n_estimators=10),
         RandomSearch(2),
         None,
     ),
     "genetic": (
         "small_sample",
         "source_1",
-        SVMRegressor(preprocessing=AutoScaler()),
+        svr_model(preprocessing=AutoScaler()),
         GeneticSearch(population_size=6, generations=2),
         RBF,
     ),
@@ -91,11 +77,11 @@ FUSIONS = {
     "low": LowLevelFusion(preprocessing={"source_1": SNV()}, fused_preprocessing=FrobeniusScaler()),
     "mid": MidLevelFusion(preprocessing=AutoScaler()),
     "mid-svm": MidLevelFusion(
-        SVMRegressor(), tuner=Tuner(search=RandomSearch(3), space={"SVMRegressor": RBF})
+        svr_model(), tuner=Tuner(search=RandomSearch(3), space={"SVR": RBF})
     ),
     "high": HighLevelFusion(
-        source_models=[PLSRegressor(), RFRegressor(n_estimators=10)],
-        tuner=Tuner(space={"RFRegressor": {}}),
+        source_models=[pls_model(), rf_model(n_estimators=10)],
+        tuner=Tuner(space={"RandomForestRegressor": {}}),
     ),
     "high-refit": HighLevelFusion(oof=False),
 }
@@ -123,7 +109,7 @@ def test_fusions_remain_equal_to_the_recorded_ones(case, linear, request):
 def test_informative_and_noise_sources_are_distinguished(linear):
     y = linear.y.to_numpy()
     r2 = {
-        name: cross_validated_r2(PLSRegressor(preprocessing=AutoScaler()), X.to_numpy(), y)
+        name: cross_validated_r2(pls_model(preprocessing=AutoScaler()), X.to_numpy(), y)
         for name, X in linear.X.items()
     }
     assert r2["source_1"] > 0.4 and r2["source_2"] > 0.4
@@ -133,7 +119,7 @@ def test_informative_and_noise_sources_are_distinguished(linear):
 @pytest.mark.parametrize("seed", range(3))
 def test_complementary_sources_improve_the_model_together(seed):
     data = make_multisource_regression(150, sources=2, n_shared=0, noise=0.05, random_state=seed)
-    y, model = data.y.to_numpy(), PLSRegressor(preprocessing=AutoScaler())
+    y, model = data.y.to_numpy(), pls_model(preprocessing=AutoScaler())
     alone = [cross_validated_r2(model, X.to_numpy(), y) for X in data.X.values()]
     together = cross_validated_r2(model, pd.concat(list(data.X.values()), axis=1).to_numpy(), y)
     assert together > max(alone) + 0.1
@@ -146,9 +132,9 @@ def test_nonlinear_response_requires_a_nonlinear_model(seed):
         200, sources=1, n_features=60, response="nonlinear", noise=0.02, random_state=seed
     )
     X, y = data.X["source_1"].to_numpy(), data.y.to_numpy()
-    pls = cross_validated_r2(PLSRegressor(preprocessing=AutoScaler()), X, y)
+    pls = cross_validated_r2(pls_model(preprocessing=AutoScaler()), X, y)
     svm = cross_validated_r2(
-        SVMRegressor(preprocessing=AutoScaler()), X, y, RandomSearch(40), RBF
+        svr_model(preprocessing=AutoScaler()), X, y, RandomSearch(40), RBF
     )
     assert svm > pls + 0.15
 
@@ -160,15 +146,15 @@ def test_scatter_correction_reduces_complexity_or_error(correction):
     )
     X, y = data.X["source_1"].to_numpy(), data.y.to_numpy()
     space = {"n_components": (1, 5)}
-    raw = cross_validated_r2(PLSRegressor(), X, y, space=space)
-    corrected = cross_validated_r2(PLSRegressor(preprocessing=correction), X, y, space=space)
+    raw = cross_validated_r2(pls_model(), X, y, space=space)
+    corrected = cross_validated_r2(pls_model(preprocessing=correction), X, y, space=space)
     assert corrected > raw + 0.02
 
 
 @pytest.mark.slow
 def test_all_models_with_the_default_search(linear):
     X, y = linear.X["source_2"], linear.y
-    for model in (PLSRegressor(), SVMRegressor(), RFRegressor(n_estimators=30)):
+    for model in (pls_model(), svr_model(), rf_model(n_estimators=30)):
         tuner = Tuner(
             model.set_params(preprocessing=AutoScaler()), random_state=0, n_jobs=4, verbose=0
         )

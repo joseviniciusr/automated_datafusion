@@ -42,9 +42,10 @@ from typing import Any, ClassVar
 
 import numpy as np
 from sklearn.base import clone
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.linear_model import LinearRegression
 
-from ..models import MLRRegressor, PLSRegressor
-from ..models.base import BaseModel
+from ..models.base import Regressor, name_of
 from ..preprocessing import AutoScaler, as_steps
 from ..results import ModelResult, Training
 from ..tuning import Tuner
@@ -62,37 +63,36 @@ class MidLevelFusion(BaseFusion):
 
     Parameters
     ----------
-    model : PLSRegressor, SVMRegressor, RFRegressor or MLRRegressor, default=MLRRegressor()
+    model : regressor, default=LinearRegression()
         **Final model**: the one fitted to the fused matrix, in every combination. One model only; a
-        list is refused. ``MLRRegressor`` gives one
-        coefficient to each score.
-        Values that are not optimized, such as ``RFRegressor(n_estimators=300)``, are respected.
-        Those that the tuner optimizes, such as ``C``, are ignored with a warning; ``space`` states
-        what is optimized. It cannot have ``preprocessing`` of its own, since that is the role of
-        ``fused_preprocessing``. ``None`` is an error.
-    extractor : PLSRegressor or dict, default=PLSRegressor()
+        list is refused. ``LinearRegression`` gives one coefficient to each score.
+        Values that are not optimized, such as ``RandomForestRegressor(n_estimators=300)``, are
+        respected. Those that the tuner optimizes, such as ``C``, are ignored with a warning; ``space``
+        states what is optimized. It cannot have ``preprocessing`` of its own, since that is the role
+        of ``fused_preprocessing``. ``None`` is an error.
+    extractor : regressor or dict, default=PLSRegression(scale=False)
         Model that provides the **scores of each source**. The number of latent variables is selected
         by cross-validation, from 1 to 10, separately for each source. ``space`` changes the interval or
-        fixes the number, and ``tuner=None`` uses that of each model, e.g. ``PLSRegressor(4)``. A
-        dictionary gives one model per source, and all sources must be
-        present: ``{"xrf": PLSRegressor(preprocessing=AutoScaler()), "nir": PLSRegressor()}``. The
-        steps of the model are executed after those of ``preprocessing``. A list is refused, and
-        ``None`` is an error. Any model of the package that implements ``transform`` is accepted.
+        fixes the number, and ``tuner=None`` uses that of each model, e.g. ``PLSRegression(4)``. A
+        dictionary gives one model per source, and all sources must be present:
+        ``{"xrf": Regressor(PLSRegression(scale=False), AutoScaler()), "nir": PLSRegression(scale=False)}``.
+        The steps of the model are executed after those of ``preprocessing``. A list is refused, and
+        ``None`` is an error. Any regressor with the method ``transform`` is accepted.
     preprocessing : None, transformer, list of transformers or dict, default=None
         Steps applied to **each source**, before anything else. **The order of the list is the order
         of execution.** The same steps are used for all sources, unless a dictionary is given, e.g.
         ``{"xrf": PoissonScaler(), "nir": [SNV(), MeanCenter()]}``; sources absent from it receive
-        no steps. ``None`` or ``False``: no steps. The PLS models
-        receive unscaled variables unless a scaling step is given here or in ``extractor``.
+        no steps. ``None`` or ``False``: no steps. The PLS models receive unscaled variables unless a
+        scaling step is given here or in ``extractor``.
     fused_preprocessing : transformer, list of transformers or None, default=AutoScaler()
-        Steps applied to the **fused matrix**, before the final model. Omitted:
-        ``AutoScaler()``, which gives every score mean 0 and deviation 1.
-        ``None`` or ``False`` turns it off: the matrix is used as it is, for new data as well.
+        Steps applied to the **fused matrix**, before the final model. Omitted: ``AutoScaler()``,
+        which gives every score mean 0 and deviation 1. ``None`` or ``False`` turns it off: the matrix
+        is used as it is, for new data as well.
     tuner : Tuner or None, default=Tuner()
         **How** to optimize: a :class:`~auto_datafusion.tuning.Tuner` **without a model**, whose
         settings apply to all models of the fusion. Each model has its own independent
         optimization, with its own result. See the table below. ``None`` or ``False`` turns the
-        optimization off: every model uses the values of its constructor, e.g. ``PLSRegressor(4)``.
+        optimization off: every model uses the values of its constructor, e.g. ``PLSRegression(4)``.
         The options ``cv``, ``random_state``, ``n_jobs`` and ``verbose`` belong to this class and are
         refused in the tuner.
     combinations : "all" or list of tuple, default="all"
@@ -116,30 +116,35 @@ class MidLevelFusion(BaseFusion):
 
     Notes
     -----
+    **Which models are accepted.** Any regressor with the methods ``fit``, ``predict``, ``get_params``
+    and ``set_params``. PLS, SVM and RF have default intervals of optimization and are the most tested
+    ones. Others, such as ``Ridge``, are optimized when ``space`` has an entry for them.
+
     **What the tuner does with each model.** The models state *what* is used and the tuner states
     *how* it is optimized:
 
-    ==================================  ======================  ==========================  ===========
-    ``tuner``                           SVM and RF              PLS                         MLR
-    ==================================  ======================  ==========================  ===========
-    ``Tuner()`` (default)               random search           all numbers from 1 to 10    nothing
-    ``Tuner(search=GeneticSearch())``   genetic algorithm       all numbers from 1 to 10    nothing
-    ``Tuner(search=GridSearch())``      default grid            all numbers from 1 to 10    nothing
-    ``None`` or ``False``               constructor values      constructor value           nothing
-    ==================================  ======================  ==========================  ===========
+    ==================================  =================  ========================  =====================
+    ``tuner``                           SVM and RF         PLS                       MLR and others
+    ==================================  =================  ========================  =====================
+    ``Tuner()`` (default)               random search      all numbers from 1 to 10  only if in ``space``
+    ``Tuner(search=GeneticSearch())``   genetic algorithm  all numbers from 1 to 10  only if in ``space``
+    ``Tuner(search=GridSearch())``      default grid       all numbers from 1 to 10  only if in ``space``
+    ``None`` or ``False``               constructor        constructor               constructor
+    ==================================  =================  ========================  =====================
 
-    The search space is separated by model, and applies wherever that model appears::
+    The search space is separated by model, whose name is that of its class, and applies wherever that
+    model appears::
 
         Tuner(space={
-            "SVMRegressor": {"C": (0.1, 100, "log"), "epsilon": (0.01, 1, "log")},
-            "PLSRegressor": {"n_components": (1, 20)},
+            "SVR": {"C": (0.1, 100, "log"), "epsilon": (0.01, 1, "log")},
+            "PLSRegression": {"n_components": (1, 20)},
         })
 
     **What the space decides.** A model that is absent from ``space`` uses its default intervals. For a
     model that is present, **only** what is written is optimized or fixed, and everything else keeps the
-    value of the constructor: with ``{"SVMRegressor": {}}``, the SVM is not optimized. To change one item
+    value of the constructor: with ``{"SVR": {}}``, the SVM is not optimized. To change one item
     and keep the others, start from the default space:
-    ``{**SVMRegressor.default_space(), "kernel": "rbf"}``.
+    ``{**Regressor(SVR()).default_space(), "kernel": "rbf"}``.
     ``Tuner(space={})``, without any entry, is an error, because it does not state what to optimize.
 
     **Number of optimizations** with 4 sources and 11 combinations: 4 for the PLS models of the
@@ -149,7 +154,7 @@ class MidLevelFusion(BaseFusion):
     **Individual models** of ``result.sources`` are the PLS models themselves, whose scores are
     fused.
 
-    **Limit of the verifications.** ``MLRRegressor`` requires fewer columns than samples, and the
+    **Limit of the verifications.** ``LinearRegression`` requires fewer columns than samples, and the
     number of scores is known only after the optimization of the sources. If the limit is exceeded,
     the combination is registered in ``failures``.
 
@@ -167,10 +172,11 @@ class MidLevelFusion(BaseFusion):
     A random forest as the final model. Only the number of latent variables is optimized, because the
     space has an empty entry for the forest:
 
-    >>> from auto_datafusion import RFRegressor, Tuner
+    >>> from auto_datafusion import Tuner
+    >>> from sklearn.ensemble import RandomForestRegressor
     >>> fusion = MidLevelFusion(
-    ...     model=RFRegressor(n_estimators=20),
-    ...     tuner=Tuner(space={"RFRegressor": {}}),
+    ...     model=RandomForestRegressor(n_estimators=20),
+    ...     tuner=Tuner(space={"RandomForestRegressor": {}}),
     ...     random_state=0,
     ...     verbose=0,
     ... )
@@ -181,11 +187,15 @@ class MidLevelFusion(BaseFusion):
 
     level: ClassVar[str] = "mid"
     _late_size: ClassVar[bool] = True
+    _model_arguments: ClassVar[tuple[str, ...]] = ("model", "extractor")
+    _source_argument: ClassVar[str | None] = "extractor"
+    _source_moment: ClassVar[str] = "before its extractor"
+    _simulated_columns: ClassVar[int] = 3
 
     def __init__(
         self,
-        model: Any = MLRRegressor(),
-        extractor: Any = PLSRegressor(),
+        model: Any = LinearRegression(),
+        extractor: Any = PLSRegression(scale=False),
         preprocessing: Any = None,
         fused_preprocessing: Any = AutoScaler(),
         tuner: Any = Tuner(),
@@ -220,16 +230,17 @@ class MidLevelFusion(BaseFusion):
             return
         for name, model in _named(self.extractor, "extractor").items():
             with problems.record():
-                check_model(model, name, PLSRegressor())
+                check_model(model, name, PLSRegression(scale=False))
                 if not hasattr(model, "transform"):
                     raise ValueError(
-                        f"{name}={type(model).__name__}() does not provide scores. Use "
-                        "PLSRegressor(), or HighLevelFusion to fuse the predictions of this model."
+                        f"{name}={name_of(model)}() does not provide scores. Use "
+                        "PLSRegression(scale=False), or HighLevelFusion to fuse the predictions of this "
+                        "model."
                     )
 
     def _source_candidates(
         self, names: Sequence[str], steps: dict[str, list[Any]], fused: list[Any], problems: Problems
-    ) -> dict[str, list[BaseModel]]:
+    ) -> dict[str, list[Regressor]]:
         """Return the extractor of each source, with all its preprocessing steps."""
         given = distribute(self.extractor, names, "extractor", True, problems)
         return {
@@ -238,7 +249,7 @@ class MidLevelFusion(BaseFusion):
             if is_valid_model(model)
         }
 
-    def _model_groups(self, candidates: dict[str, list[BaseModel]]) -> dict[str, list[BaseModel]]:
+    def _model_groups(self, candidates: dict[str, list[Regressor]]) -> dict[str, list[Regressor]]:
         """Return the final model and those of the sources."""
         return {"model": [self.model], **by_argument(self.extractor, "extractor", candidates)}
 
@@ -274,55 +285,58 @@ class MidLevelFusion(BaseFusion):
         return int(run.trainings[name].model.transform(data).shape[1])
 
 
-def with_steps(model: BaseModel, steps: list[Any]) -> BaseModel:
+def with_steps(model: Regressor, steps: list[Any]) -> Regressor:
     """Return a copy of a model that executes ``steps`` before its own preprocessing steps.
 
     Parameters
     ----------
-    model : BaseModel
+    model : Regressor
         Model given by the user, which is not modified.
     steps : list of transformers
         Steps of the argument ``preprocessing``.
 
     Returns
     -------
-    BaseModel
+    Regressor
         Copy with all the steps.
 
     Examples
     --------
-    >>> from auto_datafusion import AutoScaler, PLSRegressor, SNV
+    >>> from auto_datafusion import AutoScaler, Regressor, SNV
+    >>> from sklearn.cross_decomposition import PLSRegression
     >>> from auto_datafusion.fusion.mid import with_steps
-    >>> with_steps(PLSRegressor(preprocessing=AutoScaler()), [SNV()]).preprocessing
+    >>> with_steps(Regressor(PLSRegression(scale=False), AutoScaler()), [SNV()]).preprocessing
     [SNV(), AutoScaler()]
     """
     return clone(model).set_params(preprocessing=[*steps, *as_steps(model.preprocessing)] or None)
 
 
 def by_argument(
-    value: Any, argument: str, candidates: dict[str, list[BaseModel]]
-) -> dict[str, list[BaseModel]]:
+    value: Any, argument: str, candidates: dict[str, list[Regressor]]
+) -> dict[str, list[Regressor]]:
     """Associate the models of the sources with the text of the argument that contains them.
 
     Parameters
     ----------
-    value : BaseModel, dict or list
+    value : Regressor, dict or list
         Argument given by the user.
     argument : str
         Name of the argument.
-    candidates : dict of str to list of BaseModel
+    candidates : dict of str to list of Regressor
         Models of each source.
 
     Returns
     -------
-    dict of str to list of BaseModel
+    dict of str to list of Regressor
         One entry per item of a dictionary or of a list, or a single one.
 
     Examples
     --------
-    >>> from auto_datafusion import PLSRegressor
+    >>> from sklearn.cross_decomposition import PLSRegression
+    >>> from auto_datafusion import Regressor
     >>> from auto_datafusion.fusion.mid import by_argument
-    >>> list(by_argument({"xrf": PLSRegressor()}, "extractor", {"xrf": [PLSRegressor()]}))
+    >>> pls = Regressor(PLSRegression(scale=False))
+    >>> list(by_argument({"xrf": pls}, "extractor", {"xrf": [pls]}))
     ["extractor['xrf']"]
     """
     if isinstance(value, Mapping):

@@ -5,15 +5,9 @@ import pandas as pd
 import pytest
 
 from auto_datafusion import (
-    HighLevelFusion,
-    LowLevelFusion,
-    MidLevelFusion,
-    PLSRegressor,
-    RFRegressor,
-    fit_report,
-    gather_results,
-    load_result,
+    HighLevelFusion, LowLevelFusion, MidLevelFusion, fit_report, gather_results, load_result,
 )
+from factories import pls_model, rf_model
 
 QUIET = {"random_state": 0, "verbose": 0}
 KEY = ["run", "target", "kind", "level", "combination", "model"]
@@ -38,8 +32,8 @@ def runs(named):
         "high": HighLevelFusion(**QUIET).run(*named),
         "high, no oof": HighLevelFusion(oof=False, **QUIET).run(*named),
         "low, pH": LowLevelFusion(**QUIET).run(X, other),
-        "pls": fit_report(PLSRegressor(2), X["a"], y, new["a"], y_new, **single),
-        "forest": fit_report(RFRegressor(n_estimators=5), X["a"][:40], y[:40], **single),
+        "pls": fit_report(pls_model(2), X["a"], y, new["a"], y_new, **single),
+        "forest": fit_report(rf_model(n_estimators=5), X["a"][:40], y[:40], **single),
     }
 
 
@@ -111,7 +105,7 @@ def test_number_of_the_samples(named, tables):
     }  # fmt: skip
     X, y, *_ = named
     order = np.random.RandomState(0).permutation(50)
-    model = PLSRegressor(2)
+    model = pls_model(2)
     parts = {
         "all": fit_report(model, X["a"], y, random_state=0),
         "shuffled": fit_report(model, X["a"].iloc[order], y.iloc[order], random_state=0),
@@ -131,7 +125,7 @@ def test_default_names(runs, tables):
 
 def test_indistinguishable_results_are_refused(runs, named, readable):
     X, y, *_ = named
-    three = fit_report(PLSRegressor(3), X["a"], y, random_state=0, source="a")
+    three = fit_report(pls_model(3), X["a"], y, random_state=0, source="a")
     for pair in ((runs["high"], runs["high, no oof"]), (runs["pls"], three)):
         with pytest.raises(ValueError, match=r"could not be distinguished.*dictionary") as error:
             gather_results(*pair)
@@ -250,7 +244,7 @@ def test_summary(runs, tables):
     assert "7 results | 37 models" in text and "Targets: argila (não), pH" in text
     line = next(line for line in text.splitlines() if line.lstrip().startswith("mid "))
     best = runs["mid"].best
-    assert "+".join(runs["mid"].best_combination) in line and "MLRRegressor" in line
+    assert "+".join(runs["mid"].best_combination) in line and "LinearRegression" in line
     assert f"{best.metrics.at['cv', 'RMSE']:.4g}" in line
 
 

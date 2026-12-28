@@ -75,10 +75,12 @@ class GatheredResults:
 
     Examples
     --------
-    >>> from auto_datafusion import PLSRegressor, fit_report, gather_results
+    >>> from auto_datafusion import fit_report, gather_results
+    >>> from sklearn.cross_decomposition import PLSRegression
     >>> from auto_datafusion.datasets import load_recipe
     >>> data = load_recipe("small_sample")
-    >>> result = fit_report(PLSRegressor(2), data.X["source_1"], data.y, random_state=0, source="nir")
+    >>> model, X = PLSRegression(2, scale=False), data.X["source_1"]
+    >>> result = fit_report(model, X, data.y, random_state=0, source="nir")
     >>> tables = gather_results({"nir, 2 LVs": result})
     >>> len(tables.ranking), len(tables.predictions)
     (1, 60)
@@ -196,14 +198,16 @@ def gather_results(*results: Any) -> GatheredResults:
 
     Examples
     --------
-    >>> from auto_datafusion import PLSRegressor, RFRegressor, fit_report, gather_results
+    >>> from auto_datafusion import fit_report, gather_results
+    >>> from sklearn.cross_decomposition import PLSRegression
+    >>> from sklearn.ensemble import RandomForestRegressor
     >>> from auto_datafusion.datasets import load_recipe
     >>> data = load_recipe("small_sample")
     >>> X, y = data.X["source_1"], data.y
-    >>> pls = fit_report(PLSRegressor(2), X, y, random_state=0, source="nir")
-    >>> forest = fit_report(RFRegressor(n_estimators=5), X, y, random_state=0, source="nir")
+    >>> pls = fit_report(PLSRegression(2, scale=False), X, y, random_state=0, source="nir")
+    >>> forest = fit_report(RandomForestRegressor(n_estimators=5), X, y, random_state=0, source="nir")
     >>> gather_results(pls, forest).ranking[["run", "combination", "model"]].values.tolist()
-    [['individual', 'nir', 'PLSRegressor'], ['individual', 'nir', 'RFRegressor']]
+    [['individual', 'nir', 'PLSRegression'], ['individual', 'nir', 'RandomForestRegressor']]
     """
     runs = named_results(
         results,

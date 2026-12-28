@@ -50,19 +50,19 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar
 
-import joblib
 import numpy as np
 import pandas as pd
 from sklearn.base import clone
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.linear_model import LinearRegression
 
-from ..models import MLRRegressor, PLSRegressor
-from ..models.base import BaseModel
+from ..models.base import Regressor, name_of
 from ..preprocessing import AutoScaler
 from ..results import ModelResult, Training
 from ..tuning import Tuner
 from ._checks import Problems, check_model, distribute, is_valid_model, label_of
 from ._run import Run
-from ._stages import SourceStage, apply_per_source
+from ._stages import SourceStage, apply_per_source, content_key
 from .base import BaseFusion
 from .mid import _named, by_argument, with_steps
 from .model import FusedModel
@@ -76,39 +76,37 @@ class HighLevelFusion(BaseFusion):
 
     Parameters
     ----------
-    model : PLSRegressor, SVMRegressor, RFRegressor or MLRRegressor, default=MLRRegressor()
+    model : regressor, default=LinearRegression()
         **Final model**: the one fitted to the fused matrix, in every combination. One model only; a
-        list is refused. With ``MLRRegressor``, its
-        coefficients are the weights of the sources (``result.weights``).
-        Values that are not optimized, such as ``RFRegressor(n_estimators=300)``, are respected.
-        Those that the tuner optimizes, such as ``C``, are ignored with a warning; ``space`` states
-        what is optimized. It cannot have ``preprocessing`` of its own, since that is the role of
-        ``fused_preprocessing``. ``None`` is an error.
-    source_models : model, dict or list, default=PLSRegressor()
+        list is refused. With ``LinearRegression``, its coefficients are the weights of the sources
+        (``result.weights``).
+        Values that are not optimized, such as ``RandomForestRegressor(n_estimators=300)``, are
+        respected. Those that the tuner optimizes, such as ``C``, are ignored with a warning; ``space``
+        states what is optimized. It cannot have ``preprocessing`` of its own, since that is the role
+        of ``fused_preprocessing``. ``None`` is an error.
+    source_models : regressor, dict or list, default=PLSRegression(scale=False)
         **Which model predicts the target from each source**, in one of three forms:
 
-        * one model, e.g. ``SVMRegressor()``: used for all sources, each with its own
-          hyperparameters;
-        * a dictionary, e.g. ``{"xrf": SVMRegressor(), "nir": PLSRegressor()}``: the model of each
+        * one model, e.g. ``SVR()``: used for all sources, each with its own hyperparameters;
+        * a dictionary, e.g. ``{"xrf": SVR(), "nir": PLSRegression(scale=False)}``: the model of each
           source. All sources must be present;
-        * a list, e.g. ``[PLSRegressor(), SVMRegressor()]``: **all** candidates are tried in
+        * a list, e.g. ``[PLSRegression(scale=False), SVR()]``: **all** candidates are tried in
           **every** source, and the one with the smallest cross-validation error in each source is
           used. The comparison is found in ``result.source_selection``.
 
         The models may have ``preprocessing`` of their own, executed after that of the source, e.g.
-        ``SVMRegressor(preprocessing=AutoScaler())``. A list within the dictionary is refused, and
-        ``None`` is an error.
+        ``Regressor(SVR(), AutoScaler())``. A list within the dictionary is refused, and ``None`` is an
+        error.
     preprocessing : None, transformer, list of transformers or dict, default=None
         Steps applied to **each source**, before anything else. **The order of the list is the order
         of execution.** The same steps are used for all sources, unless a dictionary is given, e.g.
         ``{"xrf": PoissonScaler(), "nir": [SNV(), MeanCenter()]}``; sources absent from it receive
-        no steps. ``None`` or ``False``: no steps. The models
-        receive unscaled variables unless a scaling step is given here or in ``source_models``;
-        SVM usually needs one.
+        no steps. ``None`` or ``False``: no steps. The models receive unscaled variables unless a
+        scaling step is given here or in ``source_models``; SVM usually needs one.
     fused_preprocessing : transformer, list of transformers or None, default=AutoScaler()
-        Steps applied to the **fused matrix**, before the final model. Omitted:
-        ``AutoScaler()``. With ``MLRRegressor``, it does not change the predictions.
-        ``None`` or ``False`` turns it off: the matrix is used as it is, for new data as well.
+        Steps applied to the **fused matrix**, before the final model. Omitted: ``AutoScaler()``. With
+        ``LinearRegression``, it does not change the predictions. ``None`` or ``False`` turns it off:
+        the matrix is used as it is, for new data as well.
     oof : bool, default=True
         Whether the final model is fitted to held-out (*out-of-fold*) predictions of the
         calibration samples, which is recommended. ``False`` uses predictions of samples that the
@@ -117,7 +115,7 @@ class HighLevelFusion(BaseFusion):
         **How** to optimize: a :class:`~auto_datafusion.tuning.Tuner` **without a model**, whose
         settings apply to all models of the fusion. Each model has its own independent
         optimization, with its own result. See the table below. ``None`` or ``False`` turns the
-        optimization off: every model uses the values of its constructor, e.g. ``PLSRegressor(4)``.
+        optimization off: every model uses the values of its constructor, e.g. ``PLSRegression(4)``.
         The options ``cv``, ``random_state``, ``n_jobs`` and ``verbose`` belong to this class and are
         refused in the tuner.
     combinations : "all" or list of tuple, default="all"
@@ -141,42 +139,47 @@ class HighLevelFusion(BaseFusion):
 
     Notes
     -----
+    **Which models are accepted.** Any regressor with the methods ``fit``, ``predict``, ``get_params``
+    and ``set_params``. PLS, SVM and RF have default intervals of optimization and are the most tested
+    ones. Others, such as ``Ridge``, are optimized when ``space`` has an entry for them.
+
     **What the tuner does with each model.** The models state *what* is used and the tuner states
     *how* it is optimized:
 
-    ==================================  ======================  ==========================  ===========
-    ``tuner``                           SVM and RF              PLS                         MLR
-    ==================================  ======================  ==========================  ===========
-    ``Tuner()`` (default)               random search           all numbers from 1 to 10    nothing
-    ``Tuner(search=GeneticSearch())``   genetic algorithm       all numbers from 1 to 10    nothing
-    ``Tuner(search=GridSearch())``      default grid            all numbers from 1 to 10    nothing
-    ``None`` or ``False``               constructor values      constructor value           nothing
-    ==================================  ======================  ==========================  ===========
+    ==================================  =================  ========================  =====================
+    ``tuner``                           SVM and RF         PLS                       MLR and others
+    ==================================  =================  ========================  =====================
+    ``Tuner()`` (default)               random search      all numbers from 1 to 10  only if in ``space``
+    ``Tuner(search=GeneticSearch())``   genetic algorithm  all numbers from 1 to 10  only if in ``space``
+    ``Tuner(search=GridSearch())``      default grid       all numbers from 1 to 10  only if in ``space``
+    ``None`` or ``False``               constructor        constructor               constructor
+    ==================================  =================  ========================  =====================
 
-    The search space is separated by model, and applies wherever that model appears::
+    The search space is separated by model, whose name is that of its class, and applies wherever that
+    model appears::
 
         Tuner(space={
-            "SVMRegressor": {"C": (0.1, 100, "log"), "epsilon": (0.01, 1, "log")},
-            "PLSRegressor": {"n_components": (1, 20)},
+            "SVR": {"C": (0.1, 100, "log"), "epsilon": (0.01, 1, "log")},
+            "PLSRegression": {"n_components": (1, 20)},
         })
 
     **What the space decides.** A model that is absent from ``space`` uses its default intervals. For a
     model that is present, **only** what is written is optimized or fixed, and everything else keeps the
-    value of the constructor: with ``{"SVMRegressor": {}}``, the SVM is not optimized. To change one item
+    value of the constructor: with ``{"SVR": {}}``, the SVM is not optimized. To change one item
     and keep the others, start from the default space:
-    ``{**SVMRegressor.default_space(), "kernel": "rbf"}``.
+    ``{**Regressor(SVR()).default_space(), "kernel": "rbf"}``.
     ``Tuner(space={})``, without any entry, is an error, because it does not state what to optimize.
 
     **Number of optimizations** with 4 sources and 11 combinations:
 
-    =============================================  =======  ============  =====
-    Configuration                                  Sources  Combinations  Total
-    =============================================  =======  ============  =====
-    one model or dictionary, ``MLRRegressor()``    4        0             4
-    one model or dictionary, ``SVMRegressor()``    4        11            15
-    list of 3, ``MLRRegressor()``                  12       0             12
-    list of 3, ``SVMRegressor()``                  12       11            23
-    =============================================  =======  ============  =====
+    ===============================================  =======  ============  =====
+    Configuration                                    Sources  Combinations  Total
+    ===============================================  =======  ============  =====
+    one model or dictionary, ``LinearRegression()``  4        0             4
+    one model or dictionary, ``SVR()``               4        11            15
+    list of 3, ``LinearRegression()``                12       0             12
+    list of 3, ``SVR()``                             12       11            23
+    ===============================================  =======  ============  =====
 
     Each source is optimized once and its model is used in all combinations.
 
@@ -206,12 +209,14 @@ class HighLevelFusion(BaseFusion):
 
     A dictionary with one model per source, and an SVM as the final model:
 
-    >>> from auto_datafusion import AutoScaler, PLSRegressor, RandomSearch, SVMRegressor, Tuner
+    >>> from auto_datafusion import AutoScaler, RandomSearch, Regressor, Tuner
+    >>> from sklearn.cross_decomposition import PLSRegression
+    >>> from sklearn.svm import SVR
     >>> fusion = HighLevelFusion(
-    ...     model=SVMRegressor(),
+    ...     model=SVR(),
     ...     source_models={
-    ...         "source_1": SVMRegressor(preprocessing=AutoScaler()),
-    ...         "source_2": PLSRegressor(),
+    ...         "source_1": Regressor(SVR(), AutoScaler()),
+    ...         "source_2": PLSRegression(scale=False),
     ...     },
     ...     tuner=Tuner(search=RandomSearch(5)),
     ...     random_state=0,
@@ -219,12 +224,12 @@ class HighLevelFusion(BaseFusion):
     ... )
     >>> result = fusion.run(data.X, data.y)
     >>> [result.sources[name].metadata["model"] for name in ("source_1", "source_2")]
-    ['SVMRegressor', 'PLSRegressor']
+    ['SVR', 'PLSRegression']
 
     A list, whose candidates are compared in every source, without optimizing the SVM:
 
-    >>> candidates = [PLSRegressor(), SVMRegressor(C=10, preprocessing=AutoScaler())]
-    >>> tuner = Tuner(space={"SVMRegressor": {}})
+    >>> candidates = [PLSRegression(scale=False), Regressor(SVR(C=10), AutoScaler())]
+    >>> tuner = Tuner(space={"SVR": {}})
     >>> fusion = HighLevelFusion(source_models=candidates, tuner=tuner, random_state=0, verbose=0)
     >>> result = fusion.run(data.X, data.y)
     >>> len(result.source_selection), int(result.source_selection["selected"].sum())
@@ -232,11 +237,14 @@ class HighLevelFusion(BaseFusion):
     """
 
     level: ClassVar[str] = "high"
+    _model_arguments: ClassVar[tuple[str, ...]] = ("model", "source_models")
+    _source_argument: ClassVar[str | None] = "source_models"
+    _source_moment: ClassVar[str] = "before its base model"
 
     def __init__(
         self,
-        model: Any = MLRRegressor(),
-        source_models: Any = PLSRegressor(),
+        model: Any = LinearRegression(),
+        source_models: Any = PLSRegression(scale=False),
         preprocessing: Any = None,
         fused_preprocessing: Any = AutoScaler(),
         oof: bool = True,
@@ -284,17 +292,16 @@ class HighLevelFusion(BaseFusion):
                     TypeError(
                         f"{name} is a list, but each entry must be a single model. To compare "
                         "models, use a list instead of the dictionary, e.g. source_models="
-                        "[PLSRegressor(), SVMRegressor()], whose candidates are tried in all "
-                        "sources."
+                        "[PLSRegression(scale=False), SVR()], whose candidates are tried in all sources."
                     )
                 )
                 continue
             with problems.record():
-                check_model(model, name, PLSRegressor())
+                check_model(model, name, PLSRegression(scale=False))
 
     def _source_candidates(
         self, names: Sequence[str], steps: dict[str, list[Any]], fused: list[Any], problems: Problems
-    ) -> dict[str, list[BaseModel]]:
+    ) -> dict[str, list[Regressor]]:
         """Return the candidates of each source, with all their preprocessing steps."""
         if isinstance(self.source_models, (list, tuple)):
             given: dict[str, Any] = dict.fromkeys(names, list(self.source_models))
@@ -306,20 +313,20 @@ class HighLevelFusion(BaseFusion):
             for name, models in given.items()
         }
 
-    def _model_groups(self, candidates: dict[str, list[BaseModel]]) -> dict[str, list[BaseModel]]:
+    def _model_groups(self, candidates: dict[str, list[Regressor]]) -> dict[str, list[Regressor]]:
         """Return the final model and those of the sources."""
         return {"model": [self.model], **by_argument(self.source_models, "source_models", candidates)}
 
-    def _check_groups(self, candidates: dict[str, list[BaseModel]], shared: Any) -> None:
+    def _check_groups(self, candidates: dict[str, list[Regressor]], shared: Any) -> None:
         """Refuse candidates that would give the same model."""
         models = next(iter(candidates.values()))
         seen: dict[str, int] = {}
         for number, model in enumerate(models, start=1):
-            key = joblib.hash(shared.without_ignored_values(model))
+            key = content_key(shared.without_ignored_values(model))
             if key in seen:
                 raise ValueError(
                     f"Candidates {seen[key]} and {number} of source_models are the same model "
-                    f"({type(model).__name__}) once the hyperparameters optimized by the tuner are "
+                    f"({name_of(model)}) once the hyperparameters optimized by the tuner are "
                     "disregarded. Remove one of them."
                 )
             seen[key] = number
@@ -357,7 +364,7 @@ class HighLevelFusion(BaseFusion):
             figures = flatten_metrics(entry.pop("result"))
             rows.append({**entry, **figures})
         extras: dict[str, Any] = {"source_selection": pd.DataFrame(rows)}
-        if isinstance(run.final, MLRRegressor):
+        if isinstance(run.final.model, LinearRegression):
             extras["weights"] = _weights(fusions, run)
         return extras
 

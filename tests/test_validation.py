@@ -10,13 +10,7 @@ import pytest
 from scipy import sparse
 from sklearn.base import BaseEstimator
 
-from auto_datafusion._validation import (
-    check_ddof,
-    check_same_index,
-    check_X,
-    check_X_y,
-    check_y,
-)
+from auto_datafusion._validation import check_X, check_X_y, check_ddof, check_same_index, check_y
 
 
 class Holder(BaseEstimator):

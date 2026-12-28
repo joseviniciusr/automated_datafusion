@@ -19,12 +19,14 @@ message   the package describes what it does by default; shown if ``verbose`` is
 
 Rules
 -----
-The explanations follow what each model declares (``parameter_kinds``, ``technical_parameters``,
-``default_space``, ``exhaustive_search_only``, ``_inactive_parameters`` and ``_effective_value``), and
-never the name of its class. They hence apply to models added later.
+The explanations follow what each :class:`~auto_datafusion.models.base.Regressor` states about its model
+(``parameter_kinds``, ``technical_parameters``, ``default_space``, ``exhaustive_search_only``,
+``_inactive_parameters`` and ``_effective_value``), and never the name of its class. They hence apply to any
+model.
 
 A value equal to the default of the library is treated as if it had not been written, because
-scikit-learn stores the values of a constructor, not whether they were given.
+scikit-learn stores the values of a constructor, not whether they were given. In a data fusion, the same
+is true of ``PLSRegression(scale=False)``, which is the default model of its arguments.
 """
 
 from __future__ import annotations
@@ -32,7 +34,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from sklearn.base import clone
+
 from ._logging import format_params, format_value, same_value
+from ._steps import explain_undone_scaling
 from .search import RandomSearch, SearchStrategy, possible_combinations
 from .spaces import (
     Choice,
@@ -51,6 +56,7 @@ __all__ = [
     "explain_fixed_model",
     "explain_reduced_search",
     "explain_tuned_model",
+    "explain_unknown_model",
     "is_written",
     "shortened",
     "single_effects",
@@ -61,6 +67,9 @@ WHERE = "<where>"
 
 _DELIBERATE = "If this choice is deliberate, disregard this warning."
 
+# Difference between the default PLS of the data fusion classes and that of scikit-learn.
+_DEFAULT_OF_THE_FUSIONS = {"scale": False}
+
 
 # ------------------------------------------------------------------------------------ constructor
 def explain_fixed_model(model: Any, shared: bool = False) -> list[str]:
@@ -69,7 +78,7 @@ def explain_fixed_model(model: Any, shared: bool = False) -> list[str]:
     ``shared`` tells whether the model belongs to a data fusion. In the texts, :data:`WHERE` marks the
     place of the arguments of the fusion.
     """
-    owner = type(model).__name__
+    owner = model.name
     reason = "the tuner is turned off" if shared else "there is no tuner"
     nothing = ResolvedSpace({}, {})
     found = _without_effect(model, None, nothing)
@@ -80,7 +89,9 @@ def explain_fixed_model(model: Any, shared: bool = False) -> list[str]:
             f"because {reason}. {_unit_of_y(values)} Give {_listed(values)} in the constructor, or "
             f"optimize {'it' if len(values) == 1 else 'them'} with {tuner}. {_DELIBERATE}"
         )
-    return found + _number_by_default(model, reason, shared)
+    found += _number_by_default(model, reason, shared)
+    # In a data fusion, the steps depend on the source and are explained by the fusion itself.
+    return found if shared else found + explain_undone_scaling([("", model)])
 
 
 def explain_tuned_model(
@@ -92,7 +103,7 @@ def explain_tuned_model(
     is what is going to be searched and fixed. In a data fusion (``shared``), the tuner serves several
     models, and :data:`WHERE` marks the place of the arguments that contain this one.
     """
-    owner = type(model).__name__
+    owner = model.name
     found = _replaced(model, given, space, shared) + _without_effect(model, given, space)
     found += _technical(model, space)
     if shared and given and not space.dimensions and not _useless_entries(model, given, space):
@@ -102,18 +113,33 @@ def explain_tuned_model(
             f"{owner}{WHERE} is going to use {format_params(values)}, the default of the library, "
             f"because space does not mention {_listed(values)}. {_unit_of_y(values)} Give intervals or "
             "values of your own in space, values in the constructor, or start from the default "
-            f"intervals: {{**{owner}.default_space(), ...}}."
+            f"intervals: {{**Regressor({owner}()).default_space(), ...}}."
         )
     if shared and given is not None and not given:
         found += _number_by_default(model, "its space is empty", shared)
-    return found
+    # The space may contain the value of ``scale``.
+    complete = clone(model).set_params(**space.fixed)
+    return found if shared else found + explain_undone_scaling([("", complete)])
+
+
+def explain_unknown_model(model: Any) -> str:
+    """Explain that a model without a default space keeps its values in a data fusion."""
+    owner = model.name
+    return (
+        f"{owner}{WHERE} is not going to be optimized, because the package has no default space for it, and "
+        "is going to use the default values of its library. State what to optimize, e.g. "
+        f"tuner=Tuner(space={{{owner!r}: {{...}}}}), write the values in the constructor, or confirm the "
+        f"default ones with an empty entry: {{{owner!r}: {{}}}}."
+    )
 
 
 def _replaced(
     model: Any, given: Mapping[str, Any] | None, space: ResolvedSpace, shared: bool
 ) -> list[str]:
     """Explain the values of the constructor that the space replaces."""
-    owner, changed = type(model).__name__, model._changed_parameters()
+    owner, changed = model.name, model._changed_parameters()
+    if shared and changed == _DEFAULT_OF_THE_FUSIONS:
+        return []  # The user did not write this value.
     useless = ineffective_names(model, space)
     searched = {name: value for name, value in changed.items() if name in space.dimensions}
     fixed = {
@@ -156,7 +182,7 @@ def _replaced(
 
 def _replaced_by_the_default_space(model: Any, values: Mapping[str, Any], shared: bool) -> str:
     """Explain the values that are ignored because the space does not mention the model."""
-    owner = type(model).__name__
+    owner = model.name
     added = "".join(f", {name!r}: {value!r}" for name, value in values.items())
     text = (
         f"{format_params(values)} set in {owner}{WHERE} will be ignored, because the tuner optimizes "
@@ -169,39 +195,40 @@ def _replaced_by_the_default_space(model: Any, values: Mapping[str, Any], shared
         if not model.exhaustive_search_only:
             text += (
                 f" To keep only the {_value(values)} given, use {{{owner!r}: "
-                f"{{**{owner}.default_space(){added}}}}}."
+                f"{{**Regressor({owner}()).default_space(){added}}}}}."
             )
         return text
     if model.exhaustive_search_only:
         return text + f"this hyperparameter. To keep the value, use {owner} directly, without a tuner."
     return text + (
         f"all hyperparameters of the default space when space is not given. To keep the {_value(values)} "
-        f"and optimize the others, use space={{**{owner}.default_space(){added}}}."
+        f"and optimize the others, use space={{**Regressor({owner}()).default_space(){added}}}."
     )
 
 
 def _only_fixed_values(model: Any, given: Mapping[str, Any]) -> list[str]:
     """Explain that a space without intervals prevents the optimization of a model of a fusion."""
-    owner = type(model).__name__
+    owner = model.name
     if not set(model.default_space()) - set(given):
         return []
     added = "".join(f", {name!r}: {value!r}" for name, value in given.items())
     return [
         f"{owner} will not be optimized, because its space contains only fixed values. "
-        f"To optimize the others, use {{{owner!r}: {{**{owner}.default_space(){added}}}}}."
+        f"To optimize the others, use {{{owner!r}: {{**Regressor({owner}()).default_space(){added}}}}}."
     ]
 
 
 def _number_by_default(model: Any, reason: str, shared: bool) -> list[str]:
     """Explain the use of a number of latent variables that nobody chose."""
-    number = {name: getattr(model, name) for name in model.default_space()}
+    number = {name: model.hyperparameters()[name] for name in model.default_space()}
     if not model.exhaustive_search_only or number.keys() & model._changed_parameters().keys():
         return []
-    owner = type(model).__name__
-    tuner = "let the tuner choose it" if shared else f"let Tuner({owner}()) choose it"
+    owner = model.name
+    kept = "".join(f", {name}={value!r}" for name, value in model._changed_parameters().items())
+    tuner = "let the tuner choose it" if shared else f"let Tuner({owner}({kept[2:]})) choose it"
     return [
         f"{owner}{WHERE} is going to use {format_params(number)}, the default of "
-        f"the library, because {reason}. Give the number suitable for the data, e.g. {owner}(4), or "
+        f"the library, because {reason}. Give the number suitable for the data, e.g. {owner}(4{kept}), or "
         f"{tuner}. {_DELIBERATE}"
     ]
 
@@ -228,7 +255,7 @@ def _technical(model: Any, space: ResolvedSpace) -> list[str]:
     names = [name for name in space.dimensions if name in model.technical_parameters]
     if not names:
         return []
-    owner, one = type(model).__name__, len(names) == 1
+    owner, one = model.name, len(names) == 1
     return [
         f"The space of the tuner optimizes {_listed(names)}, which {'does' if one else 'do'} not change "
         f"the predictions of {owner}{WHERE}, so all {'its' if one else 'their'} options are equivalent. "
@@ -241,7 +268,7 @@ def _without_effect(
     model: Any, given: Mapping[str, Any] | None, space: ResolvedSpace
 ) -> list[str]:
     """Explain the values that others make useless, such as ``gamma`` with the linear kernel."""
-    owner, useless = type(model).__name__, ineffective_names(model, space)
+    owner, useless = model.name, ineffective_names(model, space)
     values = {
         name: value
         for name, value in model._changed_parameters().items()
@@ -270,7 +297,7 @@ def _useless_entries(
     model: Any, given: Mapping[str, Any] | None, space: ResolvedSpace
 ) -> list[str]:
     """Name the items without effect that the user wrote in the space."""
-    standard = type(model)().get_params(deep=False)
+    standard = model._standard_values()
     return [
         name
         for name in ineffective_names(model, space)
@@ -338,7 +365,7 @@ def explain_reduced_search(
     if possible is None or possible >= search.n_iter:
         return []
     return [
-        f"{search!r} is going to evaluate only {possible} candidates of {type(model).__name__}, which are "
+        f"{search!r} is going to evaluate only {possible} candidates of {model.name}, which are "
         "all the combinations of its space. To evaluate more, give intervals or longer lists."
     ]
 

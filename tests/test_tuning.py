@@ -8,38 +8,22 @@ import pytest
 from sklearn.base import clone, is_regressor
 from sklearn.exceptions import ConvergenceWarning, NotFittedError
 from sklearn.model_selection import (
-    GroupKFold,
-    KFold,
-    LeaveOneOut,
-    PredefinedSplit,
-    ShuffleSplit,
-    StratifiedKFold,
+    GroupKFold, KFold, LeaveOneOut, PredefinedSplit, ShuffleSplit, StratifiedKFold,
 )
 from sklearn.preprocessing import FunctionTransformer
 from sklearn.svm import SVC, SVR
 
 from auto_datafusion import (
-    MSC,
-    SNV,
-    AutoScaler,
-    GeneticSearch,
-    GridSearch,
-    MeanCenter,
-    MLRRegressor,
-    PLSRegressor,
-    PoissonScaler,
-    RandomSearch,
-    RFRegressor,
-    SVMRegressor,
-    Tuner,
+    MSC, SNV, AutoScaler, GeneticSearch, GridSearch, MeanCenter, PoissonScaler, RandomSearch, Tuner,
 )
 from auto_datafusion.preprocessing import _XTransformer
+from factories import mlr_model, pls_model, rf_model, svr_model
 
 
 pytestmark = pytest.mark.filterwarnings("ignore:Solver terminated early")
 
 # The default intervals of all hyperparameters, except for the kernel.
-RBF = {**SVMRegressor.default_space(), "kernel": "rbf"}
+RBF = {**svr_model.default_space(), "kernel": "rbf"}
 
 
 SEARCHES = [RandomSearch(4), GridSearch(), GeneticSearch(population_size=4, generations=2)]
@@ -66,7 +50,7 @@ class Spy(_XTransformer):
 def test_preprocessing_is_learned_from_the_training_folds_only(small):
     X, y = small
     Spy.seen = []
-    fitted = tuner(PLSRegressor(preprocessing=Spy())).fit(X, y)
+    fitted = tuner(pls_model(preprocessing=Spy())).fit(X, y)
     sizes = [data.shape[0] for data in Spy.seen]
     # Only the inspection of the data and the final model use all samples.
     assert sizes.count(40) == 2
@@ -78,10 +62,10 @@ def test_preprocessing_is_learned_from_the_training_folds_only(small):
 @pytest.mark.parametrize("preprocessing", [AutoScaler(), PoissonScaler(), MSC()])
 def test_held_out_predictions_match_a_manual_cross_validation(preprocessing, linear):
     X, y = linear.X["source_1"].to_numpy(), linear.y.to_numpy()
-    fitted = tuner(PLSRegressor(preprocessing=preprocessing)).fit(X, y)
+    fitted = tuner(pls_model(preprocessing=preprocessing)).fit(X, y)
     for train, test in fitted.folds_:
         scaler = clone(preprocessing).fit(X[train])
-        model = PLSRegressor(**fitted.best_params_).fit(scaler.transform(X[train]), y[train])
+        model = pls_model(**fitted.best_params_).fit(scaler.transform(X[train]), y[train])
         expected = model.predict(scaler.transform(X[test]))
         np.testing.assert_allclose(fitted.cv_predictions_[test], expected)
 
@@ -89,8 +73,8 @@ def test_held_out_predictions_match_a_manual_cross_validation(preprocessing, lin
 @pytest.mark.parametrize(
     ("model", "search"),
     [
-        (PLSRegressor(preprocessing=AutoScaler()), None),
-        (SVMRegressor(preprocessing=AutoScaler()), RandomSearch(15)),
+        (pls_model(preprocessing=AutoScaler()), None),
+        (svr_model(preprocessing=AutoScaler()), RandomSearch(15)),
     ],
 )
 def test_random_target_cannot_be_predicted(model, search):
@@ -106,7 +90,7 @@ def test_random_target_cannot_be_predicted(model, search):
 
 def test_order_of_the_steps_is_kept_in_every_fold(linear):
     X, y = linear.X["source_1"].to_numpy()[:60], linear.y.to_numpy()[:60]
-    fitted = tuner(PLSRegressor(preprocessing=[SNV(), MeanCenter(), AutoScaler()])).fit(X, y)
+    fitted = tuner(pls_model(preprocessing=[SNV(), MeanCenter(), AutoScaler()])).fit(X, y)
     assert fitted.best_model_.preprocessing_steps_ == ["SNV", "MeanCenter", "AutoScaler"]
     train, test = fitted.folds_[0]
     steps = [SNV(), AutoScaler()]  # Centering twice is redundant.
@@ -114,12 +98,12 @@ def test_order_of_the_steps_is_kept_in_every_fold(linear):
     for step in steps:
         A = step.fit_transform(A)
         B = step.transform(B)
-    expected = PLSRegressor(**fitted.best_params_).fit(A, y[train]).predict(B)
+    expected = pls_model(**fitted.best_params_).fit(A, y[train]).predict(B)
     np.testing.assert_allclose(fitted.cv_predictions_[test], expected)
 
 
 def test_invalid_order_fails_at_once_with_the_original_explanation(small):
-    model = SVMRegressor(preprocessing=[MeanCenter(), PoissonScaler()])
+    model = svr_model(preprocessing=[MeanCenter(), PoissonScaler()])
     with pytest.raises(ValueError, match=r"^Preprocessing failed at PoissonScaler \(step 2 of 2\)"):
         tuner(model).fit(*small)
 
@@ -127,7 +111,7 @@ def test_invalid_order_fails_at_once_with_the_original_explanation(small):
 # ------------------------------------------------------------------------- scaling of space
 def test_unit_of_the_target_does_not_affect_quality(linear):
     X, y = linear.X["source_2"].to_numpy(), linear.y.to_numpy()
-    model = SVMRegressor(kernel="rbf", tol=1e-6, preprocessing=AutoScaler())
+    model = svr_model(kernel="rbf", tol=1e-6, preprocessing=AutoScaler())
     reference = tuner(model, search=RandomSearch(15), space={**RBF, "tol": 1e-6}).fit(X, y)
     for unit in (0.001, 1000):
         other_model = clone(model).set_params(tol=1e-6 * unit)
@@ -138,7 +122,7 @@ def test_unit_of_the_target_does_not_affect_quality(linear):
 
 def test_scale_of_x_does_not_affect_quality(linear):
     X, y = linear.X["source_2"].to_numpy(), linear.y.to_numpy()
-    model = SVMRegressor(preprocessing=MeanCenter())
+    model = svr_model(preprocessing=MeanCenter())
     settings = {"search": RandomSearch(15), "space": RBF}
     scores = [tuner(model, **settings).fit(factor * X, y).best_score_ for factor in (1, 0.001, 50)]
     np.testing.assert_allclose(scores, scores[0], rtol=1e-3)
@@ -148,32 +132,32 @@ def test_scale_of_x_does_not_affect_quality(linear):
 
 def test_scale_factors_are_stored(small):
     X, y = small
-    scaled = tuner(SVMRegressor(preprocessing=AutoScaler()), search=RandomSearch(2)).fit(X, y)
+    scaled = tuner(svr_model(preprocessing=AutoScaler()), search=RandomSearch(2)).fit(X, y)
     assert scaled.space_scale_["y_std"] == pytest.approx(y.std(ddof=1))
     assert scaled.space_scale_["x_gamma"] == pytest.approx(1 / (6 * 39 / 40))
-    space = {**SVMRegressor.default_space(), "C": 1.0, "epsilon": 0.1}
-    partial = tuner(SVMRegressor(), search=RandomSearch(2), space=space)
+    space = {**svr_model.default_space(), "C": 1.0, "epsilon": 0.1}
+    partial = tuner(svr_model(), search=RandomSearch(2), space=space)
     assert set(partial.fit(X, y).space_scale_) == {"x_gamma"}
-    typed = tuner(SVMRegressor(), search=RandomSearch(2), space={"C": (1, 10), "epsilon": 0.1})
+    typed = tuner(svr_model(), search=RandomSearch(2), space={"C": (1, 10), "epsilon": 0.1})
     assert typed.fit(X, y).space_scale_ == {}
-    fixed = tuner(SVMRegressor(), search=RandomSearch(2), scale_space_to_data=False)
+    fixed = tuner(svr_model(), search=RandomSearch(2), scale_space_to_data=False)
     assert fixed.fit(X, y).space_scale_ == {}
-    assert tuner(PLSRegressor()).fit(X, y).space_scale_ == {}
+    assert tuner(pls_model()).fit(X, y).space_scale_ == {}
 
 
 # ----------------------------------------------------------------- hyperparameters outside the defaults
 ANY = {
-    "forest": (RFRegressor(n_estimators=4), {
+    "forest": (rf_model(n_estimators=4), {
         "criterion": ["squared_error", "absolute_error"], "min_weight_fraction_leaf": (0, 0.2),
         "max_leaf_nodes": [None, 5], "min_impurity_decrease": (0, 0.5), "max_samples": (0.5, 0.9),
         "ccp_alpha": (0, 0.5), "min_samples_split": (0.1, 0.4), "bootstrap": [True],
         "monotonic_cst": [None, [1, -1, 0, 0, 0, 0]], "n_jobs": 2,
     }),
-    "svm": (SVMRegressor(), {
+    "svm": (svr_model(), {
         "C": 5, "epsilon": 0.2, "tol": (1e-4, 1e-2, "log"), "shrinking": [True, False], "max_iter": [500, -1],
         "coef0": (0, 1), "degree": (1, 2), "kernel": "poly", "cache_size": 50,
     }),
-    "linear": (MLRRegressor(), {
+    "linear": (mlr_model(), {
         "positive": [True, False], "fit_intercept": [True, False], "tol": (1e-8, 0.5, "log"),
     }),
 }  # fmt: skip
@@ -212,7 +196,7 @@ def test_any_hyperparameter_is_optimized(case, search, small):
 def test_threads_of_the_forest_do_not_change_the_result(small):
     X, y = small
     fitted = [
-        tuner(RFRegressor(n_estimators=8, n_jobs=inner), search=RandomSearch(3), n_jobs=outer).fit(X, y)
+        tuner(rf_model(n_estimators=8, n_jobs=inner), search=RandomSearch(3), n_jobs=outer).fit(X, y)
         for inner, outer in ((None, 1), (1, 1), (2, 1), (2, 2), (None, 2))
     ]
     for other in fitted[1:]:
@@ -224,7 +208,7 @@ def test_threads_of_the_forest_do_not_change_the_result(small):
 def test_incompatible_combinations_are_discarded_with_the_reason_of_scikit_learn(small):
     space = {"bootstrap": [True, False], "max_samples": [0.5, 0.9]}
     with pytest.warns(UserWarning, match="2 of 4 candidates failed.*cannot be set if `bootstrap=False`"):
-        fitted = tuner(RFRegressor(n_estimators=4), search=GridSearch(), space=space).fit(*small)
+        fitted = tuner(rf_model(n_estimators=4), search=GridSearch(), space=space).fit(*small)
     assert fitted.best_params_["bootstrap"] is True
 
 
@@ -233,14 +217,14 @@ def test_incompatible_combinations_are_discarded_with_the_reason_of_scikit_learn
 def test_pls_replaces_other_strategies_with_one_warning(search, small):
     with warnings.catch_warnings(record=True) as recorded:
         warnings.simplefilter("always")
-        fitted = tuner(PLSRegressor(), search=search).fit(*small)
+        fitted = tuner(pls_model(), search=search).fit(*small)
     assert len(recorded) == 1
     message = str(recorded[0].message)
     assert type(search).__name__ in message and "n_components" in message
     assert recorded[0].filename == __file__
     assert ("n_iter was ignored" in message) == isinstance(search, RandomSearch)
     assert "options" not in message
-    exhaustive = tuner(PLSRegressor(), search=GridSearch()).fit(*small)
+    exhaustive = tuner(pls_model(), search=GridSearch()).fit(*small)
     pd.testing.assert_frame_equal(fitted.search_history_, exhaustive.search_history_)
     assert fitted.best_params_ == exhaustive.best_params_
     assert isinstance(fitted.search_used_, GridSearch)
@@ -251,45 +235,45 @@ def test_pls_replaces_other_strategies_with_one_warning(search, small):
 def test_only_modified_options_are_listed(small):
     search = GeneticSearch(callbacks=[], ga_options={"local_search": True})
     with pytest.warns(UserWarning, match="The options callbacks and ga_options were ignored"):
-        tuner(PLSRegressor(), search=search).fit(*small)
+        tuner(pls_model(), search=search).fit(*small)
 
 
 @pytest.mark.parametrize("search", [None, GridSearch()])
 def test_pls_is_silent_with_the_recommended_strategy(search, small):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        tuner(PLSRegressor(), search=search).fit(*small)
+        tuner(pls_model(), search=search).fit(*small)
 
 
 def test_number_of_components_is_limited_by_the_data(small):
     X, y = small
-    assert tuner(PLSRegressor()).fit(X, y).search_history_["n_components"].max() == 6
-    few = tuner(PLSRegressor(), cv=4).fit(np.hstack([X] * 5)[:8] + np.eye(8, 30), y[:8])
+    assert tuner(pls_model()).fit(X, y).search_history_["n_components"].max() == 6
+    few = tuner(pls_model(), cv=4).fit(np.hstack([X] * 5)[:8] + np.eye(8, 30), y[:8])
     assert few.search_history_["n_components"].max() == 5  # Folds with 6 training samples.
     with pytest.warns(UserWarning, match="limited to 6"):
-        tuner(PLSRegressor(), space={"n_components": (1, 20)}).fit(X, y)
+        tuner(pls_model(), space={"n_components": (1, 20)}).fit(X, y)
     with pytest.raises(ValueError, match="maximum is 6"):
-        tuner(PLSRegressor(), space={"n_components": [10, 12]}).fit(X, y)
+        tuner(pls_model(), space={"n_components": [10, 12]}).fit(X, y)
 
 
 # ------------------------------------------------------------------------------- interface
 def test_defaults(small):
-    fitted = tuner(SVMRegressor()).fit(*small)
+    fitted = tuner(svr_model()).fit(*small)
     assert len(fitted.search_history_) == 60
     assert fitted.criterion == "rmsecv"
     assert len(fitted.folds_) == 5
-    assert Tuner(SVMRegressor()).verbose == 1
+    assert Tuner(svr_model()).verbose == 1
 
 
 @pytest.mark.slow
 def test_default_search_of_the_forest(small):
-    fitted = tuner(RFRegressor(), n_jobs=4).fit(*small)
+    fitted = tuner(rf_model(), n_jobs=4).fit(*small)
     assert len(fitted.search_history_) == 30
     assert fitted.best_model_.n_estimators == 100
 
 
 def test_original_model_is_not_modified(small):
-    model = SVMRegressor(preprocessing=AutoScaler())
+    model = svr_model(preprocessing=AutoScaler())
     before = repr(model)
     tuner(model, search=RandomSearch(2)).fit(*small)
     assert repr(model) == before
@@ -299,8 +283,8 @@ def test_original_model_is_not_modified(small):
 
 def test_final_model_uses_all_samples(small):
     X, y = small
-    fitted = tuner(SVMRegressor(), search=RandomSearch(4)).fit(X, y)
-    direct = SVMRegressor(**fitted.best_params_).fit(X, y)
+    fitted = tuner(svr_model(), search=RandomSearch(4)).fit(X, y)
+    direct = svr_model(**fitted.best_params_, max_iter=100_000).fit(X, y)
     np.testing.assert_array_equal(fitted.predict(X), direct.predict(X))
     assert fitted.evaluate(X, y) == direct.evaluate(X, y)
 
@@ -308,7 +292,7 @@ def test_final_model_uses_all_samples(small):
 @pytest.mark.parametrize("search", SEARCHES, ids=["random", "grid", "genetic"])
 def test_only_the_content_of_the_space_is_optimized(search, small):
     """``C`` is searched, ``epsilon`` is fixed by the space and the rest is that of the model."""
-    model = SVMRegressor(kernel="poly", degree=2, epsilon=9)
+    model = svr_model(kernel="poly", degree=2, epsilon=9)
     fitted = tuner(model, search=search, space={"C": (1, 20), "epsilon": 0.5}).fit(*small)
     assert list(fitted.best_params_) == ["C"]
     history = fitted.search_history_
@@ -326,7 +310,7 @@ def test_only_the_content_of_the_space_is_optimized(search, small):
 
 
 @pytest.mark.parametrize("search", SEARCHES, ids=["random", "grid", "genetic"])
-@pytest.mark.parametrize("model", [SVMRegressor(), RFRegressor(n_estimators=3)], ids=["svm", "forest"])
+@pytest.mark.parametrize("model", [svr_model(), rf_model(n_estimators=3)], ids=["svm", "forest"])
 def test_default_space_written_explicitly_gives_the_same_result(model, search, small):
     X, y = small
     one, other = (
@@ -340,16 +324,16 @@ def test_default_space_written_explicitly_gives_the_same_result(model, search, s
 
 def test_best_params_contain_only_what_has_an_effect(small):
     space = {"kernel": ["linear", "rbf"], "C": [5, 10], "gamma": [1e-9, 2e-9], "epsilon": 0.5}
-    fitted = tuner(SVMRegressor(), space=space).fit(*small)  # Such values of gamma are useless.
+    fitted = tuner(svr_model(), space=space).fit(*small)  # Such values of gamma are useless.
     assert fitted.best_model_.kernel == "linear"
     assert list(fitted.best_params_) == ["kernel", "C"]
 
 
 def test_values_in_the_unit_of_the_target_that_nobody_chose_generate_one_warning(small):
     with pytest.warns(UserWarning, match="C=1, epsilon=0.1, the default.*unit of y") as recorded:
-        tuner(SVMRegressor(), search=RandomSearch(2), space={"gamma": (0.1, 1)}).fit(*small)
+        tuner(svr_model(), search=RandomSearch(2), space={"gamma": (0.1, 1)}).fit(*small)
     assert len(recorded) == 1 and recorded[0].filename == __file__
-    svm, options = SVMRegressor(preprocessing=AutoScaler()), {"search": RandomSearch(2)}
+    svm, options = svr_model(preprocessing=AutoScaler()), {"search": RandomSearch(2)}
     chosen = clone(svm).set_params(C=5, epsilon=1)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -357,13 +341,13 @@ def test_values_in_the_unit_of_the_target_that_nobody_chose_generate_one_warning
         tuner(svm, **options).fit(*small)
         tuner(svm, space=RBF, **options).fit(*small)
         tuner(chosen, space={"gamma": (0.1, 1)}, **options).fit(*small)
-        tuner(RFRegressor(2), space={"max_depth": [1, 2]}, **options).fit(*small)
+        tuner(rf_model(2), space={"max_depth": [1, 2]}, **options).fit(*small)
 
 
 @pytest.mark.parametrize("space", [{}, {"C": 10}, {"kernel": "linear", "gamma": (1, 2)}], ids=str)
 def test_nothing_to_be_optimized(space, small, fits, readable):
     with pytest.raises(ValueError, match="nothing to be optimized.*without a tuner") as caught:
-        tuner(SVMRegressor(), space=space).fit(*small)
+        tuner(svr_model(), space=space).fit(*small)
     assert not fits
     readable(caught.value)
 
@@ -371,7 +355,7 @@ def test_nothing_to_be_optimized(space, small, fits, readable):
 def test_small_space_is_evaluated_once(small, caplog):
     space = {"C": [1, 5, 10], "epsilon": [0.1, 1]}
     with pytest.warns(UserWarning, match=r"RandomSearch\(n_iter=50\).*only 6 candidates") as recorded:
-        fitted = tuner(SVMRegressor(), search=RandomSearch(50), space=space, verbose=1).fit(*small)
+        fitted = tuner(svr_model(), search=RandomSearch(50), space=space, verbose=1).fit(*small)
     assert len(recorded) == 1
     assert len(fitted.search_history_) == 6 == len(fitted.search_history_.drop_duplicates(["C", "epsilon"]))
     assert "6 candidates x 5 folds = 30 fits" in caplog.text
@@ -380,18 +364,18 @@ def test_small_space_is_evaluated_once(small, caplog):
 
 def test_seed_is_drawn_once_and_recorded(small):
     X, y = small
-    model = RFRegressor(n_estimators=5)
+    model = rf_model(n_estimators=5)
     settings = {"search": RandomSearch(2), "verbose": 0}
     first = Tuner(model, **settings).fit(X, y)
     again = Tuner(model, random_state=first.random_state_, **settings).fit(X, y)
     np.testing.assert_array_equal(first.predict(X), again.predict(X))
     assert first.best_score_ == again.best_score_
     assert first.best_score_ == pytest.approx(first.search_history_["rmsecv"].min())
-    kept = Tuner(RFRegressor(n_estimators=5, random_state=9), random_state=1, **settings)
+    kept = Tuner(rf_model(n_estimators=5, random_state=9), random_state=1, **settings)
     assert kept.fit(X, y).best_model_.random_state == 9
 
 
-@pytest.mark.parametrize(("model", "search"), [(PLSRegressor(), None), (SVMRegressor(), RandomSearch(2))])
+@pytest.mark.parametrize(("model", "search"), [(pls_model(), None), (svr_model(), RandomSearch(2))])
 def test_each_execution_without_a_seed_draws_another_one(model, search, small):
     """Equal seeds would suggest that the result does not depend on the folds."""
 
@@ -410,7 +394,7 @@ def test_each_execution_without_a_seed_draws_another_one(model, search, small):
     "cv", [3, KFold(4), LeaveOneOut(), PredefinedSplit(np.arange(40) % 3)], ids=str
 )
 def test_accepted_folds(cv, small):
-    fitted = tuner(PLSRegressor(), cv=cv).fit(*small)
+    fitted = tuner(pls_model(), cv=cv).fit(*small)
     assert np.isfinite(fitted.cv_predictions_).all()
 
 
@@ -436,7 +420,7 @@ REFUSED_FOLDS = {
 def test_refused_folds(case, small, fits):
     cv, expected = REFUSED_FOLDS[case]
     with pytest.raises((ValueError, TypeError), match=expected) as caught:
-        tuner(PLSRegressor(), cv=cv).fit(*small)
+        tuner(pls_model(), cv=cv).fit(*small)
     assert not fits and "array(" not in str(caught.value)
 
 
@@ -446,41 +430,39 @@ def test_external_transformers_are_accepted(linear):
     smoothing = FunctionTransformer(
         savgol_filter, kw_args={"window_length": 7, "polyorder": 2, "deriv": 1}
     )
-    fitted = tuner(PLSRegressor(preprocessing=[smoothing, AutoScaler()]))
+    fitted = tuner(pls_model(preprocessing=[smoothing, AutoScaler()]))
     fitted.fit(linear.X["source_1"], linear.y)
     assert np.isfinite(fitted.predict(linear.X["source_1"])).all()
 
 
 def test_data_frames(linear):
     X, y = linear.X["source_2"], linear.y
-    fitted = tuner(PLSRegressor()).fit(X, y)
+    fitted = tuner(pls_model()).fit(X, y)
     assert list(fitted.feature_names_in_) == list(X.columns)
     with pytest.raises(ValueError, match="(?i)feature names"):
         fitted.predict(X[X.columns[::-1]])
     with pytest.raises(ValueError, match="index"):
-        tuner(PLSRegressor()).fit(X, y.iloc[::-1])
+        tuner(pls_model()).fit(X, y.iloc[::-1])
 
 
 def test_scikit_learn_sees_the_type_of_the_model():
-    assert is_regressor(Tuner(SVMRegressor()))
-    assert hasattr(Tuner(PLSRegressor()), "transform")
-    assert not hasattr(Tuner(SVMRegressor()), "transform")
+    assert is_regressor(Tuner(svr_model()))
+    assert hasattr(Tuner(pls_model()), "transform")
+    assert not hasattr(Tuner(svr_model()), "transform")
 
 
 def test_mistakes_are_explained(small):
     with pytest.raises(NotFittedError):
-        tuner(PLSRegressor()).predict(small[0])
+        tuner(pls_model()).predict(small[0])
     with pytest.raises(TypeError, match="instance"):
-        tuner(PLSRegressor).fit(*small)
+        tuner(SVR).fit(*small)
     with pytest.raises(NotImplementedError, match="regression"):
         tuner(SVC()).fit(*small)
-    with pytest.raises(TypeError, match="no search space"):
-        tuner(SVR()).fit(*small)
     with pytest.raises(TypeError, match="search must be"):
-        tuner(SVMRegressor(), search="random").fit(*small)
+        tuner(svr_model(), search="random").fit(*small)
     with pytest.raises(TypeError, match="search must be"):
-        tuner(SVMRegressor(), search=RandomSearch).fit(*small)
+        tuner(svr_model(), search=RandomSearch).fit(*small)
     with pytest.raises(ValueError, match="rmsecv, maecv"):
-        tuner(SVMRegressor(), criterion="r2").fit(*small)
+        tuner(svr_model(), criterion="r2").fit(*small)
     with pytest.raises(ValueError, match="random_state"):
-        tuner(SVMRegressor(), random_state="seed").fit(*small)
+        tuner(svr_model(), random_state="seed").fit(*small)

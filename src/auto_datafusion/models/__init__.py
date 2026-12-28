@@ -1,32 +1,34 @@
-"""Regression models of the package.
+"""The model of every pipeline.
 
 Purpose
 -------
-This subpackage gathers the models that can be used directly, with the hyperparameters chosen
-by the user, or handed to the :class:`~auto_datafusion.tuning.Tuner`.
+:class:`~auto_datafusion.models.base.Regressor` joins preprocessing steps and **any regressor** that
+follows the conventions of scikit-learn. No regressor needs a class of its own in this package.
 
-==================  =============================================  =========================
-Model               Method                                         Searched by default
-==================  =============================================  =========================
-``PLSRegressor``    partial least squares                          number of latent variables
-``SVMRegressor``    support vector machine (epsilon-SVR)           kernel, C, epsilon, gamma
-``RFRegressor``     random forest                                  max_features, max_depth,
-                                                                   min_samples_leaf
-``MLRRegressor``    multiple linear regression                     nothing, it cannot be tuned
-==================  =============================================  =========================
+Four of them have a **profile**, with what is known about them: default search space, hyperparameters
+that are always shown and limits imposed by the data. They are the standardized models of the package
+and the ones tested most extensively.
+
+==========================  ===================================  =================================
+Model of scikit-learn       Method                               Searched by default
+==========================  ===================================  =================================
+``PLSRegression``           partial least squares                number of latent variables
+``SVR``                     support vector machine               kernel, C, epsilon, gamma
+``RandomForestRegressor``   random forest                        max_features, max_depth,
+                                                                 min_samples_leaf
+``LinearRegression``        multiple linear regression           nothing, unless requested
+==========================  ===================================  =================================
+
+Any other regressor is used in the same way, except that the search space must be given.
 
 Position in the architecture
 ----------------------------
-All models inherit from :class:`~auto_datafusion.models.base.BaseModel`, which implements
-validation, preprocessing, prediction and evaluation. A model only declares its estimator and
-its search space. See :mod:`auto_datafusion.models.base` for the steps required to add
-another model.
+:mod:`auto_datafusion.models.base` contains the class and :mod:`auto_datafusion.models.profiles` the
+profiles. The tuner, the reports and the fusions convert a model given without preprocessing to a
+:class:`~auto_datafusion.models.base.Regressor`, and handle only this class.
 """
 
-from .base import BaseModel
-from .mlr import MLRRegressor
-from .pls import PLSRegressor
-from .rf import RFRegressor
-from .svm import SVMRegressor
+from .base import Regressor
+from .profiles import PROFILES, Profile
 
-__all__ = ["BaseModel", "PLSRegressor", "SVMRegressor", "RFRegressor", "MLRRegressor"]
+__all__ = ["Regressor", "Profile", "PROFILES"]

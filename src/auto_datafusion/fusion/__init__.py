@@ -5,13 +5,13 @@ Purpose
 Several techniques often describe the same samples. The classes of this subpackage join their data
 in different ways, evaluate all combinations of sources and compare them with each source alone.
 
-==========================  =============================  ===========================
+==========================  =============================  ==============================
 Class                       What each source delivers      Default final model
-==========================  =============================  ===========================
-:class:`LowLevelFusion`     its variables                  ``PLSRegressor()``
-:class:`MidLevelFusion`     the scores of a PLS model      ``MLRRegressor()``
-:class:`HighLevelFusion`    the predictions of a model     ``MLRRegressor()``
-==========================  =============================  ===========================
+==========================  =============================  ==============================
+:class:`LowLevelFusion`     its variables                  ``PLSRegression(scale=False)``
+:class:`MidLevelFusion`     the scores of a PLS model      ``LinearRegression()``
+:class:`HighLevelFusion`    the predictions of a model     ``LinearRegression()``
+==========================  =============================  ==============================
 
 All of them receive a dictionary with one matrix per source and return a :class:`FusionResult`.
 :func:`compare_levels` compares several fusions, and

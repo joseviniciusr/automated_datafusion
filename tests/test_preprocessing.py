@@ -6,22 +6,11 @@ import numpy as np
 import pandas as pd
 import pytest
 from scipy.signal import savgol_filter
-from sklearn.preprocessing import FunctionTransformer, StandardScaler
-from sklearn.preprocessing import MinMaxScaler as SklearnMinMaxScaler
+from sklearn.preprocessing import FunctionTransformer, MinMaxScaler as SklearnMinMaxScaler, StandardScaler
 
 from auto_datafusion.preprocessing import (
-    MSC,
-    SNV,
-    AutoScaler,
-    FrobeniusScaler,
-    MeanCenter,
-    MinMaxScaler,
-    ParetoScaler,
-    PoissonScaler,
-    PreprocessingChain,
-    as_steps,
-    describe_step,
-    describe_value,
+    MSC, SNV, AutoScaler, FrobeniusScaler, MeanCenter, MinMaxScaler, ParetoScaler, PoissonScaler,
+    PreprocessingChain, as_steps, describe_step, describe_value,
 )
 
 ALL = [

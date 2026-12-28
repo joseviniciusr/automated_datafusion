@@ -32,7 +32,8 @@ Option                   Effect
 
 Scaling columns before fusion is undone by the default ``AutoScaler()``, which gives every column
 the same variance. A warning is issued in this case, e.g. with ``PoissonScaler`` in
-``preprocessing``.
+``preprocessing``. ``PLSRegression()``, unlike the default ``PLSRegression(scale=False)``, also autoscales
+the columns by itself.
 
 Examples
 --------
@@ -46,35 +47,36 @@ True
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar
 
+import numpy as np
 from sklearn.base import clone
+from sklearn.cross_decomposition import PLSRegression
 
-from .._validation import located
-from ..models import PLSRegressor
-from ..models.base import BaseModel
-from ..preprocessing import (
-    AutoScaler,
-    FrobeniusScaler,
-    MeanCenter,
-    MinMaxScaler,
-    ParetoScaler,
-    PoissonScaler,
-    PreprocessingChain,
+from .._steps import (
+    autoscales,
+    describe_path,
+    explain_undone_scaling,
+    find_notes,
+    in_parentheses,
+    quiet_calculation,
+    scaling_undone_afterwards,
+    treats_each_column,
 )
+from .._validation import located
+from ..models.base import Regressor
+from ..preprocessing import AutoScaler, PreprocessingChain
 from ..results import Training, rehearse
 from ..tuning import Tuner
-from ._checks import Problems
+from ._checks import Problems, is_valid_model
 from ._optimization import FixedFolds
 from ._run import Run
+from ._stages import apply_per_source
 from .base import BaseFusion
 from .model import FusedModel
 
 __all__ = ["LowLevelFusion"]
-
-# Steps that multiply or shift whole columns, whose scale is replaced by a later autoscaling.
-_COLUMN_STEPS = (MeanCenter, AutoScaler, ParetoScaler, PoissonScaler, MinMaxScaler, FrobeniusScaler)
 
 
 class LowLevelFusion(BaseFusion):
@@ -82,30 +84,29 @@ class LowLevelFusion(BaseFusion):
 
     Parameters
     ----------
-    model : PLSRegressor, SVMRegressor, RFRegressor or MLRRegressor, default=PLSRegressor()
+    model : regressor, default=PLSRegression(scale=False)
         **Final model**: the one fitted to the fused matrix, in every combination. One model only; a
-        list is refused. ``MLRRegressor`` is possible only with fewer
-        variables than samples.
-        Values that are not optimized, such as ``RFRegressor(n_estimators=300)``, are respected.
-        Those that the tuner optimizes, such as ``C``, are ignored with a warning; ``space`` states
-        what is optimized. It cannot have ``preprocessing`` of its own, since that is the role of
-        ``fused_preprocessing``. ``None`` is an error.
+        list is refused. ``LinearRegression`` is possible only with fewer variables than samples.
+        Values that are not optimized, such as ``RandomForestRegressor(n_estimators=300)``, are
+        respected. Those that the tuner optimizes, such as ``C``, are ignored with a warning; ``space``
+        states what is optimized. It cannot have ``preprocessing`` of its own, since that is the role
+        of ``fused_preprocessing``. ``None`` is an error.
     preprocessing : None, transformer, list of transformers or dict, default=None
         Steps applied to **each source**, before anything else. **The order of the list is the order
         of execution.** The same steps are used for all sources, unless a dictionary is given, e.g.
         ``{"xrf": PoissonScaler(), "nir": [SNV(), MeanCenter()]}``; sources absent from it receive
-        no steps. ``None`` or ``False``: no steps. Scaling steps are
-        undone by the default ``fused_preprocessing``, with a warning.
+        no steps. ``None`` or ``False``: no steps. Scaling steps are undone by the default
+        ``fused_preprocessing``, with a warning.
     fused_preprocessing : transformer, list of transformers or None, default=AutoScaler()
-        Steps applied to the **fused matrix**, before the final model. Omitted:
-        ``AutoScaler()``, which gives every column mean 0 and deviation 1. ``FrobeniusScaler()``
-        gives every **source** a total variance of 1 instead.
-        ``None`` or ``False`` turns it off: the matrix is used as it is, for new data as well.
+        Steps applied to the **fused matrix**, before the final model. Omitted: ``AutoScaler()``,
+        which gives every column mean 0 and deviation 1. ``FrobeniusScaler()`` gives every **source**
+        a total variance of 1 instead. ``None`` or ``False`` turns it off: the matrix is used as it
+        is, for new data as well.
     tuner : Tuner or None, default=Tuner()
         **How** to optimize: a :class:`~auto_datafusion.tuning.Tuner` **without a model**, whose
         settings apply to all models of the fusion. Each model has its own independent
         optimization, with its own result. See the table below. ``None`` or ``False`` turns the
-        optimization off: every model uses the values of its constructor, e.g. ``PLSRegressor(4)``.
+        optimization off: every model uses the values of its constructor, e.g. ``PLSRegression(4)``.
         The options ``cv``, ``random_state``, ``n_jobs`` and ``verbose`` belong to this class and are
         refused in the tuner.
     combinations : "all" or list of tuple, default="all"
@@ -129,34 +130,39 @@ class LowLevelFusion(BaseFusion):
 
     Notes
     -----
+    **Which models are accepted.** Any regressor with the methods ``fit``, ``predict``, ``get_params``
+    and ``set_params``. PLS, SVM and RF have default intervals of optimization and are the most tested
+    ones. Others, such as ``Ridge``, are optimized when ``space`` has an entry for them.
+
     **What the tuner does with each model.** The models state *what* is used and the tuner states
     *how* it is optimized:
 
-    ==================================  ======================  ==========================  ===========
-    ``tuner``                           SVM and RF              PLS                         MLR
-    ==================================  ======================  ==========================  ===========
-    ``Tuner()`` (default)               random search           all numbers from 1 to 10    nothing
-    ``Tuner(search=GeneticSearch())``   genetic algorithm       all numbers from 1 to 10    nothing
-    ``Tuner(search=GridSearch())``      default grid            all numbers from 1 to 10    nothing
-    ``None`` or ``False``               constructor values      constructor value           nothing
-    ==================================  ======================  ==========================  ===========
+    ==================================  =================  ========================  =====================
+    ``tuner``                           SVM and RF         PLS                       MLR and others
+    ==================================  =================  ========================  =====================
+    ``Tuner()`` (default)               random search      all numbers from 1 to 10  only if in ``space``
+    ``Tuner(search=GeneticSearch())``   genetic algorithm  all numbers from 1 to 10  only if in ``space``
+    ``Tuner(search=GridSearch())``      default grid       all numbers from 1 to 10  only if in ``space``
+    ``None`` or ``False``               constructor        constructor               constructor
+    ==================================  =================  ========================  =====================
 
-    The search space is separated by model, and applies wherever that model appears::
+    The search space is separated by model, whose name is that of its class, and applies wherever that
+    model appears::
 
         Tuner(space={
-            "SVMRegressor": {"C": (0.1, 100, "log"), "epsilon": (0.01, 1, "log")},
-            "PLSRegressor": {"n_components": (1, 20)},
+            "SVR": {"C": (0.1, 100, "log"), "epsilon": (0.01, 1, "log")},
+            "PLSRegression": {"n_components": (1, 20)},
         })
 
     **What the space decides.** A model that is absent from ``space`` uses its default intervals. For a
     model that is present, **only** what is written is optimized or fixed, and everything else keeps the
-    value of the constructor: with ``{"SVMRegressor": {}}``, the SVM is not optimized. To change one item
+    value of the constructor: with ``{"SVR": {}}``, the SVM is not optimized. To change one item
     and keep the others, start from the default space:
-    ``{**SVMRegressor.default_space(), "kernel": "rbf"}``.
+    ``{**Regressor(SVR()).default_space(), "kernel": "rbf"}``.
     ``Tuner(space={})``, without any entry, is an error, because it does not state what to optimize.
 
     **Number of optimizations** with 4 sources and 11 combinations: 4 for the sources, which serve
-    only as a reference, and 11 for the combinations. With ``MLRRegressor``, none.
+    only as a reference, and 11 for the combinations. With ``LinearRegression``, none.
 
     **Single sources** go through the same steps as the combinations, ``fused_preprocessing``
     included. Otherwise, a fusion might seem advantageous only because of the scaling.
@@ -193,10 +199,12 @@ class LowLevelFusion(BaseFusion):
     """
 
     level: ClassVar[str] = "low"
+    _source_moment: ClassVar[str] = "before the variables are joined"
+    _fused_moment: ClassVar[str] = "or each source on its own, before the final model"
 
     def __init__(
         self,
-        model: Any = PLSRegressor(),
+        model: Any = PLSRegression(scale=False),
         preprocessing: Any = None,
         fused_preprocessing: Any = AutoScaler(),
         tuner: Any = Tuner(),
@@ -220,16 +228,16 @@ class LowLevelFusion(BaseFusion):
 
     def _source_candidates(
         self, names: Sequence[str], steps: dict[str, list[Any]], fused: list[Any], problems: Problems
-    ) -> dict[str, list[BaseModel]]:
+    ) -> dict[str, list[Regressor]]:
         """Use the final model for the sources as well, with the same steps of the combinations."""
-        if not isinstance(self.model, BaseModel):
+        if not is_valid_model(self.model):
             return {}
         return {
             name: [clone(self.model).set_params(preprocessing=[*steps[name], *fused] or None)]
             for name in names
         }
 
-    def _model_groups(self, candidates: dict[str, list[BaseModel]]) -> dict[str, list[BaseModel]]:
+    def _model_groups(self, candidates: dict[str, list[Regressor]]) -> dict[str, list[Regressor]]:
         """Return the only model of this level."""
         return {"model": [self.model]}
 
@@ -264,28 +272,92 @@ class LowLevelFusion(BaseFusion):
         """Return the number of columns of the joined table."""
         return sum(run.layout.widths[name] for name in combination)
 
-    def _notices(self, run: Run) -> list[str]:
-        """Warn about scaling steps of the sources that the autoscaling of the matrix undoes."""
-        position = next(
-            (k for k, step in enumerate(run.fused_steps) if type(step) is AutoScaler), None
-        )
-        if position is None or not _only_columns(run.fused_steps[:position]):
-            return []
-        undone: dict[str, list[str]] = {}
-        for name, steps in run.source_steps.items():
-            for step in reversed(steps):
-                if not isinstance(step, _COLUMN_STEPS):
-                    break  # The scale influenced the result of this step and is not entirely lost.
-                if not isinstance(step, (MeanCenter, AutoScaler)):
-                    undone.setdefault(type(step).__name__, []).append(name)
+    # ------------------------------------------------------------------------- preprocessing steps
+    def _source_paths(
+        self, run: Run, models: Mapping[str, Sequence[Regressor]]
+    ) -> list[tuple[str, str]]:
+        """Describe the steps of each source, which are followed by no model at this level."""
         return [
-            f"The scaling of {scaler} ({', '.join(dict.fromkeys(names))}) has no effect: the AutoScaler "
-            "of fused_preprocessing gives all columns the same variance afterwards. To preserve it, "
-            "use fused_preprocessing=FrobeniusScaler() or fused_preprocessing=None."
-            for scaler, names in undone.items()
+            (name, describe_path(steps, origins=["preprocessing"] * len(steps)))
+            for name, steps in run.source_steps.items()
         ]
 
+    def _explain_steps(
+        self, run: Run, models: Mapping[str, Sequence[Regressor]], final: Regressor
+    ) -> tuple[list[str], dict[tuple[str, int], set[int]]]:
+        """Warn about the scaling steps that a subsequent autoscaling of the columns undoes.
 
-def _only_columns(steps: Sequence[Any]) -> bool:
-    """Tell whether all steps treat each column separately."""
-    return all(isinstance(step, _COLUMN_STEPS) for step in steps)
+        It may be the ``AutoScaler`` of the fused matrix, which exists even if the user did not write it,
+        or the final model itself.
+        """
+        fused = run.fused_steps
+        position = next((k for k, step in enumerate(fused) if type(step) is AutoScaler), None)
+        by_the_matrix = position is not None and treats_each_column(fused[:position])
+        by_the_model = position is None and autoscales(final) and treats_each_column(fused)
+        entries = [("fused matrix", final)]
+        explained: dict[tuple[str, int], set[int]] = {}
+        undone: dict[str, list[str]] = {}
+        for name, steps in run.source_steps.items():
+            positions = scaling_undone_afterwards(steps) if by_the_matrix or by_the_model else []
+            explained[name, 0] = set(positions)
+            if by_the_model:
+                entries.append((name, clone(final).set_params(preprocessing=steps or None)))
+            for place in positions if by_the_matrix else ():
+                undone.setdefault(type(steps[place]).__name__, []).append(name)
+        if autoscales(final):
+            explained["fused matrix", 0] = set(scaling_undone_afterwards(fused))
+        found = [
+            f"The scaling of {scaler}{in_parentheses(names)} has no effect: the AutoScaler of "
+            "fused_preprocessing gives all columns the same variance afterwards. To preserve it, use "
+            "fused_preprocessing=FrobeniusScaler() or fused_preprocessing=None."
+            for scaler, names in undone.items()
+        ]
+        return found + explain_undone_scaling(entries), explained
+
+    def _step_notes(
+        self,
+        run: Run,
+        models: Mapping[str, Sequence[Regressor]],
+        final: Regressor,
+        explained: Mapping[tuple[str, int], set[int]],
+    ) -> list[tuple[str, str]]:
+        """Describe the steps that have no effect, are undone or repeated.
+
+        The steps of one source are judged by the matrix with **all** sources, after the fused steps. In
+        the matrix of a single source, an SNV of the fused matrix would make its own SNV seem useless.
+        """
+        names, target = list(run.source_steps), run.target
+        with quiet_calculation():
+            blocks = {
+                name: np.asarray(
+                    PreprocessingChain(steps).fit_transform(
+                        run.layout.as_given(name, run.blocks[name]), target
+                    )
+                )
+                for name, steps in run.source_steps.items()
+            }
+
+        def finish(name: str, matrix: np.ndarray) -> np.ndarray:
+            """Join the matrix of one source to the others and apply the fused steps."""
+            parts = [matrix if other == name else blocks[other] for other in names]
+            steps = apply_per_source(run.fused_steps, names, [part.shape[1] for part in parts])
+            return PreprocessingChain(steps).fit_transform(np.hstack(parts), target)
+
+        found, start = [], 0
+        for name, steps in run.source_steps.items():
+            own = slice(start, start + blocks[name].shape[1])
+            start = own.stop
+            notes = find_notes(
+                steps,
+                run.layout.as_given(name, run.blocks[name]),
+                target,
+                final,
+                finish=lambda matrix, name=name: finish(name, matrix),
+                own=own,
+                explained=explained.get((name, 0), ()),
+            )
+            found += [(name, note) for note in notes]
+        steps = apply_per_source(run.fused_steps, names, [block.shape[1] for block in blocks.values()])
+        joined, done = np.hstack(list(blocks.values())), explained.get(("fused matrix", 0), ())
+        notes = find_notes(steps, joined, target, final, explained=done)
+        return found + [("fused matrix", note) for note in notes]

@@ -12,16 +12,8 @@ import pytest
 from sklearn.exceptions import ConvergenceWarning
 from sklearn_genetic.callbacks.base import BaseCallback
 
-from auto_datafusion import (
-    SNV,
-    AutoScaler,
-    GeneticSearch,
-    GridSearch,
-    PLSRegressor,
-    RandomSearch,
-    SVMRegressor,
-    Tuner,
-)
+from auto_datafusion import SNV, AutoScaler, GeneticSearch, GridSearch, RandomSearch, Tuner
+from factories import pls_model, svr_model
 
 SPACE = {"C": (0.1, 10, "log"), "epsilon": 0.1, "gamma": "scale", "kernel": "rbf"}
 GENETIC = GeneticSearch(population_size=6, generations=3, patience=1, min_delta=10)
@@ -29,7 +21,7 @@ GENETIC = GeneticSearch(population_size=6, generations=3, patience=1, min_delta=
 
 def tune(data, search, verbose):
     """Fit an SVM with a fixed seed."""
-    model = SVMRegressor(preprocessing=[SNV(), AutoScaler()])
+    model = svr_model(preprocessing=[SNV(), AutoScaler()])
     return Tuner(model, search, SPACE, random_state=0, verbose=verbose).fit(*data)
 
 
@@ -60,9 +52,9 @@ def test_content_of_level_one(small, capfd):
         tuner = tune(small, RandomSearch(12), 1)
     lines = capfd.readouterr().out.splitlines()
     assert all(line.startswith("[Tuner] ") for line in lines)
-    assert lines[0] == "[Tuner] SVMRegressor | regression | 40 samples x 6 features"
-    assert lines[1] == "[Tuner] Preprocessing: SNV -> AutoScaler"
-    assert lines[2] == "[Tuner] Optimized: C | fixed: kernel=rbf, epsilon=0.1, gamma=scale"
+    assert lines[0] == "[Tuner] SVR | regression | 40 samples x 6 features"
+    assert lines[1] == "[Tuner] Preprocessing: SNV() -> AutoScaler() -> SVR"
+    assert lines[2] == "[Tuner] Optimized: C | fixed: kernel=rbf, epsilon=0.1, gamma=scale, max_iter=100000"
     assert "12 candidates x 5 folds = 60 fits | criterion: rmsecv" in lines[3]
     assert "10/12" in lines[4] and "12/12" in lines[5]
     assert f"RMSECV {tuner.best_score_:.4g}" in lines[5]
@@ -97,7 +89,7 @@ def test_genetic_messages_exclude_the_text_of_the_library(small, capfd):
 def test_message_of_the_grid_lists_the_values(small, capfd):
     space = {"C": [1, 10], "epsilon": 0.1, "gamma": 0.01, "kernel": ["rbf", "linear"]}
     with bare_logging():
-        Tuner(SVMRegressor(), GridSearch(), space, random_state=0).fit(*small)
+        Tuner(svr_model(), GridSearch(), space, random_state=0).fit(*small)
     text = capfd.readouterr().out
     assert "4 candidates x 5 folds = 20 fits" in text
     assert "kernel: rbf, linear; C: 1, 10" in text
@@ -112,8 +104,7 @@ def test_verbosity_does_not_change_the_result(search, small):
 
 
 def test_messages_follow_the_logging_configuration_of_the_user(small, caplog, capfd):
-    with caplog.at_level(logging.INFO, logger="auto_datafusion"):
-        tune(small, RandomSearch(2), 1)
+    tune(small, RandomSearch(2), 1)
     assert any("Preprocessing: SNV" in record.getMessage() for record in caplog.records)
     # Handlers of the application are installed, so nothing is written twice.
     assert capfd.readouterr().out == ""
@@ -134,9 +125,10 @@ def test_logger_can_be_silenced(small, capfd):
 def test_script_without_configuration_shows_messages(tmp_path):
     code = """
         import numpy as np
-        from auto_datafusion import PLSRegressor, Tuner
+        from sklearn.cross_decomposition import PLSRegression
+        from auto_datafusion import Tuner
         X = np.random.RandomState(0).normal(size=(30, 4))
-        Tuner(PLSRegressor()).fit(X, X[:, 0])
+        Tuner(PLSRegression()).fit(X, X[:, 0])
     """
     done = subprocess.run(
         [sys.executable, "-c", textwrap.dedent(code)], capture_output=True, text=True, cwd=tmp_path
@@ -150,7 +142,7 @@ def test_script_without_configuration_shows_messages(tmp_path):
     "search", [RandomSearch(4), GeneticSearch(4, 1)], ids=["random", "genetic"]
 )
 def test_repeated_warnings_become_one_with_the_count(search, small):
-    model = SVMRegressor(kernel="linear", max_iter=5)
+    model = svr_model(kernel="linear", max_iter=5)
     space = {**SPACE, "kernel": "linear"}
     with warnings.catch_warnings(record=True) as recorded:
         warnings.simplefilter("always")
@@ -162,10 +154,10 @@ def test_repeated_warnings_become_one_with_the_count(search, small):
 
 def test_warnings_of_the_package_ignore_the_verbosity(small):
     with pytest.warns(UserWarning, match="replaced by an exhaustive GridSearch"):
-        Tuner(PLSRegressor(), search=RandomSearch(), verbose=0).fit(*small)
+        Tuner(pls_model(), search=RandomSearch(), verbose=0).fit(*small)
 
 
 @pytest.mark.parametrize("verbose", [3, -1, True, "high"])
 def test_invalid_verbosity(verbose, small):
     with pytest.raises(ValueError, match="verbose must be 0"):
-        Tuner(PLSRegressor(), verbose=verbose).fit(*small)
+        Tuner(pls_model(), verbose=verbose).fit(*small)
