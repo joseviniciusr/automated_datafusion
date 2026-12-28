@@ -37,7 +37,7 @@ print(tuner.search_history_.sort_values("rmsecv").head())
 **PLS has a single hyperparameter**, the number of latent variables. Trying all values is fast and cannot miss
 the best one, whereas a random or genetic search could only repeat or skip values. If one of them is
 requested, the exhaustive search is executed and a `UserWarning` explains the replacement. The strategy
-actually used is stored in `tuner.search_used_`.
+actually used is stored in `tuner.search_used_`. Each number is fitted separately in each fold: 10 numbers and 5 folds require 50 fits.
 
 `GridSearch(one_standard_error=True)` selects the smallest number of latent variables whose RMSECV lies
 within one standard error of the minimum.

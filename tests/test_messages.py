@@ -142,7 +142,7 @@ def test_script_without_configuration_shows_messages(tmp_path):
         [sys.executable, "-c", textwrap.dedent(code)], capture_output=True, text=True, cwd=tmp_path
     )
     assert done.returncode == 0, done.stderr
-    assert "[Tuner] GridSearch: 4 candidates, obtained from 5 fits" in done.stdout
+    assert "[Tuner] GridSearch: 4 candidates x 5 folds = 20 fits" in done.stdout
 
 
 # -------------------------------------------------------------------------------- warnings

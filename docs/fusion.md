@@ -135,14 +135,14 @@ These are the messages of the example above:
 [LowLevelFusion] All checks passed
 [LowLevelFusion] 4 combinations | optimizations: 3 (sources) + 4 (combinations) = 7
 [LowLevelFusion] PLSRegressor: optimized: n_components
-[LowLevelFusion] Source 1/3 xrf: PLSRegressor(n_components=1) | RMSECV 2.224 | RMSEP 1.84 | 0.1s
-[LowLevelFusion] Source 2/3 nir: PLSRegressor(n_components=1) | RMSECV 2.487 | RMSEP 2.108 | 0.1s
-[LowLevelFusion] Source 3/3 vis: PLSRegressor(n_components=2) | RMSECV 2.439 | RMSEP 2.295 | 0.1s
-[LowLevelFusion] Combination 1/4 xrf+nir: PLSRegressor(n_components=2) | RMSECV 1.792 | RMSEP 1.346 | 0.1s
-[LowLevelFusion] Combination 2/4 xrf+vis: PLSRegressor(n_components=1) | RMSECV 1.925 | RMSEP 1.616 | 0.1s
-[LowLevelFusion] Combination 3/4 nir+vis: PLSRegressor(n_components=3) | RMSECV 2.045 | RMSEP 1.686 | 0.1s
-[LowLevelFusion] Combination 4/4 xrf+nir+vis: PLSRegressor(n_components=6) | RMSECV 0.9941 | RMSEP 1.109 | 0.1s
-[LowLevelFusion] Best fusion: xrf+nir+vis | RMSECV 0.9941 | done in 1.0s
+[LowLevelFusion] Source 1/3 xrf: PLSRegressor(n_components=1) | RMSECV 2.224 | RMSEP 1.84 | 0.2s
+[LowLevelFusion] Source 2/3 nir: PLSRegressor(n_components=1) | RMSECV 2.487 | RMSEP 2.108 | 0.2s
+[LowLevelFusion] Source 3/3 vis: PLSRegressor(n_components=2) | RMSECV 2.439 | RMSEP 2.295 | 0.2s
+[LowLevelFusion] Combination 1/4 xrf+nir: PLSRegressor(n_components=2) | RMSECV 1.792 | RMSEP 1.346 | 0.4s
+[LowLevelFusion] Combination 2/4 xrf+vis: PLSRegressor(n_components=1) | RMSECV 1.925 | RMSEP 1.616 | 0.4s
+[LowLevelFusion] Combination 3/4 nir+vis: PLSRegressor(n_components=3) | RMSECV 2.045 | RMSEP 1.686 | 0.4s
+[LowLevelFusion] Combination 4/4 xrf+nir+vis: PLSRegressor(n_components=6) | RMSECV 0.9941 | RMSEP 1.109 | 0.4s
+[LowLevelFusion] Best fusion: xrf+nir+vis | RMSECV 0.9941 | done in 2.4s
 ```
 
 <!-- end of table -->
@@ -799,9 +799,9 @@ computer.
 | Final model | Low | Mid | High |
 | --- | --- | --- | --- |
 | MLR | not possible | 2 s | 1 s |
-| PLS | 3 s | 2 s | 2 s |
-| SVM | 83 s | 49 s | 17 s |
-| RF | 8 min | 4 min | 4 min |
+| PLS | 10 s | 6 s | 2 s |
+| SVM | 86 s | 51 s | 17 s |
+| RF | 8 min | 4 min | 3 min |
 
 <!-- end of table -->
 

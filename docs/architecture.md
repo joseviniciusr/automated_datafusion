@@ -86,8 +86,8 @@ samples, is fitted once. The entries are identified by the content of the data a
 
 **Another model.** Create a subclass of `BaseModel` with the constructor, `parameter_kinds`, `default_space` and
 `_make_estimator`. Each default interval states how many points `GridSearch` uses. The model may then be used at the three
-levels of fusion. If its only hyperparameter is an integer whose candidates are nested, as in PLS, set
-`exhaustive_search_only = True` and implement `predict_components`. The warnings about its values need no code: they follow the
+levels of fusion. If its only hyperparameter is an integer with few values, as in PLS, set
+`exhaustive_search_only = True`, so that all of them are tried. The warnings about its values need no code: they follow the
 constructor, `default_space` and, if they are defined, `_inactive_parameters` (values without effect in combination with others)
 and `_effective_value` (values that are equivalent in data with few variables). Export it and add it to the lists of models
 in `tests/test_models.py`.

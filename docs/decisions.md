@@ -68,6 +68,10 @@ divided by the standard deviation of `y` was 0.997 with a fixed interval of `gam
 **`n_estimators` is not searched by default.** More trees reduce the variance of the forest and never cause
 overfitting.
 
+**PLS is fitted completely for each number of latent variables.** The latent variables are nested, so that one fit would be
+enough to obtain the predictions of all the smaller models. This would require a formula of the package instead of the
+prediction of scikit-learn, to gain a few seconds in most cases.
+
 **Random and exhaustive searches use an evaluator of the package.** Candidates come from scikit-learn, and the
 results are identical to those of `RandomizedSearchCV` and `GridSearchCV` when the folds have equal sizes. An own evaluator allows progress
 messages, one count of failures and the exact criterion.
@@ -136,9 +140,9 @@ the two would treat the sources by different rules.
 **A combination that fails does not interrupt the others.** Its reason is registered. Mistakes that are certain to prevent a
 combination are errors before training instead.
 
-**What a source learned in a fold is reused.** In one example, 18 PLS fits were enough instead of 198, with identical results. Each
-entry is identified by the content of the data, so that a training set cannot be taken for another, and nothing is stored
-after `run`.
+**What a source learned in a fold is reused.** In one example, after the optimization of the sources, 18 PLS fits were enough
+instead of 198, with identical results. Each entry is identified by the content of the data, so that a training set cannot be
+taken for another, and nothing is stored after `run`.
 
 **Tools that inspect models are not dependencies.** `join`, `features` and `fused_matrix` provide what libraries such as SHAP
 need.

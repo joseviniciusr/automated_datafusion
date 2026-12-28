@@ -32,7 +32,6 @@ print(pls.explained_variance())        # percentages for X and y
 - Variables with VIP above 1 are usually regarded as relevant.
 - The cumulative explained variance of `y` equals 100 times the calibration `R2`.
 - `X` is always centered by the algorithm. It is scaled only if you request a scaling step.
-- `predict_components(X)` returns the predictions with 1, 2, ... latent variables.
 
 ## SVM
 

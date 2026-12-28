@@ -22,9 +22,8 @@ returns predictions in the original unit.
 Hyperparameter
 --------------
 The number of latent variables is the only hyperparameter. As it assumes few integer values, the
-:class:`~auto_datafusion.tuning.Tuner` always tries all of them. Latent variables are nested:
-a model with 10 LVs contains the models with 1 to 9 LVs. A single fit per fold therefore provides
-the predictions of all candidates (see :meth:`PLSRegressor.predict_components`).
+:class:`~auto_datafusion.tuning.Tuner` always tries all of them, with one complete fit for each
+number and fold.
 
 Examples
 --------
@@ -119,29 +118,6 @@ class PLSRegressor(RegressorMixin, TransformerMixin, BaseModel):
         """
         processed = self._process(X)  # It also verifies that the model has been fitted.
         return self.estimator_.transform(processed)
-
-    def predict_components(self, X: Any) -> np.ndarray:
-        """Predict with every number of latent variables up to ``n_components``.
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples, n_features)
-            Data, before preprocessing.
-
-        Returns
-        -------
-        numpy.ndarray of shape (n_samples, n_components)
-            Column *j* holds the predictions of the model with *j + 1* latent variables.
-
-        Notes
-        -----
-        With scores ``t_a`` and target loadings ``q_a``, the model with *A* latent variables is
-        ``y_hat = mean(y) + sum_{a <= A} t_a q_a``. The partial sums are the models with fewer
-        latent variables.
-        """
-        scores = self.transform(X)
-        contributions = scores * self.estimator_.y_loadings_.ravel()
-        return self._y_mean + np.cumsum(contributions, axis=1)
 
     def vip_scores(self) -> np.ndarray:
         """Compute the variable importance in projection.

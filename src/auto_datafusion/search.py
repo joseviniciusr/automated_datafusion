@@ -382,9 +382,6 @@ class GridSearch(SearchStrategy):
     Combinations that define the same model are evaluated once. The linear kernel, for instance,
     does not use ``gamma``, so that only the first value of ``gamma`` is combined with it.
 
-    For PLS, one fit per fold with the largest number of latent variables provides the predictions
-    of all the others. The result is the same as that of independent fits.
-
     The standard error is the standard deviation of the criterion among folds divided by the
     square root of the number of folds.
 
@@ -439,12 +436,6 @@ class GridSearch(SearchStrategy):
             One line of text.
         """
         values = _as_grid(problem.space.convert("to_list", "GridSearch"))
-        if problem.model.exhaustive_search_only:
-            (options,) = values.values()
-            return (
-                f"GridSearch: {len(options)} candidates, obtained from {len(problem.folds)} fits | "
-                f"criterion: {problem.criterion.name}"
-            )
         listed = "; ".join(
             f"{name}: {', '.join(format_value(option, name) for option in options)}"
             for name, options in values.items()
@@ -464,16 +455,12 @@ class GridSearch(SearchStrategy):
         SearchOutcome
             Winner and history.
         """
-        if not problem.model.exhaustive_search_only:
-            return self._run_list(problem, _grid_candidates(problem))
-
-        (name, options), = problem.space.convert("to_list", "GridSearch").items()
-        candidates = [{name: value} for value in sorted(set(options))]
-        try:
-            losses = _evaluate_nested(problem, name, candidates)
-        except Exception:
-            # The largest candidate failed; the smaller ones may still be valid.
-            losses = evaluate_candidates(problem, candidates)
+        candidates = _grid_candidates(problem)
+        if problem.model.exhaustive_search_only:
+            # Of two equal results, the first one wins, which must be the simplest model.
+            (name,) = problem.space.dimensions
+            candidates.sort(key=lambda params: params[name])
+        losses = evaluate_candidates(problem, candidates)
         history = _build_history(problem, candidates, losses)
         position = _best_position(problem, candidates, history)
         if self.one_standard_error:
@@ -878,25 +865,6 @@ def _fold_loss(
         return np.nan
     total = float(np.sum(problem.criterion.sample_loss(problem.y[test], predicted)))
     return total if np.isfinite(total) else np.nan
-
-
-def _evaluate_nested(
-    problem: SearchProblem, name: str, candidates: Sequence[dict[str, Any]]
-) -> np.ndarray:
-    """Evaluate nested candidates with a single fit per fold at the largest value."""
-    values = [params[name] for params in candidates]
-    columns = np.asarray(values) - 1
-    losses = np.empty((len(candidates), len(problem.folds)))
-    for k, (train, test) in enumerate(problem.folds):
-        model = clone(problem.model).set_params(**{name: max(values)})
-        model.fit(problem.X[train], problem.y[train])
-        predicted = model.predict_components(problem.X[test])[:, columns]
-        losses[:, k] = problem.criterion.sample_loss(problem.y[test][:, None], predicted).sum(axis=0)
-    if not np.isfinite(losses).all():
-        raise ValueError("Non-finite predictions.")
-    for params, row in zip(candidates, losses, strict=True):
-        _report_candidate(problem, params, row)
-    return losses
 
 
 def _build_history(

@@ -6,6 +6,7 @@ import signal
 import numpy as np
 import pytest
 from scipy.stats import loguniform
+from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import GridSearchCV, KFold, RandomizedSearchCV
 from sklearn.svm import SVR
 from sklearn_genetic import GASearchCV
@@ -83,6 +84,23 @@ def test_the_number_and_the_fraction_are_different_options(search, small):
     assert len(errors[int] | errors[float]) == 2
     if isinstance(search, GridSearch):
         assert list(map(type, history["max_features"])) == [int, float]
+
+
+def test_pls_equals_scikit_learn(small, fits):
+    X, y = small
+    folds = KFold(5, shuffle=True, random_state=0)
+    reference = GridSearchCV(
+        PLSRegression(scale=False), {"n_components": range(1, 7)}, cv=folds, scoring="neg_mean_squared_error"
+    ).fit(X, y)
+    fits.clear()
+    tuner = tune(small, None, PLSRegressor(), space=None)
+    # One fit for each number and fold, the held-out predictions of the winner and the final model.
+    assert fits == ["PLSRegression"] * (6 * 5 + 5 + 1)
+    np.testing.assert_allclose(
+        tuner.search_history_["rmsecv"], np.sqrt(-reference.cv_results_["mean_test_score"])
+    )
+    assert tuner.best_params_ == reference.best_params_
+    np.testing.assert_allclose(tuner.predict(X), reference.predict(X))
 
 
 def test_pls_grid_equals_separate_fits(small):

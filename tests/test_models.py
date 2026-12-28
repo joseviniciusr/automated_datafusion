@@ -75,18 +75,6 @@ def test_svm_and_forest_equal_the_original_estimators(small):
     np.testing.assert_allclose(forest, original.predict(X))
 
 
-@pytest.mark.parametrize("preprocessing", [None, AutoScaler(), [SNV(), MeanCenter()]])
-def test_pls_components_equal_separate_models(linear, preprocessing):
-    X, y = linear.X["source_2"].to_numpy(), linear.y.to_numpy()
-    path = PLSRegressor(12, preprocessing).fit(X[:80], y[:80]).predict_components(X[80:])
-    for a in range(1, 13):
-        single = PLSRegressor(a, preprocessing).fit(X[:80], y[:80]).predict(X[80:])
-        np.testing.assert_allclose(path[:, a - 1], single, rtol=1e-9)
-    if preprocessing is None:
-        original = PLSRegression(12, scale=False).fit(X[:80], y[:80]).predict(X[80:]).ravel()
-        np.testing.assert_allclose(path[:, -1], original)
-
-
 def test_linear_regression_solves_the_normal_equations(small):
     X, y = small
     model = MLRRegressor().fit(X, y)
