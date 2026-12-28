@@ -6,7 +6,6 @@ The tables of warnings and messages are verified in both directions: each explan
 stated there, and nothing that occurs is missing from them.
 """
 
-import logging
 import re
 import warnings
 from functools import lru_cache
@@ -16,15 +15,23 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.compose import TransformedTargetRegressor
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import LinearRegression, Ridge
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVR
 
 import auto_datafusion
-from auto_datafusion import RFRegressor, SVMRegressor, Tuner, fit_report
+from auto_datafusion import Regressor, Tuner, fit_report
 from auto_datafusion.fusion.base import BaseFusion
 
 PAGE = Path(__file__).parents[1] / "docs" / "tuning.md"
 SECTION = "## What happens in each situation\n"
 NOTHING = ("–", "")
 SEARCH_COLUMNS = ["candidate", "rmsecv", "fold_sd"]
+MAIN = {"PLS": PLSRegression, "SVM": SVR, "RF": RandomForestRegressor, "MLR": LinearRegression}
+OTHERS = (Ridge, TransformedTargetRegressor, StandardScaler)
 
 
 def _tables():
@@ -64,13 +71,16 @@ def _pattern(text):
 def quick():
     """Reduce the size of the forests, which does not affect the cases."""
     with pytest.MonkeyPatch.context() as patch:
-        original = RFRegressor._make_estimator
+        original = RandomForestRegressor.fit
 
-        def small(self):
-            estimator = original(self)
-            return estimator.set_params(n_estimators=min(estimator.n_estimators, 3))
+        def small(self, X, y):
+            requested = self.n_estimators
+            try:
+                return original(self.set_params(n_estimators=min(requested, 3)), X, y)
+            finally:
+                self.n_estimators = requested
 
-        patch.setattr(RFRegressor, "_make_estimator", small)
+        patch.setattr(RandomForestRegressor, "fit", small)
         yield
 
 
@@ -89,11 +99,11 @@ def _data():
 def _run(row):
     """Execute the code of a row."""
     X, y = _data()
-    names = dict(vars(auto_datafusion))
+    names = {**vars(auto_datafusion), **{kind.__name__: kind for kind in (*MAIN.values(), *OTHERS)}}
     if "Fusion" in row:
         fusion = eval(_code(row["Fusion"])[0], names)
         assert isinstance(fusion, BaseFusion)
-        if "space" in row:
+        if row.get("space", "omitted") != "omitted":
             fusion.set_params(tuner=Tuner(space=eval(_code(row["space"])[0], names)))
         return fusion.set_params(random_state=0).run(X, y)
     model = eval(_code(row["Model"])[0], names)
@@ -115,9 +125,7 @@ def outcome(monkeypatch, caplog):
 
     def execute(row):
         if "Candidates" not in row:
-            monkeypatch.setattr(SVMRegressor, "default_n_iter", 4)
-            monkeypatch.setattr(RFRegressor, "default_n_iter", 4)
-        caplog.set_level(logging.INFO, logger="auto_datafusion")
+            monkeypatch.setattr(Regressor, "default_n_iter", 4)
         error = result = None
         with warnings.catch_warnings(record=True) as recorded:
             warnings.simplefilter("always")
@@ -222,11 +230,10 @@ def test_the_tables_are_complete():
 def test_default_values_of_the_page_equal_the_code():
     """The table of the default spaces and values describes what the classes state."""
     rows = {row["Model"]: row for row in ROWS if "Default space" in row}
-    assert set(rows) == {"PLS", "SVM", "RF", "MLR"}
+    assert set(rows) == set(MAIN)
     for name, row in rows.items():
-        model = getattr(auto_datafusion, f"{name}Regressor")()
-        space = model.default_space() if model.parameter_kinds else {}
-        assert _code(row["Default space"]) == list(space)
+        model = Regressor(MAIN[name]())
+        assert _code(row["Default space"]) == list(model.default_space())
         for item in _code(row["Default of the library"]):
             parameter, value = item.split("=")
             assert getattr(model, parameter) == eval(value)
