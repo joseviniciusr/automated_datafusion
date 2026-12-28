@@ -68,9 +68,28 @@ divided by the standard deviation of `y` was 0.997 with a fixed interval of `gam
 **`n_estimators` is not searched by default.** More trees reduce the variance of the forest and never cause
 overfitting.
 
+**Every hyperparameter of scikit-learn is accepted, but few are searched by default.** Refusing the others would only restrict
+the user. Searching them by default would not help: with the same number of candidates, the spaces were enlarged with five
+hyperparameters of the forest and with three of the SVM, plus two kernels. In 15 divisions of synthetic datasets, the RMSEP
+divided by the standard deviation of `y` was 0.748 with the larger space and 0.749 with the default one for the forest, and
+0.729 and 0.690 for the SVM. No gain was detected.
+
+**All parameters are written in the constructors.** A generic argument would be shorter, but the signature, the documentation and the
+verification of names would not show what exists. The cost is that the list must follow scikit-learn. A test compares both.
+
+**`scale=False` in PLS, unlike scikit-learn.** Scaling is a decision about preprocessing and should be visible in it. For the same reason,
+`scale` is not optimized: the tuner does not compare steps of preprocessing.
+
 **PLS is fitted completely for each number of latent variables.** The latent variables are nested, so that one fit would be
 enough to obtain the predictions of all the smaller models. This would require a formula of the package instead of the
 prediction of scikit-learn, to gain a few seconds in most cases.
+
+**Errors of the libraries are used whenever they are clear and arrive in time.** Names and values of hyperparameters are verified by
+scikit-learn, whose message lists what is accepted. The package adds its own error only when the original one would appear after many fits,
+as with the options of the genetic algorithm, or when it would not state the cause.
+
+**Technical parameters are accepted and stored, but not shown.** `n_jobs` or `cache_size` do not change the predictions. Showing them
+would make equal models look different, and omitting them from the metadata would hide how the result was obtained.
 
 **Random and exhaustive searches use an evaluator of the package.** Candidates come from scikit-learn, and the
 results are identical to those of `RandomizedSearchCV` and `GridSearchCV` when the folds have equal sizes. An own evaluator allows progress

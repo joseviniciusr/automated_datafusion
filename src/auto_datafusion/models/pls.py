@@ -14,16 +14,18 @@ mid-level data fusion, and two interpretation tools: VIP scores and explained va
 
 Scaling
 -------
-``scale=False`` is imposed on scikit-learn because its option also standardizes the target. Use
-:class:`~auto_datafusion.preprocessing.AutoScaler` in ``preprocessing`` to standardize the
-predictors. The algorithm centers ``X`` and ``y`` internally, as required by the method, and
-returns predictions in the original unit.
+The algorithm centers ``X`` and ``y`` internally, as required by the method, and returns predictions in
+the original unit. By default it does not scale them: ``scale=False``, unlike scikit-learn, because
+scaling is a decision about preprocessing. Use
+:class:`~auto_datafusion.preprocessing.AutoScaler` in ``preprocessing`` or ``scale=True``, which give
+the same predictions.
 
-Hyperparameter
---------------
-The number of latent variables is the only hyperparameter. As it assumes few integer values, the
-:class:`~auto_datafusion.tuning.Tuner` always tries all of them, with one complete fit for each
-number and fold.
+Hyperparameters
+---------------
+The number of latent variables is the only one that is optimized. As it assumes few integer values, the
+:class:`~auto_datafusion.tuning.Tuner` always tries all of them, with one complete fit for each number
+and fold. ``scale`` may only be fixed, since it is a step of preprocessing. ``max_iter``, ``tol`` and
+``copy`` do not change the predictions when there is a single target.
 
 Examples
 --------
@@ -63,6 +65,18 @@ class PLSRegressor(RegressorMixin, TransformerMixin, BaseModel):
         Steps applied to ``X``. **The order of the list is the order of execution**: with
         ``[SNV(), MeanCenter()]``, SNV is applied first. The steps are learned from calibration
         and propagated to new data in the same order.
+    scale : bool, default=False
+        Whether to divide the variables and the target by their standard deviations before the
+        calculation. The predictions are those of ``preprocessing=AutoScaler()``. scikit-learn uses
+        ``True`` by default.
+    max_iter : int, default=500
+        Maximum number of iterations of the algorithm that finds each latent variable. A single
+        iteration is executed when there is one target.
+    tol : float, default=1e-6
+        Tolerance of the same algorithm, without effect when there is one target.
+    copy : bool, default=True
+        Whether scikit-learn copies the data before the calculation. The data given to this class are
+        never modified, whatever the value.
 
     Attributes
     ----------
@@ -72,6 +86,8 @@ class PLSRegressor(RegressorMixin, TransformerMixin, BaseModel):
         Fitted preprocessing steps.
     preprocessing_steps_ : list of str
         Names of the steps in the order of execution.
+    n_iter_ : int
+        Largest number of iterations among the latent variables.
 
     Examples
     --------
@@ -84,13 +100,33 @@ class PLSRegressor(RegressorMixin, TransformerMixin, BaseModel):
     40
     """
 
-    parameter_kinds: ClassVar[dict[str, str]] = {"n_components": "integer"}
+    parameter_kinds: ClassVar[dict[str, str]] = {
+        "n_components": "integer",
+        "scale": "categorical",
+        "max_iter": "integer",
+        "tol": "real",
+        "copy": "categorical",
+    }
     main_parameters: ClassVar[tuple[str, ...]] = ("n_components",)
+    technical_parameters: ClassVar[tuple[str, ...]] = ("max_iter", "tol", "copy")
     exhaustive_search_only: ClassVar[bool] = True
 
-    def __init__(self, n_components: int = 2, preprocessing: Any = None):
+    def __init__(
+        self,
+        n_components: int = 2,
+        preprocessing: Any = None,
+        *,
+        scale: bool = False,
+        max_iter: int = 500,
+        tol: float = 1e-6,
+        copy: bool = True,
+    ):
         self.n_components = n_components
         self.preprocessing = preprocessing
+        self.scale = scale
+        self.max_iter = max_iter
+        self.tol = tol
+        self.copy = copy
 
     @classmethod
     def default_space(cls) -> dict[str, Any]:
@@ -152,8 +188,8 @@ class PLSRegressor(RegressorMixin, TransformerMixin, BaseModel):
 
         Notes
         -----
-        Total sums of squares refer to centered data. Consequently, ``y_cumulative`` in the last
-        row equals 100 times the calibration ``R2``.
+        Total sums of squares refer to centered data, which are also scaled when ``scale=True``.
+        Consequently, ``y_cumulative`` in the last row equals 100 times the calibration ``R2``.
         """
         check_is_fitted(self, "estimator_")
         scores_ss = np.sum(self.estimator_.x_scores_**2, axis=0)
@@ -170,8 +206,8 @@ class PLSRegressor(RegressorMixin, TransformerMixin, BaseModel):
         return table[["X", "X_cumulative", "y", "y_cumulative"]]
 
     def _make_estimator(self) -> PLSRegression:
-        """Create the estimator without internal scaling."""
-        return PLSRegression(n_components=self.n_components, scale=False)
+        """Create the estimator."""
+        return PLSRegression(**self._estimator_parameters())
 
     def _check_variation(self, X: np.ndarray) -> None:
         """Require at least one variable that varies, without which there are no latent variables."""
@@ -182,10 +218,14 @@ class PLSRegressor(RegressorMixin, TransformerMixin, BaseModel):
             )
 
     def _after_fit(self, X: np.ndarray, y: np.ndarray) -> None:
-        """Store the sums of squares of the centered calibration data."""
-        self._y_mean = float(y.mean())
-        self._x_total = float(np.sum((X - X.mean(axis=0)) ** 2))
-        self._y_total = float(np.sum((y - self._y_mean) ** 2))
+        """Store the sums of squares of the data as the algorithm sees them, and the iterations."""
+        x_total, y_total = np.sum((X - X.mean(axis=0)) ** 2, axis=0), np.sum((y - y.mean()) ** 2)
+        if self.scale:
+            # The scaled variables have a variance of 1, except for the constant ones.
+            x_total, y_total = (len(y) - 1.0) * (np.ptp(X, axis=0) > 0), len(y) - 1.0
+        self._x_total = float(np.sum(x_total))
+        self._y_total = float(y_total)
+        self.n_iter_ = int(np.max(self.estimator_.n_iter_))
 
     def _space_limits(self, n_samples: int, n_features: int) -> dict[str, int]:
         """Centered data with ``n`` samples have at most ``n - 1`` latent variables."""

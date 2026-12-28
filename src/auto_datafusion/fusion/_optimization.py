@@ -20,10 +20,11 @@ absent                                  the default intervals
 ======================================  =======================================================
 
 With ``tuner=None``, nothing is optimized. PLS differs only in the strategy: all numbers of latent
-variables are tried, whatever the ``search`` of the tuner. ``MLRRegressor`` has no hyperparameters.
+variables are tried, whatever the ``search`` of the tuner. ``MLRRegressor`` has no default intervals, so
+that it is optimized only if the space has an entry for it.
 
-The rules follow the attributes ``parameter_kinds`` and ``exhaustive_search_only`` of the models,
-not their names, so that they also apply to models added later.
+The rules follow what the models declare (``parameter_kinds``, ``default_space`` and
+``exhaustive_search_only``), not their names, so that they also apply to models added later.
 """
 
 from __future__ import annotations
@@ -167,7 +168,7 @@ class SharedTuner:
             if name != "BaseModel"
         }
         known.update(present)
-        example = next((name for name, model in present.items() if model.parameter_kinds), "SVMRegressor")
+        example = next((name for name, model in present.items() if model.default_space()), "SVMRegressor")
         if not isinstance(space, Mapping):
             problems.add(
                 TypeError(
@@ -186,8 +187,8 @@ class SharedTuner:
             return
         flat = [name for name in space if any(name in m.parameter_kinds for m in known.values())]
         if flat:
-            owners = [name for name, model in present.items() if flat[0] in model.parameter_kinds]
-            owner = owners[0] if owners else example
+            every = {**present, **known}
+            owner = next(name for name, model in every.items() if flat[0] in model.parameter_kinds)
             content = {name: space[name] for name in flat}
             problems.add(
                 "In data fusion, the space of the tuner is separated by model, because the tuner "
@@ -204,25 +205,23 @@ class SharedTuner:
                 problems.add(
                     f"space[{name!r}] must be a dictionary of hyperparameters, got {content!r}."
                 )
-            elif not known[name].parameter_kinds:
-                problems.add(f"{name} has no hyperparameters. Remove it from the space of the tuner.")
 
     def notices(self, models: Mapping[str, Sequence[BaseModel]]) -> tuple[list[str], list[str]]:
         """Return the messages and the warnings that explain what is optimized and what is not."""
         messages: list[str] = []
         every = [(argument, model) for argument, group in models.items() for model in group]
-        with_parameters = [(argument, model) for argument, model in every if model.parameter_kinds]
+        concerned = [(argument, model) for argument, model in every if self._concerned(model)]
         # The same explanation is given once, with all the arguments that it concerns.
         places: dict[str, list[str]] = {}
-        for argument, model in with_parameters:
+        for argument, model in concerned:
             for text in self._explain(model):
                 places.setdefault(text, []).append(argument)
         warnings = [
             text.replace(WHERE, f" ({', '.join(dict.fromkeys(arguments))})")
             for text, arguments in places.items()
         ]
-        tuned = [model for _, model in with_parameters if self.is_searched(model)]
-        fixed = [model for _, model in with_parameters if not self.is_searched(model)]
+        tuned = [model for _, model in concerned if self.is_searched(model)]
+        fixed = [model for _, model in concerned if not self.is_searched(model)]
         for model in tuned:
             messages.append(self._describe(model))
             warnings += explain_reduced_search(self.tuner.search, model, self._resolved(model))
@@ -295,7 +294,7 @@ class SharedTuner:
         ``n_columns`` is the number of columns that the model receives. It limits the number of
         latent variables of PLS.
         """
-        if not (self.active and model.parameter_kinds):
+        if not (self.active and self._concerned(model)):
             return clone(model)
         plain, given = self.without_ignored_values(model), self._space_of(model)
         resolved = resolve_space(plain, given, None, allow_fixed=True)
@@ -323,7 +322,7 @@ class SharedTuner:
 
     def is_searched(self, model: BaseModel) -> bool:
         """Tell whether any hyperparameter of a model is subject to a search."""
-        if not (self.active and model.parameter_kinds):
+        if not (self.active and self._concerned(model)):
             return False
         try:
             return bool(self._resolved(model).dimensions)
@@ -371,7 +370,7 @@ class SharedTuner:
         """
         if not model.exhaustive_search_only:
             return 1
-        (name,) = model.parameter_kinds
+        (name,) = model.default_space()
         if self.is_searched(model):
             number = min(self._resolved(model).dimensions[name].to_list())
         else:
@@ -386,8 +385,8 @@ class SharedTuner:
         if not self.active:
             return clone(model)
         standard, given = type(model)().get_params(deep=False), self._space_of(model)
-        replaced = model.default_space() if given is None and model.parameter_kinds else given
-        names = [name for name in (replaced or ()) if name in model.parameter_kinds]
+        replaced = model.default_space() if given is None else given
+        names = [name for name in replaced if name in model.parameter_kinds]
         return clone(model).set_params(**{name: standard[name] for name in names})
 
     def _resolved(self, model: BaseModel) -> ResolvedSpace:
@@ -443,6 +442,14 @@ class SharedTuner:
             if len(allowed) < len(options):
                 return {**given, name: Choice(tuple(allowed))}
         return given
+
+    def _concerned(self, model: BaseModel) -> bool:
+        """Tell whether there is anything to optimize, to replace or to explain in a model.
+
+        It is false for a model without a default space that keeps the values of the library, such as
+        ``MLRRegressor()`` when the space of the tuner does not mention it.
+        """
+        return bool(model.default_space() or self._space_of(model) or model._changed_parameters())
 
     def _space_of(self, model: BaseModel) -> dict[str, Any] | None:
         """Return what the user gave for the class of the model; ``None`` if it is not mentioned."""

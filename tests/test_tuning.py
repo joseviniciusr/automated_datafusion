@@ -25,6 +25,7 @@ from auto_datafusion import (
     GeneticSearch,
     GridSearch,
     MeanCenter,
+    MLRRegressor,
     PLSRegressor,
     PoissonScaler,
     RandomSearch,
@@ -39,6 +40,9 @@ pytestmark = pytest.mark.filterwarnings("ignore:Solver terminated early")
 
 # The default intervals of all hyperparameters, except for the kernel.
 RBF = {**SVMRegressor.default_space(), "kernel": "rbf"}
+
+
+SEARCHES = [RandomSearch(4), GridSearch(), GeneticSearch(population_size=4, generations=2)]
 
 
 def tuner(model, **options):
@@ -157,6 +161,73 @@ def test_scale_factors_are_stored(small):
     assert tuner(PLSRegressor()).fit(X, y).space_scale_ == {}
 
 
+# ----------------------------------------------------------------- hyperparameters outside the defaults
+ANY = {
+    "forest": (RFRegressor(n_estimators=4), {
+        "criterion": ["squared_error", "absolute_error"], "min_weight_fraction_leaf": (0, 0.2),
+        "max_leaf_nodes": [None, 5], "min_impurity_decrease": (0, 0.5), "max_samples": (0.5, 0.9),
+        "ccp_alpha": (0, 0.5), "min_samples_split": (0.1, 0.4), "bootstrap": [True],
+        "monotonic_cst": [None, [1, -1, 0, 0, 0, 0]], "n_jobs": 2,
+    }),
+    "svm": (SVMRegressor(), {
+        "C": 5, "epsilon": 0.2, "tol": (1e-4, 1e-2, "log"), "shrinking": [True, False], "max_iter": [500, -1],
+        "coef0": (0, 1), "degree": (1, 2), "kernel": "poly", "cache_size": 50,
+    }),
+    "linear": (MLRRegressor(), {
+        "positive": [True, False], "fit_intercept": [True, False], "tol": (1e-8, 0.5, "log"),
+    }),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("search", SEARCHES, ids=["random", "grid", "genetic"])
+@pytest.mark.parametrize("case", ANY)
+def test_any_hyperparameter_is_optimized(case, search, small):
+    """The best candidate, built by hand with scikit-learn, has the same error."""
+    model, space = ANY[case]
+    if isinstance(search, GridSearch):  # Intervals without a default number of points must be listed.
+        space = {
+            name: list(value[:2]) if isinstance(value, tuple) and not isinstance(value[0], int) else value
+            for name, value in space.items()
+        }
+        space = {k: v for k, v in space.items() if not (isinstance(v, tuple) and k != "degree")}
+        space = dict(list(space.items())[-7:])
+    fitted = tuner(model, search=search, space=space).fit(*small)
+    searched = {n for n, v in space.items() if isinstance(v, (tuple, list)) and len(v) > 1}
+    history = fitted.search_history_
+    assert set(history) - {"candidate", "rmsecv", "fold_sd"} == searched
+    assert set(fitted.best_params_) <= searched
+    X, y = small
+    original = clone(fitted.best_model_.estimator_)
+    held_out = np.empty(40)
+    for train, test in fitted.folds_:
+        held_out[test] = clone(original).fit(X[train], y[train]).predict(X[test])
+    np.testing.assert_allclose(fitted.cv_predictions_, held_out)
+    assert fitted.best_score_ == pytest.approx(np.sqrt(np.mean((y - held_out) ** 2)))
+    for name, value in {**space, **fitted.best_params_}.items():
+        if name not in searched or name in fitted.best_params_:
+            expected = value[0] if isinstance(value, list) and len(value) == 1 else value
+            assert original.get_params()[name] == expected
+
+
+def test_threads_of_the_forest_do_not_change_the_result(small):
+    X, y = small
+    fitted = [
+        tuner(RFRegressor(n_estimators=8, n_jobs=inner), search=RandomSearch(3), n_jobs=outer).fit(X, y)
+        for inner, outer in ((None, 1), (1, 1), (2, 1), (2, 2), (None, 2))
+    ]
+    for other in fitted[1:]:
+        pd.testing.assert_frame_equal(other.search_history_, fitted[0].search_history_, rtol=1e-12)
+        assert other.best_params_ == fitted[0].best_params_
+        np.testing.assert_allclose(other.predict(X), fitted[0].predict(X), rtol=1e-12)
+
+
+def test_incompatible_combinations_are_discarded_with_the_reason_of_scikit_learn(small):
+    space = {"bootstrap": [True, False], "max_samples": [0.5, 0.9]}
+    with pytest.warns(UserWarning, match="2 of 4 candidates failed.*cannot be set if `bootstrap=False`"):
+        fitted = tuner(RFRegressor(n_estimators=4), search=GridSearch(), space=space).fit(*small)
+    assert fitted.best_params_["bootstrap"] is True
+
+
 # ------------------------------------------------------------------------------------- PLS
 @pytest.mark.parametrize("search", [RandomSearch(3), GeneticSearch()])
 def test_pls_replaces_other_strategies_with_one_warning(search, small):
@@ -232,9 +303,6 @@ def test_final_model_uses_all_samples(small):
     direct = SVMRegressor(**fitted.best_params_).fit(X, y)
     np.testing.assert_array_equal(fitted.predict(X), direct.predict(X))
     assert fitted.evaluate(X, y) == direct.evaluate(X, y)
-
-
-SEARCHES = [RandomSearch(4), GridSearch(), GeneticSearch(population_size=4, generations=2)]
 
 
 @pytest.mark.parametrize("search", SEARCHES, ids=["random", "grid", "genetic"])

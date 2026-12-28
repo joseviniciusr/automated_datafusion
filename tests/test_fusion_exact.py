@@ -48,19 +48,19 @@ def arrays(sources):
     return as_arrays[0], y.to_numpy(), as_arrays[1], y_new.to_numpy()
 
 
-def pls(k):
-    """PLS of scikit-learn without internal scaling."""
-    return PLSRegression(k, scale=False)
+def pls(k, scale=False):
+    """PLS of scikit-learn, by default without internal scaling."""
+    return PLSRegression(k, scale=scale)
 
 
-def best_pls(X, y, scaled=False, smallest=1, largest=10):
+def best_pls(X, y, scaled=False, smallest=1, largest=10, scale=False):
     """Exhaustive selection of the number of latent variables, one independent fit at a time."""
     errors = {}
     for k in range(smallest, min(largest, X.shape[1]) + 1):
         held_out = np.empty(len(y))
         for train, test in folds(y):
             scaler = StandardScaler(with_mean=scaled, with_std=scaled).fit(X[train])
-            model = pls(k).fit(scaler.transform(X[train]), y[train])
+            model = pls(k, scale).fit(scaler.transform(X[train]), y[train])
             held_out[test] = model.predict(scaler.transform(X[test])).ravel()
         errors[k] = np.sqrt(np.mean((y - held_out) ** 2))
     return min(errors, key=errors.get), min(errors.values())
@@ -89,7 +89,8 @@ def test_low_level(sources, fixed):
         k, error = best_pls(joined, y, scaled=True, smallest=fixed or 1, largest=fixed or 10)
         fused = result[names]
         assert fused.best_params == ({"n_components": k} if fixed is None else {})
-        assert fused.metadata["parameters"] == {"n_components": k}
+        parameters = {"n_components": k, "scale": False, "max_iter": 500, "tol": 1e-6, "copy": True}
+        assert fused.metadata["parameters"] == parameters
         assert fused.metrics.at["cv", "RMSE"] == pytest.approx(error)
         scaler = StandardScaler().fit(joined)
         model = pls(k).fit(scaler.transform(joined), y)
@@ -101,13 +102,15 @@ FIXED = {"a": 4, "b": 3, "c": 2}
 
 
 @pytest.mark.parametrize("tuner", [Tuner(), None, Tuner(space={"PLSRegressor": {}})], ids=["on", "off", "empty"])
-def test_mid_level(sources, tuner):
+@pytest.mark.parametrize("scale", [False, True])
+def test_mid_level(sources, tuner, scale):
     """Without optimization, each source uses the number of latent variables of its own model."""
     X, y, new, y_new = arrays(sources)
     searched = tuner is not None and tuner.space is None
-    given = {} if searched else {"extractor": {name: PLSRegressor(k) for name, k in FIXED.items()}}
+    given = {name: PLSRegressor(k, scale=scale) for name, k in FIXED.items()}
+    given = {"extractor": PLSRegressor(scale=scale) if searched else given}
     result = MidLevelFusion(tuner=tuner, **given, **QUIET).run(X, y, new, y_new)
-    best = {name: best_pls(X[name], y, **limits(name, searched)) for name in X}
+    best = {name: best_pls(X[name], y, **limits(name, searched), scale=scale) for name in X}
     chosen = {name: k for name, (k, _) in best.items()}
     assert result.n_scores == chosen
     for name in X:
@@ -116,7 +119,7 @@ def test_mid_level(sources, tuner):
 
     def fuse(train_X, train_y, other_X):
         """Learn scores, scaling and regression from one set and predict another."""
-        models = {name: pls(chosen[name]).fit(train_X[name], train_y) for name in PAIR}
+        models = {name: pls(chosen[name], scale).fit(train_X[name], train_y) for name in PAIR}
         scores, other = (
             np.hstack([models[name].transform(part[name]) for name in PAIR])
             for part in (train_X, other_X)
@@ -176,6 +179,38 @@ def test_high_level(sources, oof, searched):
     # The set "cal" is always the prediction of the complete model.
     table = result[PAIR].predictions.query("set == 'cal'")
     np.testing.assert_allclose(table["y_pred"], final.predict(predict(X, y, X)))
+
+
+@pytest.mark.parametrize("written", ["constructor", "space", "optimized"])
+def test_high_level_with_weights_that_are_not_negative(sources, written):
+    """The restriction may be given in the model, or fixed or compared by the tuner."""
+    X, y, new, _ = arrays(sources)
+    y = y - 0.02 * X["a"][:, 0]  # The second source, in turn, has a negative weight without the restriction.
+    models = {"a": PLSRegressor(1), "b": PLSRegressor(3), "c": PLSRegressor(4)}
+    final = MLRRegressor(positive=written == "constructor")
+    value = {"constructor": None, "space": True, "optimized": [True, False]}[written]
+    space = {"PLSRegressor": {}} | ({} if value is None else {"MLRRegressor": {"positive": value}})
+    result = HighLevelFusion(final, models, tuner=Tuner(space=space), **QUIET).run(X, y, new)
+    names, errors = ("a", "b", "c"), {}
+    separate = np.column_stack([cv_and_new(result, name)[0] for name in names])
+    for positive in (True, False):
+        held_out = np.empty(len(y))
+        for train, test in folds(y):
+            inner = LinearRegression(positive=positive).fit(separate[train], y[train])
+            held_out[test] = inner.predict(separate[test])
+        errors[positive] = np.sqrt(np.mean((y - held_out) ** 2))
+    chosen = min(errors, key=errors.get) if written == "optimized" else True
+    expected = LinearRegression(positive=chosen).fit(separate, y)
+    assert LinearRegression().fit(separate, y).coef_.min() < 0
+    weights = result.weights.loc["a+b+c", list(names)].astype(float)
+    np.testing.assert_allclose(weights, expected.coef_)
+    assert (weights >= 0).all() and (weights == 0).any()
+    fused = result[names]
+    assert fused.metrics.at["cv", "RMSE"] == pytest.approx(errors[chosen])
+    assert fused.metadata["parameters"]["positive"] is chosen
+    assert fused.best_params == ({"positive": chosen} if written == "optimized" else {})
+    others = np.column_stack([cv_and_new(result, name)[1] for name in names])
+    np.testing.assert_allclose(cv_and_new(result, names)[1], expected.predict(others))
 
 
 def test_untuned_svm_as_final_model(sources):

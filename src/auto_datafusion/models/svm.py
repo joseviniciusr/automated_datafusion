@@ -62,8 +62,9 @@ class SVMRegressor(RegressorMixin, BaseModel):
 
     Parameters
     ----------
-    kernel : {"rbf", "linear", "poly", "sigmoid"}, default="rbf"
-        Kernel function.
+    kernel : {"rbf", "linear", "poly", "sigmoid", "precomputed"} or callable, default="rbf"
+        Kernel function. A function of your own must be defined with ``def`` at the level of a module,
+        not as a ``lambda``, to be used in the sources of a data fusion and saved with the results.
     C : float, default=1.0
         Penalty of errors larger than ``epsilon``, in the unit of the target.
     epsilon : float, default=0.1
@@ -86,6 +87,10 @@ class SVMRegressor(RegressorMixin, BaseModel):
         Steps applied to ``X``. **The order of the list is the order of execution**: with
         ``[SNV(), MeanCenter()]``, SNV is applied first. The steps are learned from calibration
         and propagated to new data in the same order.
+    cache_size : float, default=200
+        Memory available to the kernel, in MB, which affects only the speed.
+    verbose : bool, default=False
+        Whether the solver prints its progress.
 
     Attributes
     ----------
@@ -115,6 +120,8 @@ class SVMRegressor(RegressorMixin, BaseModel):
         "shrinking": "categorical",
         "tol": "real",
         "max_iter": "integer",
+        "cache_size": "real",
+        "verbose": "categorical",
     }
     main_parameters: ClassVar[tuple[str, ...]] = (
         "kernel",
@@ -124,6 +131,7 @@ class SVMRegressor(RegressorMixin, BaseModel):
         "degree",
         "coef0",
     )
+    technical_parameters: ClassVar[tuple[str, ...]] = ("cache_size", "verbose")
 
     def __init__(
         self,
@@ -137,6 +145,9 @@ class SVMRegressor(RegressorMixin, BaseModel):
         tol: float = 1e-3,
         max_iter: int = 100_000,
         preprocessing: Any = None,
+        *,
+        cache_size: float = 200,
+        verbose: bool = False,
     ):
         self.kernel = kernel
         self.C = C
@@ -148,6 +159,8 @@ class SVMRegressor(RegressorMixin, BaseModel):
         self.tol = tol
         self.max_iter = max_iter
         self.preprocessing = preprocessing
+        self.cache_size = cache_size
+        self.verbose = verbose
 
     @classmethod
     def default_space(cls) -> dict[str, Any]:
@@ -177,9 +190,7 @@ class SVMRegressor(RegressorMixin, BaseModel):
 
     def _make_estimator(self) -> SVR:
         """Create the estimator."""
-        parameters = self.get_params(deep=False)
-        parameters.pop("preprocessing")
-        return SVR(**parameters)
+        return SVR(**self._estimator_parameters())
 
     def _after_fit(self, X: np.ndarray, y: np.ndarray) -> None:
         """Store the number of iterations of the solver."""

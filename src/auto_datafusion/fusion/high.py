@@ -386,6 +386,8 @@ def _weights(fusions: Mapping[tuple[str, ...], ModelResult], run: Run) -> pd.Dat
         # Steps that mix the columns, such as SNV, do not correspond to one weight per source.
         if np.abs(design @ solution - output).max() <= 1e-6 * run.target.std():
             weights = solution[1:]
+            # A coefficient of zero, common with positive=True, must not become a rounding error.
+            weights = np.where(np.abs(weights) < 1e-12 * np.abs(weights).max(), 0.0, weights)
             row = {"intercept": solution[0] - weights @ center}
             row.update(zip(combination, weights, strict=True))
         rows[label_of(combination)] = row

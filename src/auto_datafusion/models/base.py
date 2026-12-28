@@ -19,13 +19,16 @@ scales or reference spectra.
 
 Adding another model
 --------------------
-1. Create a subclass whose constructor only stores its arguments, ``preprocessing`` included.
-2. Declare ``parameter_kinds``, i.e. whether each hyperparameter is ``"real"``, ``"integer"`` or
-   ``"categorical"``.
-3. Declare ``main_parameters``, the hyperparameters that are always shown in the results.
+1. Create a subclass whose constructor contains **every parameter** of the scikit-learn estimator and
+   only stores the arguments, ``preprocessing`` included.
+2. Declare ``parameter_kinds``, i.e. whether each hyperparameter is ``"real"``, ``"integer"``,
+   ``"number"`` (an integer is a number, and a fraction is a proportion) or ``"categorical"``.
+3. Declare ``main_parameters``, the hyperparameters that are always shown in the results, and
+   ``technical_parameters``, those that do not change the predictions.
 4. Implement ``default_space`` and ``_make_estimator``. Continuous intervals must state the number
    of ``points`` that represent them in an exhaustive search.
-5. Export the class in ``models/__init__.py`` and add it to the list of models of the tests.
+5. Export the class in ``models/__init__.py`` and add it to the lists of models of the tests, one of
+   which compares the constructor with that of scikit-learn.
 
 The tuner, the reports and the common tests then work without modification.
 
@@ -85,15 +88,20 @@ class BaseModel(BaseEstimator):
     True
     """
 
-    #: Type of each hyperparameter: "real", "integer" or "categorical".
+    #: Type of each hyperparameter: "real", "integer", "number" or "categorical". A "number" is a
+    #: quantity when it is written as an integer and a proportion when it is written as a fraction.
     parameter_kinds: ClassVar[dict[str, str]] = {}
 
     #: Hyperparameters that are always shown in the results. The others are shown only when their
     #: values differ from the default ones.
     main_parameters: ClassVar[tuple[str, ...]] = ()
 
-    #: Whether the only hyperparameter is an integer with few values. In this case the tuner
-    #: always tries all of them, whatever the search strategy requested.
+    #: Hyperparameters that do not change the predictions, only how they are computed. They are
+    #: omitted from tables and messages, but stored in the metadata of the results.
+    technical_parameters: ClassVar[tuple[str, ...]] = ()
+
+    #: Whether only the hyperparameter of the default space, an integer with few values, is searched.
+    #: The tuner then always tries all of its values, whatever the search strategy requested.
     exhaustive_search_only: ClassVar[bool] = False
 
     #: Number of candidates of the default random search.
@@ -119,7 +127,10 @@ class BaseModel(BaseEstimator):
         processed = chain.fit_transform(features, target)
         self._check_size(*processed.shape)
         self._check_variation(processed)
-        self.estimator_ = self._make_estimator().fit(processed, target)
+        given = (processed, target)
+        if False in (getattr(self, "copy", True), getattr(self, "copy_X", True)):
+            given = (processed.copy(), target.copy())  # scikit-learn overwrites what it receives.
+        self.estimator_ = self._make_estimator().fit(*given)
         self.preprocessing_ = chain
         self.preprocessing_steps_ = chain.names
         self._after_fit(processed, target)
@@ -179,6 +190,12 @@ class BaseModel(BaseEstimator):
         """Create the scikit-learn estimator from the hyperparameters."""
         raise NotImplementedError
 
+    def _estimator_parameters(self) -> dict[str, Any]:
+        """Return the arguments of the scikit-learn estimator, i.e. all but the preprocessing."""
+        parameters = self.get_params(deep=False)
+        parameters.pop("preprocessing")
+        return parameters
+
     def _after_fit(self, X: np.ndarray, y: np.ndarray) -> None:
         """Store additional quantities of the calibration set, if the model needs any."""
 
@@ -206,7 +223,8 @@ class BaseModel(BaseEstimator):
     def _reported_parameters(self, inactive: Any = None) -> dict[str, Any]:
         """Return the hyperparameters that describe the model, without those that have no effect."""
         current, changed = self.get_params(deep=False), self._changed_parameters()
-        hidden = self._inactive_parameters(current) if inactive is None else inactive
+        useless = self._inactive_parameters(current) if inactive is None else inactive
+        hidden = {*useless, *self.technical_parameters}
         return {
             name: current[name]
             for name in self.parameter_kinds

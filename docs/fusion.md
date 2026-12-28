@@ -318,10 +318,13 @@ so that each model ends up with its own hyperparameters:
 
 | `tuner` | SVM and RF | PLS | MLR |
 |---|---|---|---|
-| `Tuner()`, the default | random search | exhaustive, 1 to 10 latent variables | nothing to optimize |
-| `Tuner(search=GeneticSearch())` | genetic algorithm | exhaustive, 1 to 10 latent variables | nothing to optimize |
-| `Tuner(search=GridSearch())` | [default grid](tuning.md#default-grid) | exhaustive, 1 to 10 latent variables | nothing to optimize |
-| `None` or `False` | values of the constructor | number of the constructor | nothing to optimize |
+| `Tuner()`, the default | random search | exhaustive, 1 to 10 latent variables | nothing |
+| `Tuner(search=GeneticSearch())` | genetic algorithm | exhaustive, 1 to 10 latent variables | nothing |
+| `Tuner(search=GridSearch())` | [default grid](tuning.md#default-grid) | exhaustive, 1 to 10 latent variables | nothing |
+| `None` or `False` | values of the constructor | number of the constructor | values of the constructor |
+
+The options of MLR are optimized only if [`space`](tuning.md#any-other-hyperparameter) contains them. The strategy is then that
+of SVM and RF.
 
 ### Worked cases
 
@@ -355,7 +358,7 @@ print(case_a.metadata["n_optimizations"])  # {'sources': 2, 'combinations': 1}
 These are three independent optimizations with a single configuration. **Three fitted models remain:** one SVM, one PLS
 and one RF. For a new sample, the first two predict `y` and the RF combines their predictions.
 
-**Case B: the same, with MLR as the final model.** Step 3 becomes a single fit, because MLR has no hyperparameters.
+**Case B: the same, with MLR as the final model.** Step 3 becomes a single fit, because MLR optimizes nothing by default.
 One SVM, one PLS and one MLR remain.
 
 ```python
@@ -364,6 +367,19 @@ case_b = HighLevelFusion(model=MLRRegressor(), source_models=models, tuner=genet
 print(case_b.metadata["n_optimizations"])  # {'sources': 2, 'combinations': 0}
 print(case_b.weights)                      # intercept and weight of each source
 ```
+
+The options of MLR are optimized if `space` has an entry for it. Here, the tuner decides whether negative weights are allowed. As the entry
+of PLS is absent, its default space is used:
+
+```python
+space = {"MLRRegressor": {"positive": [True, False]}}
+signs = HighLevelFusion(tuner=Tuner(space=space), **settings).run(two, y_cal)
+
+print(signs["xrf", "nir"].best_params)     # {'positive': ...}
+print(signs.metadata["n_optimizations"])   # {'sources': 2, 'combinations': 1}
+```
+
+[Any other hyperparameter](tuning.md#any-other-hyperparameter) of the models may be written in the same way.
 
 **Case C: a list of candidates.** Both models are optimized in both sources, which gives 4 optimizations. Each source
 keeps the candidate with the smallest RMSECV, and only these take part in the fusion.
@@ -454,6 +470,7 @@ are tried, whatever the `search` of the tuner, because this is fast and cannot m
 - `PLSRegressor()` without a number and without a search uses 2, the default of the library. A warning states in which argument, for
   example `extractor['xrf']`.
 - `GridSearch(one_standard_error=True)` applies to all PLS models of the fusion ([explanation](tuning.md#one-standard-error-rule)).
+- The other parameters of PLS accept a single value, e.g. `{"PLSRegressor": {"n_components": (1, 10), "scale": True}}`.
 
 ### How many optimizations
 
@@ -484,7 +501,7 @@ for RF (30 candidates).
 | `SVMRegressor()` | `kernel="rbf"`, `C=1`, `epsilon=0.1`, `gamma="scale"`, with a warning about `C` and `epsilon` |
 | `SVMRegressor(C=10, kernel="linear")` | the values given |
 | `RFRegressor()` | 100 trees, all variables in each split, unlimited depth |
-| `MLRRegressor()` | nothing to optimize |
+| `MLRRegressor()` | free coefficients and an intercept |
 | list in `source_models` | each candidate with its values; the smallest RMSECV is still selected |
 
 **Be careful with SVM.** `C` and `epsilon` are in the unit of `y`, hence the default values suit some units and not

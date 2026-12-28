@@ -84,13 +84,23 @@ samples, is fitted once. The entries are identified by the content of the data a
 
 ## Extending the package
 
-**Another model.** Create a subclass of `BaseModel` with the constructor, `parameter_kinds`, `default_space` and
-`_make_estimator`. Each default interval states how many points `GridSearch` uses. The model may then be used at the three
-levels of fusion. If its only hyperparameter is an integer with few values, as in PLS, set
-`exhaustive_search_only = True`, so that all of them are tried. The warnings about its values need no code: they follow the
-constructor, `default_space` and, if they are defined, `_inactive_parameters` (values without effect in combination with others)
-and `_effective_value` (values that are equivalent in data with few variables). Export it and add it to the lists of models
-in `tests/test_models.py`.
+**Another model.** Create a subclass of `BaseModel` that states:
+
+| Item | Content |
+|---|---|
+| constructor | **every** parameter of the scikit-learn estimator, with the same names and defaults, and `preprocessing` |
+| `parameter_kinds` | type of each parameter, except the seed: `real`, `integer`, `number` (number or fraction) or `categorical` |
+| `main_parameters` | those that are always shown in the results |
+| `technical_parameters` | those that do not change the predictions, such as `n_jobs` |
+| `default_space` | what is optimized when `space` is omitted, and how many points of each interval `GridSearch` uses; it may be empty |
+| `_make_estimator` | the scikit-learn estimator, usually `Estimator(**self._estimator_parameters())` |
+
+The model may then be used at the three levels of fusion. If only one integer with few values should be searched, as in PLS, set
+`exhaustive_search_only = True` and put it in `default_space`: all its values are tried, and the other parameters accept a single value
+in `space`. The warnings about the values need no code: they follow the items above and, if they are
+defined, `_inactive_parameters` (values without effect in combination with others) and `_effective_value` (values that are equivalent in
+data with few variables). Export it, add it to the lists of models in `tests/test_models.py` and write its table in
+[Models](models.md#all-parameters).
 
 **Another strategy.** Create a subclass of `SearchStrategy` with `describe` and `run`. Use
 `evaluate_candidates` for the cross-validation.

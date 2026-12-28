@@ -86,14 +86,15 @@ def test_the_number_and_the_fraction_are_different_options(search, small):
         assert list(map(type, history["max_features"])) == [int, float]
 
 
-def test_pls_equals_scikit_learn(small, fits):
+@pytest.mark.parametrize("scale", [False, True])
+def test_pls_equals_scikit_learn(scale, small, fits):
     X, y = small
     folds = KFold(5, shuffle=True, random_state=0)
     reference = GridSearchCV(
-        PLSRegression(scale=False), {"n_components": range(1, 7)}, cv=folds, scoring="neg_mean_squared_error"
+        PLSRegression(scale=scale), {"n_components": range(1, 7)}, cv=folds, scoring="neg_mean_squared_error"
     ).fit(X, y)
     fits.clear()
-    tuner = tune(small, None, PLSRegressor(), space=None)
+    tuner = tune(small, None, PLSRegressor(scale=scale), space=None)
     # One fit for each number and fold, the held-out predictions of the winner and the final model.
     assert fits == ["PLSRegression"] * (6 * 5 + 5 + 1)
     np.testing.assert_allclose(
@@ -101,6 +102,8 @@ def test_pls_equals_scikit_learn(small, fits):
     )
     assert tuner.best_params_ == reference.best_params_
     np.testing.assert_allclose(tuner.predict(X), reference.predict(X))
+    in_space = tune(small, None, PLSRegressor(), space={"n_components": (1, 6), "scale": scale})
+    np.testing.assert_array_equal(in_space.predict(X), tuner.predict(X))
 
 
 def test_pls_grid_equals_separate_fits(small):
@@ -130,7 +133,7 @@ def test_one_standard_error_prefers_fewer_components(small):
     limit = minimum["rmsecv"] + minimum["fold_sd"] / np.sqrt(5)
     expected = table.loc[table["rmsecv"] <= limit, "n_components"].min()
     assert simple.best_params_["n_components"] == expected < best.best_params_["n_components"]
-    with pytest.raises(ValueError, match="single integer hyperparameter"):
+    with pytest.raises(ValueError, match="a model that searches a single integer"):
         tune(small, GridSearch(True), space={**SPACE, "C": [1], "epsilon": [0.1, 1]})
 
 

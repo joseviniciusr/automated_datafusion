@@ -286,6 +286,35 @@ INDIVIDUAL = {
         forest(), {"max_features": ["sqrt", 0.3], "max_depth": (2, 4)}, FEW, 3,
         [r"^RFRegressor: with 3 columns, all values of max_features"],
     ),
+    # Values that do not change the predictions, only if they are compared.
+    "rf-technical": (
+        forest(), {"n_jobs": [1, 2], "max_depth": [2, 3]}, FEW, 6,
+        [r"^The space of the tuner optimizes n_jobs, which does not change the predictions of RFRegressor, so "
+         r"all its options are equivalent\. Remove n_jobs from space, or give it a single value\.$"],
+    ),
+    "svm-technical": (
+        S(epsilon=0.2), {"C": (1, 9), "verbose": [False, True], "cache_size": (100, 200)}, FEW, 6,
+        [r"optimizes cache_size and verbose, which do not change the predictions of SVMRegressor, "
+         r"so all their options are equivalent\. Remove cache_size and verbose from space, or give each of them"],
+    ),
+    "mlr-technical": (
+        M(), {"positive": [True, False], "copy_X": [True, False]}, GridSearch(), 6,
+        [r"optimizes copy_X, which does not change the predictions of MLRRegressor"],
+    ),
+    "mlr-useless": (
+        M(tol=0.1), {"positive": [True], "fit_intercept": [True, False]}, GridSearch(), 6,
+        [r"^tol=0.1 set in MLRRegressor has no effect with the other hyperparameters\. Remove tol\.$"],
+    ),
+    "pls-other-values": (
+        P(4, scale=True), None, None, 6, [r"^n_components=4 set in PLSRegressor will be ignored"],
+    ),
+    "pls-scale-replaced": (
+        P(scale=True), {"n_components": (1, 3), "scale": False}, None, 6,
+        [rf"^scale=True set in PLSRegressor will be replaced by scale=False, fixed in space\. {KEEP_ONE}"],
+    ),
+    "pls-scale-off": (
+        P(scale=True), OFF, None, 6, [r"^PLSRegressor is going to use n_components=2, the default of the"],
+    ),
     "rf-one-column": (
         forest(), {"max_features": [0.5, 1.0], "max_depth": (2, 4)}, FEW, 1,
         [r"^RFRegressor: with 1 column, .* no effect\. Remove max_features from space\.$"],
@@ -337,6 +366,13 @@ SILENT = {
     "rf-integers": (forest(), {"max_features": [1, 2]}, FEW, 2),
     "rf-many-columns": (forest(), {"max_features": (0.1, 0.9)}, FEW, 6),
     "rf-exact": (forest(), {"max_depth": [2, 3]}, FEW, 6),
+    "pls-other-parameters": (P(scale=True, copy=False), {"n_components": (1, 3), "tol": 1e-4}, None, 6),
+    "pls-off-scale": (P(3, scale=True, max_iter=100), OFF, None, 6),
+    "mlr": (M(fit_intercept=False), {"positive": [True, False]}, GridSearch(), 6),
+    "rf-other-parameters": (
+        forest(n_jobs=2), {"max_samples": (0.5, 0.9), "ccp_alpha": (0, 1), "verbose": 0, "criterion": "poisson"}, FEW, 6,
+    ),
+    "svm-technical-fixed": (S(epsilon=0.2, cache_size=100), {"C": (1, 9), "verbose": [False]}, FEW, 6),
     "svm-default-number": (S(epsilon=0.2), {"C": [1, 2]}, RandomSearch(), 6),
     "svm-grid": (S(epsilon=0.2), {"C": [1, 2]}, GridSearch(), 6),
 }
@@ -520,6 +556,22 @@ FUSIONS = {
         LOW, {"model": forest()}, Tuner(space={"RFRegressor": {"max_depth": 3}}),
         [r"^RFRegressor will not be optimized, because its space contains only fixed values\. .*_depth': 3"],
     ),
+    "pls-only-scale": (
+        MID, {"extractor": P(3)}, Tuner(space={"PLSRegressor": {"scale": True}}),
+        [r"^PLSRegressor will not be optimized, .*\{\*\*PLSRegressor\.default_space\(\), 'scale': True\}\}\.$"],
+    ),
+    # Values that do not change the predictions: one warning with all the places.
+    "technical": (
+        HIGH, {"model": forest(), "source_models": {"a": forest(), "b": P(3)}},
+        Tuner(search=FEW, space={"PLSRegressor": {}, "RFRegressor": {"n_jobs": [1, 2], "max_depth": [2, 3]}}),
+        [r"^The space of the tuner optimizes n_jobs, which does not change the predictions of RFRegressor "
+         r"\((model, source_models\['a'\]|source_models\['a'\], model)\), so all its options are equivalent"],
+    ),
+    # Linear regression follows the same rules when the space or the constructor mentions it.
+    "mlr-replaced": (
+        HIGH, {"model": M(positive=True)}, Tuner(space={"MLRRegressor": {"positive": [True, False]}}),
+        [r"^positive=True set in MLRRegressor \(model\) will be ignored, because space optimizes positive"],
+    ),
     # Fewer combinations than the number of candidates written.
     "few": (
         LOW, {"model": S(epsilon=0.2)}, Tuner(search=RandomSearch(7), space={"SVMRegressor": {"C": [1, 2]}}),
@@ -559,6 +611,35 @@ def test_messages_of_a_fusion(sources, observe):
     (text,) = [text for text in found.messages if "max_features" in text and "equivalent" in text]
     assert "with 2 columns (a+b, a+c, b+c) or 3 columns (a+b+c)" in text
     assert "Remove" not in text and "To compare" not in text
+
+
+def test_linear_regression_is_mentioned_only_if_the_user_configures_it(sources, observe):
+    """It has no default space, so that a message about it would only be noise."""
+    for arguments, space, expected in (
+        ({}, None, None),
+        ({}, {"MLRRegressor": {}}, None),
+        ({"model": M(positive=True)}, None, "Not optimized: MLRRegressor(positive=True)"),
+        ({}, {"MLRRegressor": {"positive": True}}, "Not optimized: MLRRegressor(positive=True)"),
+        ({}, {"MLRRegressor": {"positive": [True, False]}}, "MLRRegressor: optimized: positive"),
+    ):
+        found = observe(lambda a=arguments, s=space: fuse(sources, HIGH, Tuner(space=s), **a))
+        mentions = [text for text in found.messages if "MLRRegressor" in text and "Combination" not in text]
+        assert found.warnings == []
+        assert mentions == ([] if expected is None else [f"[HighLevelFusion] {expected}"])
+
+
+def test_technical_parameters_are_stored_but_not_shown(small, observe):
+    """Two results that differ only in them come from the same model."""
+    X, y = small
+    for model, name, value in (
+        (forest(random_state=0), "n_jobs", 2), (S(C=2, epsilon=0.2), "cache_size", 100),
+        (P(3), "tol", 1e-3), (M(), "copy_X", False),
+    ):  # fmt: skip
+        standard = observe(lambda model=model: train(model, OFF, X=X, y=y)).result
+        changed = type(model)(**{**model.get_params(deep=False), name: value})
+        other = observe(lambda changed=changed: train(changed, OFF, X=X, y=y)).result
+        assert repr(other) == repr(standard) and name not in repr(other)
+        assert other.metadata["parameters"] == {**standard.metadata["parameters"], name: value}
 
 
 def test_default_entries_are_described_only_beside_others(sources, observe):

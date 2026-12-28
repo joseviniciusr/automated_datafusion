@@ -32,9 +32,10 @@ print(tuner.search_history_.sort_values("rmsecv").head())
 | `GridSearch` | recommended | [default grid](#default-grid), 60 candidates | [default grid](#default-grid), 16 candidates |
 | `GeneticSearch` | replaced by the exhaustive search | for a finer search | possible, but slow |
 
-`MLRRegressor` has no hyperparameters, so there is nothing to optimize: use it directly, without a tuner.
+`MLRRegressor` optimizes nothing by default: use it directly, without a tuner. Its options, such as non-negative coefficients, are
+compared if `space` contains them, e.g. `space={"positive": [True, False]}`.
 
-**PLS has a single hyperparameter**, the number of latent variables. Trying all values is fast and cannot miss
+**PLS optimizes only the number of latent variables.** Trying all values is fast and cannot miss
 the best one, whereas a random or genetic search could only repeat or skip values. If one of them is
 requested, the exhaustive search is executed and a `UserWarning` explains the replacement. The strategy
 actually used is stored in `tuner.search_used_`. Each number is fitted separately in each fold: 10 numbers and 5 folds require 50 fits.
@@ -144,6 +145,59 @@ fusion, are described in [What happens in each situation](#what-happens-in-each-
 
 Distributions of SciPy are accepted by `RandomSearch`, and dimensions of `sklearn_genetic.space` by
 `GeneticSearch`.
+
+### Any other hyperparameter
+
+The default space contains only the hyperparameters that usually matter. **All the others of scikit-learn are accepted as well**, in the
+constructor and in `space`, in individual models and in data fusion. The [tables of parameters](models.md#all-parameters) list them.
+
+```python
+from auto_datafusion import RFRegressor
+
+forest = RFRegressor(n_estimators=20)
+few = RandomSearch(5)
+
+# Only what is written.
+space = {"ccp_alpha": (0, 0.1), "max_samples": (0.5, 0.9), "criterion": "absolute_error"}
+print(Tuner(forest, few, space, random_state=0, verbose=0).fit(X, y).best_params_)
+
+# The default space and one more hyperparameter.
+space = {**RFRegressor.default_space(), "max_leaf_nodes": [None, 10, 20]}
+print(Tuner(forest, few, space, random_state=0, verbose=0).fit(X, y).best_params_)
+
+# PLS: the number of latent variables is optimized, and the others receive a single value.
+space = {"n_components": (1, 15), "scale": True}
+print(Tuner(PLSRegressor(), space=space, random_state=0, verbose=0).fit(X, y).best_params_)
+```
+
+- **Names and values are verified by scikit-learn**, before any fit. A wrong name or value causes its own error, which lists what is
+  accepted.
+- **Combinations that scikit-learn refuses are discarded** during the search, with a warning that states the reason. An example is
+  `max_samples` with `bootstrap=False`.
+- **PLS compares only numbers of latent variables.** `scale` is a step of preprocessing. To compare scaled and unscaled data, fit one model
+  with each option.
+- **Technical parameters**, such as `n_jobs`, do not change the predictions. They are accepted, but comparing them causes a warning.
+- `random_state` and `preprocessing` are not accepted in `space`. Give them in the constructor.
+- With `GridSearch`, continuous intervals of parameters outside the default space must be written as lists.
+
+More hyperparameters do not necessarily give a better model. With the same number of candidates, a larger space is explored less densely
+([details](decisions.md#search)).
+
+### Number or fraction
+
+Four hyperparameters of the random forest accept a number of samples or variables, or a fraction of them: `max_features`,
+`max_samples`, `min_samples_leaf` and `min_samples_split`. The rule is that of scikit-learn: **an integer is a number, and a decimal is a
+fraction**. It also applies to intervals:
+
+| In `space` | Values tried |
+|---|---|
+| `"max_samples": (10, 50)` | 10, 11, ..., 50 samples |
+| `"max_samples": (0.5, 1)` | from 50 % to 100 % of the samples; one decimal limit is enough |
+| `"max_samples": (0, 1)` | fractions, since 0 is not a valid number of samples |
+| `"max_features": [1, 1.0]` | one variable, and all variables |
+
+In all other hyperparameters, how the limits are typed makes no difference: `"C": (1, 50)` is continuous, and `"max_depth": (2, 10)`
+contains integers.
 
 ### Default space
 
@@ -368,7 +422,7 @@ fit_report(Tuner(SVMRegressor(C=10)), X, y)
 | 20 | `RFRegressor(n_estimators=300)` | `max_features`, `min_samples_leaf`, `max_depth` | `n_estimators=300` | – |
 | 21 | `RFRegressor(max_depth=5)` | `max_features`, `min_samples_leaf`, `max_depth` | – | **warning**: `max_depth=5 set in RFRegressor will be ignored` |
 | 22 | `RFRegressor()`, 3 variables | `max_features`, `min_samples_leaf`, `max_depth` | – | message: `with 3 columns, all values of max_features in the space are equivalent to max_features=1` |
-| 23 | `MLRRegressor()` | – | – | **error**: `MLRRegressor has no hyperparameters` |
+| 23 | `MLRRegressor()` | – | – | **error**: `MLRRegressor optimizes no hyperparameter by default` |
 
 ### Individual model with a tuner and with `space`
 
@@ -393,7 +447,7 @@ fit_report(Tuner(SVMRegressor(C=10), space={"epsilon": (0.01, 1, "log")}), X, y)
 | 34 | `SVMRegressor(kernel="linear")` | `{"gamma": (0.01, 1)}` | – | – | **error**: `There is nothing to be optimized: gamma has no effect with the other values` |
 | 35 | `SVMRegressor()` | `{"C": 10}` | – | – | **error**: `There is nothing to be optimized: space contains only fixed values` |
 | 36 | `SVMRegressor()` | `{}` | – | – | **error**: `There is nothing to be optimized: space is empty` |
-| 37 | `SVMRegressor()` | `{"c": (1, 10)}` | – | – | **error**: `Did you mean 'C'?` |
+| 37 | `SVMRegressor()` | `{"c": (1, 10)}` | – | – | **error**: `Invalid parameter 'c' for estimator SVMRegressor()` |
 
 A list with a single option is a fixed value.
 
@@ -420,7 +474,7 @@ A list with a single option is a fixed value.
 | 49 | `RFRegressor()` | `{**RFRegressor.default_space(), "max_depth": 4}` | `max_features`, `min_samples_leaf` | `max_depth=4` | – |
 | 50 | `RFRegressor()`, 3 variables | `{"max_features": (0.1, 0.5), "max_depth": [4, 8]}` | `max_features`, `max_depth` | – | **warning**: `RFRegressor: with 3 columns, all values of max_features in the space are equivalent to max_features=1` |
 | 51 | `RFRegressor()`, 3 variables | `{"max_features": [1, 2, 3]}` | `max_features` | – | message: `all 3 combinations of the space, fewer than` |
-| 52 | `MLRRegressor()` | `{"C": 10}` | – | – | **error**: `MLRRegressor has no hyperparameters` |
+| 52 | `MLRRegressor()` | `{"C": 10}` | – | – | **error**: `Invalid parameter 'C' for estimator MLRRegressor()` |
 
 ### Strategy of an individual model
 
@@ -430,10 +484,10 @@ fit_report(Tuner(SVMRegressor(epsilon=0.2), search=RandomSearch(20), space={"C":
 
 | # | Model | `search` | `space` | Candidates | Response |
 |---|---|---|---|---|---|
-| 53 | `PLSRegressor()` | `RandomSearch()` | omitted | 10 | **warning**: `PLSRegressor has a single integer hyperparameter (n_components), so RandomSearch was replaced` |
-| 54 | `PLSRegressor()` | `GeneticSearch()` | omitted | 10 | **warning**: `PLSRegressor has a single integer hyperparameter (n_components), so GeneticSearch was replaced` |
+| 53 | `PLSRegressor()` | `RandomSearch()` | omitted | 10 | **warning**: `PLSRegressor optimizes only n_components, an integer, so RandomSearch was replaced` |
+| 54 | `PLSRegressor()` | `GeneticSearch()` | omitted | 10 | **warning**: `PLSRegressor optimizes only n_components, an integer, so GeneticSearch was replaced` |
 | 55 | `PLSRegressor()` | `GridSearch(one_standard_error=True)` | omitted | 10 | – |
-| 56 | `SVMRegressor()` | `GridSearch(one_standard_error=True)` | omitted | – | **error**: `one_standard_error requires a model with a single integer hyperparameter, such as PLSRegressor` |
+| 56 | `SVMRegressor()` | `GridSearch(one_standard_error=True)` | omitted | – | **error**: `one_standard_error requires a model that searches a single integer, such as the number of latent variables of PLSRegressor` |
 | 57 | `SVMRegressor()` | omitted | omitted | 60 | – |
 | 58 | `RFRegressor()` | omitted | omitted | 30 | – |
 | 59 | `RFRegressor()` | `RandomSearch()` | omitted | 60 | – |
@@ -555,6 +609,49 @@ HighLevelFusion(SVMRegressor(), tuner=Tuner(search=RandomSearch(20)))
 | 124 | `HighLevelFusion(SVMRegressor(), tuner=Tuner(search=GridSearch(one_standard_error=True)))` | sources: `n_components`, 1 to 10; fusion: `kernel`, `C`, `epsilon`, `gamma` | message: `one_standard_error applies to PLSRegressor; SVMRegressor: the candidate with the smallest error is selected` |
 | 125 | `LowLevelFusion(SVMRegressor(), tuner=Tuner(search=GridSearch(one_standard_error=True)))` | – | **error**: `GridSearch(one_standard_error=True) applies only to the number of latent variables` |
 
+### Hyperparameters outside the default space
+
+Every parameter of scikit-learn follows the rules above ([explanation](#any-other-hyperparameter)).
+
+```python
+fit_report(Tuner(RFRegressor(), space={"ccp_alpha": (0, 0.1), "max_samples": (0.5, 0.9)}), X, y)
+```
+
+| # | Model | `space` | Optimized | Values used | Response |
+|---|---|---|---|---|---|
+| 126 | `RFRegressor()` | `{"ccp_alpha": (0, 0.1), "max_samples": (0.5, 0.9)}` | `ccp_alpha`, `max_samples` | `n_estimators=100` | – |
+| 127 | `RFRegressor()` | `{**RFRegressor.default_space(), "max_leaf_nodes": [None, 10, 20]}` | `max_features`, `min_samples_leaf`, `max_depth`, `max_leaf_nodes` | – | – |
+| 128 | `RFRegressor(n_jobs=2)` | `{"max_samples": (0, 1), "criterion": "absolute_error"}` | `max_samples` | `n_jobs=2`, `criterion="absolute_error"` | – |
+| 129 | `RFRegressor()` | `{"max_depth": (2, 8), "n_jobs": [1, 2]}` | `max_depth`, `n_jobs` | – | **warning**: `The space of the tuner optimizes n_jobs, which does not change the predictions of RFRegressor` |
+| 130 | `RFRegressor()` | `{"bootstrap": [True, False], "max_samples": (0.5, 0.9)}` | `bootstrap`, `max_samples` | – | **warning**: `... candidates failed and were discarded. First failure: bootstrap=False` |
+| 131 | `RFRegressor()` | `{"alpha": (0, 1)}` | – | – | **error**: `Invalid parameter 'alpha' for estimator RFRegressor()` |
+| 132 | `RFRegressor()` | `{"criterion": ["squared_error", "x"]}` | – | – | **error**: `The 'criterion' parameter of RandomForestRegressor must be ... Got 'x' instead` |
+| 133 | `RFRegressor()` | `{"random_state": [1, 2]}` | – | – | **error**: `'random_state' cannot be part of space: a seed is not a hyperparameter` |
+| 134 | `PLSRegressor(scale=True)` | omitted | `n_components`, 1 to 10 | `scale=True` | – |
+| 135 | `PLSRegressor()` | `{"n_components": (1, 15), "scale": True}` | `n_components`, 1 to 15 | `scale=True` | – |
+| 136 | `PLSRegressor()` | `{"n_components": (1, 15), "scale": [True, False]}` | – | – | **error**: `PLSRegressor optimizes only n_components, so 'scale' must have a single value in space` |
+| 137 | `PLSRegressor()` | `{"scale": True}` | – | – | **error**: `There is nothing to be optimized: space contains only fixed values` |
+| 138 | `MLRRegressor()` | `{"positive": [True, False]}` | `positive` | `fit_intercept=True` | message: `all 2 combinations of the space, fewer than` |
+
+In a random forest, integers are numbers and decimals are fractions ([explanation](#number-or-fraction)):
+
+| # | Model | `search` | `space` | Candidates | Response |
+|---|---|---|---|---|---|
+| 139 | `RFRegressor()` | `GridSearch()` | `{"min_samples_leaf": (1, 5)}` | 5 | – |
+| 140 | `RFRegressor()` | `GridSearch()` | `{"max_features": (0.1, 1)}` | 4 | – |
+| 141 | `RFRegressor()` | `GridSearch()` | `{"max_features": [1, 1.0]}` | 2 | – |
+
+In a fusion, linear regression is optimized only if `space` contains it:
+
+| # | Fusion | `space` | Optimized | Values used | Response |
+|---|---|---|---|---|---|
+| 142 | `HighLevelFusion()` | `{"MLRRegressor": {"positive": [True, False]}}` | sources: `n_components`, 1 to 10; fusion: `positive` | – | message: `default space, because the space of the tuner has no entry for PLSRegressor` |
+| 143 | `HighLevelFusion()` | `{"MLRRegressor": {"positive": True}}` | sources: `n_components`, 1 to 10; fusion: nothing | fusion: `positive=True` | message: `default space, because the space of the tuner has no entry for PLSRegressor` |
+| 144 | `HighLevelFusion()` | `{"MLRRegressor": {"C": 10}}` | – | – | **error**: `Invalid parameter 'C' for estimator MLRRegressor()` |
+| 145 | `MidLevelFusion(extractor=PLSRegressor(scale=True))` | `{"PLSRegressor": {"n_components": (1, 5)}}` | sources: `n_components`, 1 to 5; fusion: nothing | sources: `scale=True` | – |
+| 146 | `LowLevelFusion()` | `{"PLSRegressor": {"scale": True}}` | sources: nothing; fusion: nothing | sources: `n_components=2`, `scale=True` | **warning**: `PLSRegressor will not be optimized, because its space contains only fixed values` |
+| 147 | `LowLevelFusion(RFRegressor())` | `{"RFRegressor": {"ccp_alpha": (0, 0.1), "n_jobs": [1, 2]}}` | sources: `ccp_alpha`, `n_jobs`; fusion: `ccp_alpha`, `n_jobs` | – | **warning**: `The space of the tuner optimizes n_jobs, which does not change the predictions of RFRegressor (model)` |
+
 ### List of warnings
 
 The names of the models, the hyperparameters and the values are filled in according to your code. In a fusion, the argument that contains
@@ -576,7 +673,9 @@ those that you add to the package.
 | `RandomSearch(n_iter=...) is going to evaluate only` | the lists of `space` have fewer combinations than the candidates requested | give intervals or longer lists, or omit the number | 63, 122 |
 | `... was replaced by an exhaustive GridSearch` | PLS always tries all values | omit `search` | 53, 54 |
 | `... has no effect in this fusion, since` | the strategy was given, but nothing in the fusion uses it | omit `search`, or optimize a model that uses it | 118, 119, 120 |
-| `... will not be optimized, because its space contains only fixed values` | an entry without an interval turns the search of the model off | start from `default_space()`, or give all values that matter | 101 |
+| `... will not be optimized, because its space contains only fixed values` | an entry without an interval turns the search of the model off | start from `default_space()`, or give all values that matter | 101, 146 |
+| `The space of the tuner optimizes ... not change the predictions of` | [technical parameters](models.md#all-parameters) change only how the calculation is made | give a single value, or remove them from `space` | 129, 147 |
+| `... candidates failed and were discarded` | scikit-learn refused some combinations, for the reason stated | remove the incompatible options | 130 |
 | `The space of the tuner mentions ... which is not used in this fusion` | the entry belongs to a model that is absent | remove it; it is harmless | 115 |
 
 ### List of messages
@@ -589,8 +688,8 @@ They are shown with `verbose` equal to 1 or 2.
 | `n_components is limited by the size of the data to` | the same in a fusion | 84, 89 |
 | `all values of max_features in the space are equivalent` | the **default** interval has no effect with few variables; the other hyperparameters are optimized normally | 22, 87 |
 | `without effect:` | an item of `space` does not apply to the kernel chosen; a warning is added if the item was not copied from `default_space()` | 32, 33 |
-| `all ... combinations of the space, fewer than n_iter` | the lists of `space` have fewer combinations than the candidates of the search, and all of them are evaluated | 29, 30, 51, 63, 64 |
-| `default space, because the space of the tuner has no entry for` | a model absent from `space` is optimized with its default space | 112, 113, 115 |
+| `all ... combinations of the space, fewer than n_iter` | the lists of `space` have fewer combinations than the candidates of the search, and all of them are evaluated | 29, 30, 51, 63, 64, 138 |
+| `default space, because the space of the tuner has no entry for` | a model absent from `space` is optimized with its default space | 112, 113, 115, 142, 143 |
 | `all numbers of latent variables are tried; ... applies to` | the strategy is used by the other models, not by PLS | 121 |
 | `one_standard_error applies to` | the option is used by PLS, not by the other models | 124 |
 

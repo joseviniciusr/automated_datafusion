@@ -18,9 +18,9 @@ explicitly, e.g. ``space={**RFRegressor.default_space(), "n_estimators": (50, 50
 search covers ``max_features``, ``min_samples_leaf`` and ``max_depth``.
 
 Forests are the slowest models of the package, hence their default random search tries 30
-candidates instead of 60. Parallel execution is controlled by ``n_jobs`` of the
-:class:`~auto_datafusion.tuning.Tuner`; the forest itself uses a single process, because
-two levels of parallelism compete for the same cores.
+candidates instead of 60. Parallel execution is usually controlled by ``n_jobs`` of the
+:class:`~auto_datafusion.tuning.Tuner`. The forest has its own ``n_jobs``, which helps when a single
+large forest is fitted. If both are greater than 1, the two levels compete for the same cores.
 
 Reproducibility
 ---------------
@@ -74,6 +74,34 @@ class RFRegressor(RegressorMixin, BaseModel):
         Steps applied to ``X``. **The order of the list is the order of execution**: with
         ``[SNV(), MeanCenter()]``, SNV is applied first. The steps are learned from calibration
         and propagated to new data in the same order.
+    criterion : {"squared_error", "absolute_error", "poisson"}, default="squared_error"
+        Quantity that each split reduces. It is not the ``criterion`` of the tuner, which compares
+        models. ``"poisson"`` requires a non-negative target.
+    min_weight_fraction_leaf : float, default=0.0
+        Minimum fraction of the total weight of the samples in a leaf.
+    max_leaf_nodes : int or None, default=None
+        Maximum number of leaves of each tree; unlimited when ``None``.
+    min_impurity_decrease : float, default=0.0
+        Smallest reduction of the impurity that justifies a split, in the squared unit of the target
+        when ``criterion="squared_error"``.
+    max_samples : int, float or None, default=None
+        Number (or fraction) of samples drawn for each tree; as many as there are when ``None``. It
+        requires ``bootstrap=True``.
+    ccp_alpha : float, default=0.0
+        Penalty of the size of the trees in the pruning, in the squared unit of the target when
+        ``criterion="squared_error"``.
+    monotonic_cst : array-like of int of shape (n_features,) or None, default=None
+        For each variable that reaches the forest, 1 if the prediction can only increase with it, -1 if
+        it can only decrease and 0 if it is free.
+    oob_score : bool or callable, default=False
+        Whether to evaluate the forest with the samples that each tree did not use. The result is found
+        in ``estimator_.oob_score_`` and does not change the predictions.
+    n_jobs : int or None, default=None
+        Number of threads of the forest; ``None`` means 1.
+    verbose : int, default=0
+        Whether scikit-learn prints the progress of the forest.
+    warm_start : bool, default=False
+        Without effect in this package, in which each fit creates a new forest.
 
     Attributes
     ----------
@@ -94,16 +122,33 @@ class RFRegressor(RegressorMixin, BaseModel):
     parameter_kinds: ClassVar[dict[str, str]] = {
         "n_estimators": "integer",
         "max_depth": "integer",
-        "min_samples_split": "integer",
-        "min_samples_leaf": "integer",
-        "max_features": "real",
+        "min_samples_split": "number",
+        "min_samples_leaf": "number",
+        "max_features": "number",
         "bootstrap": "categorical",
+        "criterion": "categorical",
+        "min_weight_fraction_leaf": "real",
+        "max_leaf_nodes": "integer",
+        "min_impurity_decrease": "real",
+        "max_samples": "number",
+        "ccp_alpha": "real",
+        "monotonic_cst": "categorical",
+        "oob_score": "categorical",
+        "n_jobs": "integer",
+        "verbose": "integer",
+        "warm_start": "categorical",
     }
     main_parameters: ClassVar[tuple[str, ...]] = (
         "n_estimators",
         "max_depth",
         "min_samples_leaf",
         "max_features",
+    )
+    technical_parameters: ClassVar[tuple[str, ...]] = (
+        "oob_score",
+        "n_jobs",
+        "verbose",
+        "warm_start",
     )
     default_n_iter: ClassVar[int] = 30
 
@@ -117,6 +162,18 @@ class RFRegressor(RegressorMixin, BaseModel):
         bootstrap: bool = True,
         random_state: int | None = None,
         preprocessing: Any = None,
+        *,
+        criterion: str = "squared_error",
+        min_weight_fraction_leaf: float = 0.0,
+        max_leaf_nodes: int | None = None,
+        min_impurity_decrease: float = 0.0,
+        max_samples: int | float | None = None,
+        ccp_alpha: float = 0.0,
+        monotonic_cst: Any = None,
+        oob_score: Any = False,
+        n_jobs: int | None = None,
+        verbose: int = 0,
+        warm_start: bool = False,
     ):
         self.n_estimators = n_estimators
         self.max_depth = max_depth
@@ -126,6 +183,17 @@ class RFRegressor(RegressorMixin, BaseModel):
         self.bootstrap = bootstrap
         self.random_state = random_state
         self.preprocessing = preprocessing
+        self.criterion = criterion
+        self.min_weight_fraction_leaf = min_weight_fraction_leaf
+        self.max_leaf_nodes = max_leaf_nodes
+        self.min_impurity_decrease = min_impurity_decrease
+        self.max_samples = max_samples
+        self.ccp_alpha = ccp_alpha
+        self.monotonic_cst = monotonic_cst
+        self.oob_score = oob_score
+        self.n_jobs = n_jobs
+        self.verbose = verbose
+        self.warm_start = warm_start
 
     @classmethod
     def default_space(cls) -> dict[str, Any]:
@@ -159,7 +227,5 @@ class RFRegressor(RegressorMixin, BaseModel):
         return max(1, int(functions[value](n_features))) if value in functions else value
 
     def _make_estimator(self) -> RandomForestRegressor:
-        """Create the estimator, restricted to one process."""
-        parameters = self.get_params(deep=False)
-        parameters.pop("preprocessing")
-        return RandomForestRegressor(n_jobs=1, **parameters)
+        """Create the estimator."""
+        return RandomForestRegressor(**self._estimator_parameters())

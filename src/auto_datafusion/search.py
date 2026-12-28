@@ -354,9 +354,9 @@ class GridSearch(SearchStrategy):
     Parameters
     ----------
     one_standard_error : bool, default=False
-        Only for models with a single integer hyperparameter, such as PLS. Instead of the smallest
-        criterion, select the **smallest number of latent variables** whose criterion lies within
-        one standard error of the smallest one. It favors simpler models.
+        Only for models that search a single integer, such as the number of latent variables of PLS.
+        Instead of the smallest criterion, select the **smallest number of latent variables** whose
+        criterion lies within one standard error of the smallest one. It favors simpler models.
 
     Notes
     -----
@@ -417,9 +417,9 @@ class GridSearch(SearchStrategy):
         problem.space.convert("to_list", "GridSearch")
         if self.one_standard_error and not problem.model.exhaustive_search_only:
             raise ValueError(
-                "one_standard_error requires a model with a single integer hyperparameter, such "
-                f"as PLSRegressor. {type(problem.model).__name__} has no unique order of "
-                "complexity."
+                "one_standard_error requires a model that searches a single integer, such as the "
+                f"number of latent variables of PLSRegressor. {type(problem.model).__name__} has no "
+                "unique order of complexity."
             )
 
     def describe(self, problem: SearchProblem) -> str:

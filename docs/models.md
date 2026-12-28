@@ -8,12 +8,13 @@ execution](preprocessing.md#order-of-the-steps).
 |---|---|---|---|---|
 | Relationship | linear | linear or nonlinear | nonlinear | linear |
 | [Affected by the scale of `X`](#effect-of-scaling) | yes | yes | practically no | no |
-| Main hyperparameters | `n_components` | `kernel`, `C`, `epsilon`, `gamma` | `max_features`, `min_samples_leaf`, `max_depth` | none |
+| Optimized by default | `n_components` | `kernel`, `C`, `epsilon`, `gamma` | `max_features`, `min_samples_leaf`, `max_depth` | nothing |
 | Number of variables | any | any | any | fewer than samples |
 | Speed | very fast | fast | slower | immediate |
 | Interpretation | scores, VIP, explained variance | limited | through `estimator_` | coefficients |
 
-The fitted scikit-learn object is always available in `estimator_`.
+Every model accepts **all parameters** of the corresponding scikit-learn estimator, which are listed in
+[All parameters](#all-parameters). The fitted scikit-learn object is always available in `estimator_`.
 
 ## PLS
 
@@ -31,7 +32,21 @@ print(pls.explained_variance())        # percentages for X and y
 
 - Variables with VIP above 1 are usually regarded as relevant.
 - The cumulative explained variance of `y` equals 100 times the calibration `R2`.
-- `X` is always centered by the algorithm. It is scaled only if you request a scaling step.
+- `X` is always centered by the algorithm. It is scaled only if you request it.
+
+**`scale=True` or `AutoScaler()`?** Both divide each variable by its standard deviation and give the same predictions, scores, VIP
+and explained variances:
+
+```python
+import numpy as np
+
+option = PLSRegressor(n_components=4, scale=True).fit(X, y)
+print(np.allclose(option.predict(X), pls.predict(X)))          # True
+```
+
+`AutoScaler()` is recommended because it is a visible step, whose position among the others is explicit. `scale=True` always acts
+after all steps of `preprocessing`. Using both is harmless but redundant. `scale=True` also divides `y`, which changes nothing in the
+result: the predictions return to the original unit.
 
 ## SVM
 
@@ -45,7 +60,10 @@ print(svm.evaluate(X, y).RMSE)
 - `C` and `epsilon` are in the unit of `y`: errors smaller than `epsilon` are ignored.
 - `gamma` depends on the scale of the preprocessed `X`.
 - `max_iter` limits the iterations of the solver. If a `ConvergenceWarning` appears, the fit was interrupted,
-  usually because `C` is very large or the data were not scaled.
+  usually because `C` is very large or the data were not scaled. The limit of 100 000 prevents a candidate from occupying the
+  computer for hours. `SVMRegressor(max_iter=-1)` removes it, as in scikit-learn.
+- `kernel` also accepts a function that receives two matrices and returns their products. Define it with `def` in a file `.py` that can
+  be imported. A `lambda` works in an individual model, but it cannot be saved nor used in the sources of `HighLevelFusion`.
 - **During an optimization**, this warning states how many fits were interrupted, for example `(issued 27 times during the
   search)`. They are usually those of candidates with the linear kernel and a large `C`. Such candidates are compared by the
   error that they reached, and the others are not affected. What matters is the selected model: `model.estimator_.fit_status_`
@@ -64,6 +82,12 @@ importances = forest.estimator_.feature_importances_
 - More trees do not cause overfitting; they only take longer. For this reason, `n_estimators` is not part of
   the default search.
 - Set `random_state` to obtain the same forest again.
+- **`criterion` of the forest is not that of the tuner.** `RFRegressor(criterion="absolute_error")` defines how each tree is divided,
+  whereas `Tuner(criterion="maecv")` defines how models are compared.
+- **`n_jobs` exists in the forest and in the tuner**, and does not change the result. In an optimization, prefer
+  `Tuner(..., n_jobs=-1)`, which trains several candidates at the same time. `RFRegressor(n_jobs=-1)` is useful for a single large
+  forest. With both, the two levels compete for the same cores.
+- `max_samples`, the part of the samples that each tree receives, requires `bootstrap=True`.
 
 **`max_features`** is the number of variables examined in each split. An integer is the number itself, and a fraction is multiplied by
 the number of variables and rounded down, with a minimum of 1. Hence `1` means **one** variable and `1.0`, the default, **all** of them.
@@ -92,10 +116,97 @@ mlr = MLRRegressor().fit(first_channels, y)
 print(mlr.estimator_.intercept_, mlr.estimator_.coef_)
 ```
 
-- It has an intercept and no restriction on the coefficients. There are no hyperparameters.
+- By default, it has an intercept and no restriction on the coefficients, and nothing is optimized.
+- `MLRRegressor(positive=True)` does not allow negative coefficients. As the final model of a high-level fusion, it gives
+  [weights that are not negative](high_level_fusion.md#weights).
 - It needs fewer variables than samples. With more variables, infinitely many solutions fit the data exactly, and an error
   suggests PLS.
 - Its main use is as the final model of [data fusion](fusion.md): a few scores (mid level) or predictions (high level).
+
+## All parameters
+
+The constructors have the names, the meaning and, with two exceptions, the default values of scikit-learn. All of them may also be
+written in the [`space`](tuning.md#any-other-hyperparameter) of a tuner, except `random_state` and `preprocessing`.
+
+| Use | Meaning |
+|---|---|
+| default | optimized when `space` is omitted |
+| space | optimized if `space` contains an interval or a list |
+| single value | accepted in `space` only as a single value |
+| technical | does not change the predictions, only how they are computed; comparing its values causes a warning |
+| – | not accepted in `space` |
+
+The type states how an interval is read: `real` is continuous, `integer` contains whole numbers, `number` follows the
+[rule of the number and the fraction](tuning.md#number-or-fraction), and `options` requires a list.
+
+Technical parameters do not appear in tables, messages and names of models, so that `RFRegressor(n_jobs=4)` is not taken for another
+model. All values used are stored in `result.metadata["parameters"]`.
+
+### PLSRegressor
+
+| Parameter | Default | Type | Use | Meaning |
+|---|---|---|---|---|
+| `n_components` | `2` | integer | default | number of latent variables |
+| `scale` | `False` | options | single value | divides the variables and the target by their standard deviations |
+| `max_iter` | `500` | integer | technical | limit of iterations, of which a single target needs only one |
+| `tol` | `1e-06` | real | technical | tolerance of these iterations |
+| `copy` | `True` | options | technical | copies the data inside scikit-learn; your data are never modified |
+
+### SVMRegressor
+
+| Parameter | Default | Type | Use | Meaning |
+|---|---|---|---|---|
+| `kernel` | `'rbf'` | options | default | shape of the relationship: `rbf`, `linear`, `poly`, `sigmoid` or a function |
+| `C` | `1.0` | real | default | penalty of the errors |
+| `epsilon` | `0.1` | real | default | error that is not penalized |
+| `gamma` | `'scale'` | real | default | reach of each sample; not used by the linear kernel |
+| `degree` | `3` | integer | space | degree of the `poly` kernel |
+| `coef0` | `0.0` | real | space | constant of the `poly` and `sigmoid` kernels |
+| `tol` | `0.001` | real | space | precision at which the solver stops |
+| `shrinking` | `True` | options | space | heuristic that may accelerate the solver |
+| `max_iter` | `100000` | integer | space | limit of iterations; `-1` removes it |
+| `cache_size` | `200` | real | technical | memory for the kernel, in MB |
+| `verbose` | `False` | options | technical | messages of the solver |
+
+### RFRegressor
+
+| Parameter | Default | Type | Use | Meaning |
+|---|---|---|---|---|
+| `n_estimators` | `100` | integer | space | number of trees |
+| `max_depth` | `None` | integer | default | maximum depth of each tree |
+| `min_samples_split` | `2` | number | space | samples needed to divide a node |
+| `min_samples_leaf` | `1` | number | default | samples that each leaf must keep |
+| `max_features` | `1.0` | number | default | variables examined in each division |
+| `bootstrap` | `True` | options | space | whether each tree receives a random draw of the samples |
+| `random_state` | `None` | – | – | seed |
+| `criterion` | `'squared_error'` | options | space | error that each division reduces: `squared_error`, `absolute_error` or `poisson` |
+| `min_weight_fraction_leaf` | `0.0` | real | space | minimum fraction of the samples that each leaf must keep |
+| `max_leaf_nodes` | `None` | integer | space | maximum number of leaves |
+| `min_impurity_decrease` | `0.0` | real | space | smallest gain that justifies a division, in the squared unit of `y` |
+| `max_samples` | `None` | number | space | samples that each tree receives |
+| `ccp_alpha` | `0.0` | real | space | pruning: penalty of each leaf, in the squared unit of `y` |
+| `monotonic_cst` | `None` | options | space | for each variable, 1 if the prediction can only increase with it, -1 if it can only decrease, 0 if free |
+| `oob_score` | `False` | options | technical | evaluation with the samples that each tree did not receive, in `estimator_.oob_score_` |
+| `n_jobs` | `None` | integer | technical | threads of the forest |
+| `verbose` | `0` | integer | technical | messages of scikit-learn |
+| `warm_start` | `False` | options | technical | no effect, since each fit creates a new forest |
+
+### MLRRegressor
+
+| Parameter | Default | Type | Use | Meaning |
+|---|---|---|---|---|
+| `positive` | `False` | options | space | forbids negative coefficients |
+| `fit_intercept` | `True` | options | space | whether there is an intercept |
+| `tol` | `1e-06` | real | space | ignores directions of `X` that are almost redundant; not used with `positive=True` |
+| `copy_X` | `True` | options | technical | copies the data inside scikit-learn; your data are never modified |
+| `n_jobs` | `None` | integer | technical | threads; no effect with a single target |
+
+### Differences from scikit-learn
+
+| Parameter | scikit-learn | Here | Reason |
+|---|---|---|---|
+| `scale` of `PLSRegressor` | `True` | `False` | scaling is a choice of preprocessing, which should be visible and may be harmful, as in many spectra |
+| `max_iter` of `SVMRegressor` | `-1`, no limit | `100000` | one difficult candidate could otherwise take hours |
 
 ## Effect of scaling
 

@@ -19,9 +19,9 @@ message   the package describes what it does by default; shown if ``verbose`` is
 
 Rules
 -----
-The explanations follow what each model declares (``parameter_kinds``, ``default_space``,
-``exhaustive_search_only``, ``_inactive_parameters`` and ``_effective_value``), and never the name of
-its class. They hence apply to models added later.
+The explanations follow what each model declares (``parameter_kinds``, ``technical_parameters``,
+``default_space``, ``exhaustive_search_only``, ``_inactive_parameters`` and ``_effective_value``), and
+never the name of its class. They hence apply to models added later.
 
 A value equal to the default of the library is treated as if it had not been written, because
 scikit-learn stores the values of a constructor, not whether they were given.
@@ -94,6 +94,7 @@ def explain_tuned_model(
     """
     owner = type(model).__name__
     found = _replaced(model, given, space, shared) + _without_effect(model, given, space)
+    found += _technical(model, space)
     if shared and given and not space.dimensions and not _useless_entries(model, given, space):
         found += _only_fixed_values(model, given)
     if values := _chosen_by_nobody(model, given, space):
@@ -193,12 +194,13 @@ def _only_fixed_values(model: Any, given: Mapping[str, Any]) -> list[str]:
 
 def _number_by_default(model: Any, reason: str, shared: bool) -> list[str]:
     """Explain the use of a number of latent variables that nobody chose."""
-    if not model.exhaustive_search_only or model._changed_parameters():
+    number = {name: getattr(model, name) for name in model.default_space()}
+    if not model.exhaustive_search_only or number.keys() & model._changed_parameters().keys():
         return []
     owner = type(model).__name__
     tuner = "let the tuner choose it" if shared else f"let Tuner({owner}()) choose it"
     return [
-        f"{owner}{WHERE} is going to use {format_params(model._reported_parameters())}, the default of "
+        f"{owner}{WHERE} is going to use {format_params(number)}, the default of "
         f"the library, because {reason}. Give the number suitable for the data, e.g. {owner}(4), or "
         f"{tuner}. {_DELIBERATE}"
     ]
@@ -219,6 +221,19 @@ def _unit_of_y(names: Iterable[str]) -> str:
         f"Suitable values of {_listed(names)} depend on the unit of y, so the errors may be much larger "
         "than necessary."
     )
+
+
+def _technical(model: Any, space: ResolvedSpace) -> list[str]:
+    """Explain that the values of a technical parameter to be compared give the same predictions."""
+    names = [name for name in space.dimensions if name in model.technical_parameters]
+    if not names:
+        return []
+    owner, one = type(model).__name__, len(names) == 1
+    return [
+        f"The space of the tuner optimizes {_listed(names)}, which {'does' if one else 'do'} not change "
+        f"the predictions of {owner}{WHERE}, so all {'its' if one else 'their'} options are equivalent. "
+        f"Remove {_listed(names)} from space, or give {'it' if one else 'each of them'} a single value."
+    ]
 
 
 # --------------------------------------------------------------------------- values without effect

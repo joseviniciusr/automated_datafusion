@@ -236,6 +236,60 @@ def test_effect_of_none_and_false_is_the_documented_one(argument, value):
         assert fusion(**arguments).run(data.X, data.y).best_combination == tuple(data.X)
 
 
+MODEL_NAMES = ["PLSRegressor", "SVMRegressor", "RFRegressor", "MLRRegressor"]
+
+
+def _use(model, name):
+    """Return the use of a parameter in the words of the page about models."""
+    if name not in model.parameter_kinds:
+        return "–"
+    if name in model.technical_parameters:
+        return "technical"
+    if name in model.default_space():
+        return "default"
+    return "single value" if model.exhaustive_search_only else "space"
+
+
+@pytest.mark.parametrize("owner", MODEL_NAMES)
+def test_table_of_parameters_equals_the_code(owner):
+    """Names, default values, types and use of all parameters."""
+    section = (ROOT / "docs" / "models.md").read_text(encoding="utf-8").split(f"### {owner}\n")[1]
+    rows = [
+        [cell.strip() for cell in line.strip("|").split(" | ")]
+        for line in section.split("\n### ")[0].splitlines()
+        if line.startswith("| `")
+    ]
+    model = getattr(auto_datafusion, owner)()
+    signature = inspect.signature(type(model)).parameters
+    types = {"categorical": "options"}
+    expected = [
+        [
+            f"`{name}`",
+            f"`{parameter.default!r}`",
+            types.get(kind := model.parameter_kinds.get(name, "–"), kind),
+            _use(model, name),
+        ]
+        for name, parameter in signature.items()
+        if name != "preprocessing"
+    ]
+    assert sorted(row[:4] for row in rows) == sorted(expected)
+    assert all(row[4] for row in rows)
+
+
+def test_differences_from_scikit_learn_are_the_documented_ones():
+    text = (ROOT / "docs" / "models.md").read_text(encoding="utf-8")
+    rows = re.findall(r"^\| `(\w+)` of `(\w+)` \| `([^`]+)`.*? \| `([^`]+)` \|", text, flags=re.MULTILINE)
+    documented = {(owner, name): (theirs, ours) for name, owner, theirs, ours in rows}
+    found = {}
+    for owner in MODEL_NAMES:
+        kind = getattr(auto_datafusion, owner)
+        original = inspect.signature(type(kind()._make_estimator())).parameters
+        for name, parameter in inspect.signature(kind).parameters.items():
+            if name != "preprocessing" and parameter.default != original[name].default:
+                found[owner, name] = (repr(original[name].default), repr(parameter.default))
+    assert documented == found
+
+
 def test_number_of_variables_per_split_of_the_page():
     """The table of ``max_features`` in the page about models is that of the trees of scikit-learn."""
     text = (ROOT / "docs" / "models.md").read_text(encoding="utf-8")

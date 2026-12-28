@@ -7,7 +7,8 @@ import pytest
 from scipy.stats import loguniform, randint, uniform
 from sklearn_genetic import space as genetic
 
-from auto_datafusion import PLSRegressor, RFRegressor, SVMRegressor
+from auto_datafusion import MLRRegressor, PLSRegressor, RFRegressor, SVMRegressor
+from auto_datafusion._logging import FRACTIONS
 from auto_datafusion.spaces import (
     Choice,
     External,
@@ -43,11 +44,64 @@ def test_notation_of_a_continuous_parameter(value, expected):
 
 
 def test_type_comes_from_the_parameter():
-    forest = RFRegressor()
-    assert resolve({"min_samples_leaf": (1, 5)}, forest).dimensions["min_samples_leaf"] == Integer(1, 5)
-    assert resolve({"max_features": (0.1, 1)}, forest).dimensions["max_features"] == Real(0.1, 1.0)
     drawn = resolve({"C": (1, 100)}).dimensions["C"].to_scipy().rvs(50, random_state=0)
     assert not np.allclose(drawn, np.rint(drawn))
+
+
+@pytest.mark.parametrize("name", FRACTIONS)
+@pytest.mark.parametrize(
+    ("value", "whole"),
+    [((1, 5), True), ((2, 3), True), ((0, 5), True), ((np.int64(1), np.int64(4)), True),
+     ((0.05, 0.5), False), ((0.5, 1), False), ((0, 0.5), False), ((0, 1), False), ((0.0, 1), False)],
+    ids=str,
+)  # fmt: skip
+def test_integers_are_numbers_and_decimals_are_fractions(name, value, whole):
+    """The rule of scikit-learn for these parameters, applied to the intervals by the three searches."""
+    dimension = resolve({name: value}, RFRegressor()).dimensions[name]
+    expected = Integer(*map(int, value)) if whole else Real(*map(float, value))
+    assert (type(dimension), dimension.low, dimension.high) == (type(expected), expected.low, expected.high)
+    drawn = [*dimension.to_scipy().rvs(50, random_state=0), *(dimension.to_genetic().sample() for _ in "abc")]
+    assert all(isinstance(number, (int, np.integer)) == whole for number in drawn)
+    if whole:
+        assert dimension.to_list() == list(range(value[0], value[1] + 1))
+
+
+def test_logarithmic_scale_of_a_fraction():
+    space = resolve({"max_samples": (0.1, 1.0, "log")}, RFRegressor())
+    assert space.dimensions["max_samples"] == Real(0.1, 1.0, log=True)
+    with pytest.raises(ValueError, match="do not support 'log'"):
+        resolve({"max_samples": (1, 10, "log")}, RFRegressor())
+
+
+def test_pls_searches_only_the_number_of_latent_variables():
+    fixed = {"scale": True, "max_iter": 100, "tol": 1e-4, "copy": [False]}
+    space = resolve({"n_components": (1, 5), **fixed}, PLSRegressor())
+    assert space.dimensions == {"n_components": Integer(1, 5)}
+    assert space.fixed == {**fixed, "copy": False}
+    for name, value in {
+        "scale": [True, False], "max_iter": (1, 9), "tol": (1e-6, 1e-2), "copy": [True, False]
+    }.items():  # fmt: skip
+        with pytest.raises(ValueError, match=f"only n_components, so '{name}' must have a single value"):
+            resolve({"n_components": (1, 5), name: value}, PLSRegressor())
+    # Other models compare the options of the same parameters.
+    assert set(resolve({"tol": (1e-6, 1e-2), "shrinking": [True, False]}).dimensions) == {"tol", "shrinking"}
+
+
+@pytest.mark.parametrize(
+    ("space", "message"),
+    [
+        (None, "MLRRegressor optimizes no hyperparameter by default.*or use MLRRegressor directly"),
+        ({}, "space is empty"),
+        ({"positive": True}, r"only fixed values.*or use MLRRegressor\(positive=True\) directly"),
+        ({"positive": True, "tol": (1e-6, 1e-2)}, "tol has no effect"),
+    ],
+)
+def test_advice_for_a_model_that_optimizes_nothing_by_default(space, message):
+    with pytest.raises(ValueError, match=message) as caught:
+        resolve(space, MLRRegressor())
+    assert "space={'positive': [True, False]}" in str(caught.value)
+    assert "default_space" not in str(caught.value)
+    assert set(resolve({"positive": [True, False]}, MLRRegressor()).dimensions) == {"positive"}
 
 
 @pytest.mark.parametrize("value", [5, "rbf", ["rbf"], None])
@@ -75,9 +129,12 @@ def test_all_conversions_respect_the_limits(log):
 @pytest.mark.parametrize(
     ("space", "message"),
     [
-        ({"c": (1, 2)}, "Did you mean 'C'"),
-        ({"gama": (1, 2)}, "Did you mean 'gamma'"),
-        ({"xyz": 1}, "Valid parameters"),
+        ({"c": (1, 2)}, "Invalid parameter 'c' for estimator SVMRegressor.*Valid parameters are.*'C'"),
+        ({"xyz": 1}, "Invalid parameter 'xyz'"),
+        ({"preprocessing__ddof": [0, 1]}, "'preprocessing__ddof' cannot be part of space.*preprocessing"),
+        ({"C__x": 1}, "'C__x' cannot be part of space"),
+        ({5: 1}, "Invalid parameter '5'"),
+        ({"random_state": 1}, "Invalid parameter 'random_state' for estimator SVMRegressor|seed"),
         ({"preprocessing": [None]}, "preprocessing"),
         ({"C": (10, 1)}, "'C'.*lower limit"),
         ({"C": (0, 1, "log")}, "positive"),
@@ -113,6 +170,7 @@ def test_space_must_be_a_dictionary():
         ({"n_components": 4}, r"only fixed values.*\(1, 10\).*or use PLSRegressor\(n_components=4\) directly"),
         ({"n_components": [4]}, r"only fixed values.*\(1, 10\).*or use PLSRegressor\(n_components=4\) directly"),
         ({}, r"space is empty.*\(1, 10\).*or use PLSRegressor directly"),
+        ({"scale": True}, r"space=\{'scale': True, 'n_components': \(1, 10\)\}.*PLSRegressor\(scale=True\)"),
     ],
 )
 def test_advice_for_a_single_hyperparameter(space, message):
@@ -173,7 +231,13 @@ def test_hyperparameters_without_effect_are_not_searched():
          "optimized: C | fixed: kernel=linear, epsilon=0.1 | without effect: gamma"),
         (RFRegressor(bootstrap=False), None,
          "optimized: max_depth, min_samples_leaf, max_features | fixed: n_estimators=100, bootstrap=False"),
+        (RFRegressor(n_jobs=4, ccp_alpha=0.5), {"max_samples": (0.5, 1)},
+         "optimized: max_samples | fixed: n_estimators=100, max_depth=None, min_samples_leaf=1, "
+         "max_features=1.0, ccp_alpha=0.5"),
         (PLSRegressor(), None, "optimized: n_components"),
+        (PLSRegressor(), {"n_components": (1, 5), "scale": True}, "optimized: n_components | fixed: scale=True"),
+        (MLRRegressor(fit_intercept=False), {"positive": [True, False]},
+         "optimized: positive | fixed: fit_intercept=False"),
     ],
 )
 def test_description_of_what_is_searched(model, space, expected):
@@ -235,11 +299,14 @@ def test_defaults_agreed_for_each_model():
     assert set(forest) == {"max_features", "min_samples_leaf", "max_depth"}
 
 
-@pytest.mark.parametrize("model", [PLSRegressor(), SVMRegressor(), RFRegressor()])
+@pytest.mark.parametrize("model", [PLSRegressor(), SVMRegressor(), RFRegressor(), MLRRegressor()])
 def test_every_declared_parameter_exists(model):
     hyperparameters = set(model.get_params()) - {"preprocessing", "random_state"}
     assert set(model.parameter_kinds) == hyperparameters
-    assert set(model.default_space()) <= set(model.parameter_kinds)
+    assert set(model.parameter_kinds.values()) <= {"real", "integer", "number", "categorical"}
+    for names in (model.default_space(), model.main_parameters, model.technical_parameters):
+        assert set(names) <= hyperparameters
+    assert not set(model.technical_parameters) & {*model.default_space(), *model.main_parameters}
 
 
 # ------------------------------------------------------------------------ external objects

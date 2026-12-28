@@ -47,8 +47,26 @@ SciPy distribution              accepted by ``RandomSearch`` only
 ``sklearn_genetic.space``       accepted by ``GeneticSearch`` only
 ==============================  ==========================================================
 
+Every parameter of the scikit-learn estimator may be part of ``space``, except ``random_state``. Names
+and values are verified by scikit-learn itself, before any model is fitted.
+
 Whether an interval is continuous or integer depends on the **parameter**, not on how the
 limits were typed: ``"C": (1, 100)`` is continuous although both limits are integers.
+
+The exceptions are the parameters that scikit-learn interprets as a number when they are integers and
+as a fraction when they are decimals: ``max_features``, ``max_samples``, ``min_samples_leaf`` and
+``min_samples_split`` of random forests. The same rule applies to their intervals:
+
+==============================  ==========================================================
+Interval                        Values
+==============================  ==========================================================
+``(1, 5)``                      the numbers 1, 2, 3, 4 and 5
+``(0.05, 0.5)``, ``(0.5, 1)``   fractions; a single decimal limit is enough
+``(0, 1)``                      fractions, since 0 is not a valid number for them
+==============================  ==========================================================
+
+``PLSRegressor`` optimizes only the number of latent variables. Its other parameters accept a single
+value in ``space``.
 
 Default ranges proportional to the data
 ---------------------------------------
@@ -103,7 +121,6 @@ Real(low=0.02, high=1.0, log=True)
 
 from __future__ import annotations
 
-import difflib
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from itertools import product
@@ -594,21 +611,15 @@ def resolve_space(
         raise TypeError(
             f"space must be a dictionary such as {{'C': (0.1, 100, 'log')}}, got {space!r}."
         )
-    if not model.parameter_kinds:
-        raise ValueError(
-            f"{owner} has no hyperparameters, so there is nothing to be optimized. Use it "
-            f"directly, e.g. fit_report({owner}(), X, y)."
-        )
     if owner in given:
         raise ValueError(
             f"space must contain the hyperparameters themselves, e.g. space={given[owner]!r}. The "
             f"name of the model ({owner!r}) is used only by the data fusion classes, whose tuner "
             "serves several models."
         )
-    valid = [name for name in model.get_params(deep=False) if name not in _NOT_SEARCHABLE]
     defaults = model.default_space()
     for name in given:
-        _check_name(name, valid, owner)
+        _check_name(name, model)
 
     dimensions: dict[str, Any] = {}
     fixed: dict[str, Any] = {}
@@ -621,15 +632,17 @@ def resolve_space(
         if isinstance(parsed, Real) and parsed.points is None:
             # An interval of the user is represented by as many points as the default one.
             parsed = replace(parsed, points=getattr(defaults.get(name), "points", None))
-        if isinstance(parsed, (Real, Integer, Choice, External)):
-            dimensions[name] = parsed
-        else:
+        if not isinstance(parsed, (Real, Integer, Choice, External)):
             fixed[name] = parsed[0]
+        elif model.exhaustive_search_only and name not in defaults:
+            raise ValueError(_refusal_of_options(name, value, defaults, owner))
+        else:
+            dimensions[name] = parsed
     inactive = _without_effect(model, dimensions, fixed)
     unused = tuple(name for name in dimensions if name in inactive)
     dimensions = {name: value for name, value in dimensions.items() if name not in unused}
     if not dimensions and not allow_fixed:
-        _refuse_empty(model, fixed, unused, owner)
+        _refuse_empty(model, space is None, fixed, unused, owner)
     order = list(model.parameter_kinds)
     return ResolvedSpace(_sorted_by(order, dimensions), _sorted_by(order, fixed), unused)
 
@@ -900,7 +913,23 @@ def _without_effect(
     return set.intersection(*inactive)
 
 
-def _refuse_empty(model: Any, fixed: dict[str, Any], unused: tuple[str, ...], owner: str) -> None:
+def _refusal_of_options(name: str, value: Any, defaults: Mapping[str, Any], owner: str) -> str:
+    """Explain that a model that tries all values of one hyperparameter does not compare others."""
+    text = (
+        f"{owner} optimizes only {', '.join(defaults)}, so {name!r} must have a single value in space, "
+        f"got {value!r}."
+    )
+    if name == "scale":
+        return (
+            f"{text} Scaling is a step of preprocessing: write {{..., 'scale': True}}, or its equivalent "
+            f"{owner}(preprocessing=AutoScaler()), and compare the result with that of another model."
+        )
+    return f"{text} To compare its options, fit one model with each of them."
+
+
+def _refuse_empty(
+    model: Any, omitted: bool, fixed: dict[str, Any], unused: tuple[str, ...], owner: str
+) -> None:
     """Explain why there is nothing to be searched, after verifying the values that were given."""
     try:
         clone(model).set_params(**fixed)._check_hyperparameters()
@@ -909,20 +938,30 @@ def _refuse_empty(model: Any, fixed: dict[str, Any], unused: tuple[str, ...], ow
             f"The space of {owner} contains values that cannot be used, so no model was fitted. "
             f"{error}"
         ) from error
-    if unused:
+    if omitted:
+        reason = f"{owner} optimizes no hyperparameter by default"
+    elif unused:
         reason = f"{', '.join(unused)} has no effect with the other values"
     elif fixed:
         reason = "space contains only fixed values"
     else:
         reason = "space is empty"
+    direct = f"{owner}({format_params(fixed)})" if fixed else owner
     if model.exhaustive_search_only:
         # The default space completed with a value of its only hyperparameter would also be fixed.
         ((name, interval),) = model.default_space().items()
-        direct = f"{owner}({format_params(fixed)})" if fixed else owner
+        example = {**fixed, name: to_notation(interval)}
         raise ValueError(
             f"There is nothing to be optimized: {reason}. Give an interval or a list of options, e.g. "
-            f"space={{{name!r}: {to_notation(interval)!r}}}, omit space to search the default "
+            f"space={example!r}, omit space to search the default "
             f"interval, or use {direct} directly, without a tuner."
+        )
+    if not model.default_space():
+        switches = [name for name in model.parameter_kinds if isinstance(getattr(model, name), bool)]
+        example = f", e.g. space={{{switches[0]!r}: [True, False]}}," if switches else ""
+        raise ValueError(
+            f"There is nothing to be optimized: {reason}. State in space what to optimize{example} or "
+            f"use {direct} directly, without a tuner."
         )
     example = "".join(f", {name!r}: {value!r}" for name, value in fixed.items()) or ", ..."
     raise ValueError(
@@ -961,6 +1000,11 @@ def _parse(value: Any, kind: str, factors: Mapping[str, float] | None) -> Any:
             f"an interval is written (low, high) or (low, high, 'log'), got {value!r}. Use a "
             "list, with square brackets, to give options."
         )
+    if kind == "number":
+        # The rule of scikit-learn: integers are quantities and decimals are fractions. Zero is not a
+        # valid quantity, so (0, 1) can only be a pair of fractions.
+        whole = all(isinstance(limit, (int, np.integer)) for limit in limits)
+        kind = "integer" if whole and tuple(limits) != (0, 1) else "real"
     if kind == "real":
         return Real(float(limits[0]), float(limits[1]), log)
     if log:
@@ -970,19 +1014,16 @@ def _parse(value: Any, kind: str, factors: Mapping[str, float] | None) -> Any:
     return Integer(int(limits[0]), int(limits[1]))
 
 
-def _check_name(name: str, valid: list[str], owner: str) -> None:
-    """Refuse unknown or unsearchable parameters, suggesting the closest valid name."""
-    if name in valid:
+def _check_name(name: Any, model: Any) -> None:
+    """Refuse the names that cannot be searched and, with the text of scikit-learn, the unknown ones."""
+    if name in model.parameter_kinds:
         return
-    if name in _NOT_SEARCHABLE:
-        raise ValueError(f"{name!r} cannot be part of space: {_NOT_SEARCHABLE[name]}.")
-    by_lowercase = {option.lower(): option for option in valid}
-    close = difflib.get_close_matches(str(name).lower(), by_lowercase, n=1)
-    hint = f" Did you mean {by_lowercase[close[0]]!r}?" if close else ""
-    raise ValueError(
-        f"Unknown parameter {name!r} in space for {owner}.{hint} Valid parameters: "
-        f"{', '.join(valid)}."
-    )
+    owner, outer = type(model), str(name).partition("__")[0]
+    if outer in _NOT_SEARCHABLE:
+        raise ValueError(f"{name!r} cannot be part of space: {_NOT_SEARCHABLE[outer]}.")
+    if outer not in model.parameter_kinds:
+        owner().set_params(**{str(name): None})
+    raise ValueError(f"{name!r} cannot be part of space: it is not a hyperparameter of {owner.__name__}.")
 
 
 def _is_genetic(value: Any) -> bool:

@@ -1,5 +1,7 @@
 """Models: agreement with scikit-learn, interpretation tools and use of preprocessing."""
 
+import inspect
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -7,6 +9,7 @@ from sklearn.base import clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.exceptions import ConvergenceWarning, NotFittedError
+from sklearn.linear_model import LinearRegression
 from sklearn.metrics import r2_score
 from sklearn.svm import SVR
 from sklearn.utils.estimator_checks import parametrize_with_checks
@@ -25,6 +28,7 @@ from auto_datafusion import (
     Tuner,
     fit_report,
 )
+from auto_datafusion._logging import FRACTIONS
 from auto_datafusion.models.base import describe_model
 
 MODELS = [
@@ -33,6 +37,40 @@ MODELS = [
     RFRegressor(n_estimators=10, random_state=0),
     MLRRegressor(),
 ]
+
+ORIGINALS = {
+    PLSRegressor: PLSRegression,
+    SVMRegressor: SVR,
+    RFRegressor: RandomForestRegressor,
+    MLRRegressor: LinearRegression,
+}
+
+# The only default values that differ from those of scikit-learn, on purpose.
+OTHER_DEFAULTS = {PLSRegressor: {"scale": False}, SVMRegressor: {"max_iter": 100_000}}
+
+# Another value for every hyperparameter, preceded by the values of the others that it requires.
+POLY = {"kernel": "poly", "degree": 2, "C": 1}
+CHANGES = {
+    PLSRegressor: {
+        "n_components": ({}, 4), "scale": ({}, True), "max_iter": ({}, 50), "tol": ({}, 0.1), "copy": ({}, False),
+    },
+    SVMRegressor: {
+        "kernel": ({}, "linear"), "C": ({}, 9.0), "epsilon": ({}, 1.5), "gamma": ({}, 0.5), "degree": (POLY, 3),
+        "coef0": (POLY, 1.0), "tol": ({}, 1.0), "shrinking": ({}, False), "max_iter": ({}, 5),
+        "cache_size": ({}, 1.0), "verbose": ({}, True),
+    },
+    RFRegressor: {
+        "n_estimators": ({}, 3), "max_depth": ({}, 2), "min_samples_split": ({}, 0.5), "min_samples_leaf": ({}, 9),
+        "max_features": ({}, 1), "bootstrap": ({}, False), "criterion": ({}, "absolute_error"),
+        "min_weight_fraction_leaf": ({}, 0.3), "max_leaf_nodes": ({}, 3), "min_impurity_decrease": ({}, 1.0),
+        "max_samples": ({}, 0.4), "ccp_alpha": ({}, 1.0), "monotonic_cst": ({}, [-1, 1, 0, 0, 0, 0]),
+        "oob_score": ({}, True), "n_jobs": ({}, 2), "verbose": ({}, 1), "warm_start": ({}, True),
+    },
+    MLRRegressor: {
+        "positive": ({}, True), "fit_intercept": ({}, False), "tol": ({}, 0.9), "copy_X": ({}, False),
+        "n_jobs": ({}, 2),
+    },
+}  # fmt: skip
 
 
 def _expected_failures(estimator):
@@ -75,6 +113,114 @@ def test_svm_and_forest_equal_the_original_estimators(small):
     np.testing.assert_allclose(forest, original.predict(X))
 
 
+@pytest.mark.parametrize("scale", [False, True])
+@pytest.mark.parametrize("n_components", [1, 2, 5, 12])
+def test_pls_equals_the_original_estimator(linear, n_components, scale):
+    X, y = linear.X["source_2"].to_numpy(), linear.y.to_numpy()
+    original = PLSRegression(n_components, scale=scale).fit(X[:80], y[:80])
+    model = PLSRegressor(n_components, scale=scale).fit(X[:80], y[:80])
+    np.testing.assert_allclose(model.predict(X[80:]), original.predict(X[80:]).ravel())
+    np.testing.assert_allclose(model.transform(X[80:]), original.transform(X[80:]))
+    assert model.n_iter_ == max(original.n_iter_) == 1
+
+
+@pytest.mark.parametrize("kind", ORIGINALS, ids=lambda kind: kind.__name__)
+def test_constructors_contain_every_parameter_of_scikit_learn(kind):
+    """It fails when a version of scikit-learn adds, removes or changes a parameter.
+
+    The steps to follow are found in ``docs/architecture.md``.
+    """
+    original = {
+        name: parameter.default
+        for name, parameter in inspect.signature(ORIGINALS[kind]).parameters.items()
+    }
+    ours = {name: parameter.default for name, parameter in inspect.signature(kind).parameters.items()}
+    del ours["preprocessing"]
+    assert ours == {**original, **OTHER_DEFAULTS.get(kind, {})}
+    assert list(map(type, (ours[k] for k in original))) == list(map(type, original.values()))
+    assert set(kind.parameter_kinds) == set(original) - {"random_state"}
+    numbers = {name for name, type_ in kind.parameter_kinds.items() if type_ == "number"}
+    assert numbers == (set(FRACTIONS) if kind is RFRegressor else set())
+
+
+@pytest.mark.filterwarnings("ignore:Solver terminated early")
+@pytest.mark.parametrize(
+    ("kind", "name"), [(kind, name) for kind in ORIGINALS for name in kind.parameter_kinds]
+)
+def test_every_parameter_reaches_scikit_learn(kind, name, small, capfd):
+    X, y = small
+    others, value = CHANGES[kind][name]
+    if kind is RFRegressor:
+        others = {"n_estimators": 10, "random_state": 0, **others}
+    model = kind(**{**others, name: value}).fit(X, y)
+    original = ORIGINALS[kind](**{**OTHER_DEFAULTS.get(kind, {}), **others, name: value})
+    original.fit(X.copy(), y.copy())
+    assert model.estimator_.get_params() == original.get_params()
+    np.testing.assert_allclose(model.predict(X), original.predict(X).ravel(), rtol=1e-9)
+    difference = np.abs(kind(**others).fit(X, y).predict(X) - model.predict(X)).max()
+    if name in kind.technical_parameters:
+        assert difference < 1e-9
+    elif name != "shrinking":  # A heuristic, which changes only the time of the solver.
+        assert difference > 1e-3
+    # The parameter is shown in the results, unless it does not change the predictions.
+    described = describe_model(kind(**{**others, name: value}))
+    assert (f"{name}=" in described) == (name not in kind.technical_parameters)
+    assert kind(**{**others, name: value}).get_params(deep=False)[name] == value
+
+
+@pytest.mark.parametrize(
+    "model",
+    [PLSRegressor(3, copy=False), PLSRegressor(3, scale=True, copy=False), MLRRegressor(copy_X=False)],
+    ids=repr,
+)
+def test_data_of_the_user_are_never_modified(model, small):
+    """scikit-learn overwrites the data when it is allowed not to copy them."""
+    X, y = small[0].copy(), small[1].copy()
+    report = fit_report(model, X, y, X, y, random_state=0)
+    np.testing.assert_array_equal(X, small[0])
+    np.testing.assert_array_equal(y, small[1])
+    copied = clone(model).set_params(**{name: True for name in ("copy", "copy_X") if hasattr(model, name)})
+    expected = fit_report(copied, X, y, X, y, random_state=0)
+    pd.testing.assert_frame_equal(report.metrics, expected.metrics, rtol=1e-9, atol=1e-9)
+
+
+def test_scale_equals_autoscaler(linear):
+    """The option of the model and the step of preprocessing give the same results."""
+    X = linear.X["source_2"].to_numpy().copy()
+    X[:, 3] = 7.0  # Constant variables are not divided by their standard deviation.
+    y = linear.y.to_numpy()
+    scaled, step = PLSRegressor(5, scale=True), PLSRegressor(5, AutoScaler())
+    for model in (scaled, step):
+        model.fit(X[:80], y[:80])
+    np.testing.assert_allclose(scaled.predict(X[80:]), step.predict(X[80:]))
+    np.testing.assert_allclose(scaled.transform(X[80:]), step.transform(X[80:]), atol=1e-9)
+    np.testing.assert_allclose(scaled.vip_scores(), step.vip_scores(), atol=1e-9)
+    pd.testing.assert_frame_equal(scaled.explained_variance(), step.explained_variance())
+    total = scaled.explained_variance()["y_cumulative"].iloc[-1]
+    assert total == pytest.approx(100 * r2_score(y[:80], scaled.predict(X[:80])))
+
+
+def test_functions_and_arrays_are_accepted(small):
+    X, y = small
+
+    def product(one, other):
+        """Linear kernel."""
+        return one @ other.T
+
+    model = SVMRegressor(product, C=2, epsilon=0.2).fit(X, y)
+    np.testing.assert_allclose(model.predict(X), SVMRegressor("linear", 2, 0.2).fit(X, y).predict(X), rtol=1e-3)
+    assert "kernel=product" in describe_model(model)
+    signs = np.array([1, -1, 0, 0, 0, 0])
+    forest = RFRegressor(n_estimators=5, random_state=0, monotonic_cst=signs).fit(X, y)
+    same = RFRegressor(n_estimators=5, random_state=0, monotonic_cst=signs.tolist()).fit(X, y)
+    np.testing.assert_array_equal(forest.predict(X), same.predict(X))
+    assert describe_model(forest) == describe_model(same)
+    assert "monotonic_cst=[1, -1, 0, 0, 0, 0]" in describe_model(forest)
+    steps = np.repeat(X[:1], 9, axis=0)
+    steps[:, 0] = np.linspace(X[:, 0].min(), X[:, 0].max(), 9)
+    assert (np.diff(forest.predict(steps)) >= 0).all()
+
+
 def test_linear_regression_solves_the_normal_equations(small):
     X, y = small
     model = MLRRegressor().fit(X, y)
@@ -101,10 +247,30 @@ def test_linear_regression_requires_more_samples_than_variables(small, fits):
     assert len(fits) == 1
 
 
-def test_linear_regression_cannot_be_tuned(small):
-    for space in (None, {"C": 1}):
-        with pytest.raises(ValueError, match="no hyperparameters.*fit_report"):
-            Tuner(MLRRegressor(), space=space, verbose=0).fit(*small)
+def test_coefficients_that_are_not_negative(small):
+    """The minimum of the sum of squares among the coefficients that are zero or positive."""
+    X, y = small  # The second coefficient is negative without the restriction.
+    free, positive = MLRRegressor().fit(X, y), MLRRegressor(positive=True).fit(X, y)
+    assert free.estimator_.coef_.min() < -1
+    assert positive.estimator_.coef_.min() == 0
+    residual, centered = y - positive.predict(X), X - X.mean(axis=0)
+    gradient = centered.T @ residual
+    active = positive.estimator_.coef_ > 0
+    np.testing.assert_allclose(gradient[active], 0, atol=1e-8)
+    assert (gradient[~active] <= 1e-8).all()
+
+
+def test_linear_regression_is_tuned_only_with_a_space(small, fits):
+    with pytest.raises(ValueError, match="optimizes no hyperparameter by default.*'positive'"):
+        Tuner(MLRRegressor(), verbose=0).fit(*small)
+    with pytest.raises(ValueError, match="Invalid parameter 'C' for estimator MLRRegressor"):
+        Tuner(MLRRegressor(), space={"C": 1}, verbose=0).fit(*small)
+    assert not fits
+    tuner = Tuner(MLRRegressor(), space={"positive": [True, False]}, random_state=0, verbose=0).fit(*small)
+    assert tuner.best_params_ == {"positive": False}
+    for _, positive, error, _ in tuner.search_history_.itertuples(index=False):
+        report = fit_report(MLRRegressor(positive=positive), *small, random_state=0)
+        assert report.metrics.loc["cv", "RMSE"] == pytest.approx(error)
 
 
 def test_autoscaling_does_not_change_a_forest(linear):

@@ -51,9 +51,13 @@ SVMRegressor    ``RandomSearch(n_iter=60)``          ``GeneticSearch``, ``GridSe
 RFRegressor     ``RandomSearch(n_iter=30)``          ``GeneticSearch``, ``GridSearch``
 ==============  ===================================  ========================================
 
-PLS has a single hyperparameter with a few integer values. Trying all of them is fast and cannot
-miss the best one, hence ``RandomSearch`` and ``GeneticSearch`` are replaced by ``GridSearch`` with
-a warning. No error is raised, so that one strategy may be given to several models at once.
+PLS optimizes only the number of latent variables, an integer with few values. Trying all of them is
+fast and cannot miss the best one, hence ``RandomSearch`` and ``GeneticSearch`` are replaced by
+``GridSearch`` with a warning. No error is raised, so that one strategy may be given to several models
+at once.
+
+``MLRRegressor`` optimizes nothing by default. It requires a ``space``, such as
+``{"positive": [True, False]}``, and then uses the strategies of the other models.
 
 Examples
 --------
@@ -135,17 +139,19 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
 
     Parameters
     ----------
-    model : PLSRegressor, SVMRegressor or RFRegressor, optional
-        Model to be optimized, with its preprocessing steps. It is not modified. It is omitted only
+    model : PLSRegressor, SVMRegressor, RFRegressor or MLRRegressor, optional
+        Model to be optimized, with its preprocessing steps. It is not modified. ``MLRRegressor`` also
+        requires ``space``, because it optimizes nothing by default. The model is omitted only
         when the tuner is given to a data fusion class, which applies it to every model of the
         fusion.
     search : None, RandomSearch, GridSearch or GeneticSearch, default=None
         Search strategy. ``None`` selects the one recommended for the model.
     space : dict, optional
         Search space, e.g. ``{"C": (0.1, 100, "log"), "kernel": ["rbf", "linear"], "epsilon": 0.1}``.
-        Tuples are intervals, lists are options and other values are fixed. **Only what it contains is
-        optimized**: hyperparameters that are not mentioned keep the value of the model. Omitted, the
-        default intervals are searched. To change one of them and keep the others, use
+        Tuples are intervals, lists are options and other values are fixed. Every hyperparameter of the
+        scikit-learn estimator is accepted. **Only what it contains is optimized**: hyperparameters
+        that are not mentioned keep the value of the model. Omitted, the default intervals are
+        searched. To change one of them and keep the others, use
         ``{**SVMRegressor.default_space(), "kernel": "rbf"}``. See :mod:`auto_datafusion.spaces`.
     criterion : {"rmsecv", "maecv"}, default="rmsecv"
         Quantity to be minimized. ``"maecv"`` is less sensitive to samples with large errors.
@@ -578,7 +584,7 @@ class Tuner(MetaEstimatorMixin, BaseEstimator):
             if value is not standard[option] and value != standard[option]
         ]
         message = (
-            f"{type(model).__name__} has a single integer hyperparameter ({name}), so {requested} "
+            f"{type(model).__name__} optimizes only {name}, an integer, so {requested} "
             f"was replaced by an exhaustive GridSearch over {len(values)} values "
             f"({min(values)} to {max(values)})."
         )

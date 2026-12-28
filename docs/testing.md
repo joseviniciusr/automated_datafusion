@@ -14,10 +14,10 @@ Tests use synthetic data only.
 | `test_validation.py` | inputs accepted and refused, with useful messages |
 | `test_preprocessing.py` | correct expressions, propagation to new data, order of the steps |
 | `test_metrics.py` | values computed by hand and by independent libraries |
-| `test_models.py` | agreement with scikit-learn, interpretation tools, official checks of scikit-learn |
-| `test_spaces.py` | notation, types, default intervals, what is optimized and what is fixed |
+| `test_models.py` | every parameter exists as in scikit-learn and gives the same predictions; interpretation tools, official checks of scikit-learn |
+| `test_spaces.py` | notation, types, numbers and fractions, default intervals, what is optimized and what is fixed |
 | `test_search.py` | agreement with scikit-learn, criterion, reproducibility, genetic algorithm |
-| `test_tuning.py` | absence of leakage, independence of units, treatment of PLS |
+| `test_tuning.py` | absence of leakage, independence of units, hyperparameters outside the default space, treatment of PLS |
 | `test_notices.py` | every value that is not used as written is explained, for all models and levels; the advice given solves the problem |
 | `test_situations.py` | the cases of [Tuning](tuning.md#what-happens-in-each-situation) are read from the page, executed and compared with it |
 | `test_results.py` | consistency and identification of tables, saving and loading in another process |
@@ -32,7 +32,7 @@ Tests use synthetic data only.
 | `test_fusion_results.py` | tables, identification of the model of each row, new data, saving, interpretation, failures, comparison of levels |
 | `test_export.py` | identification of every joined row, comparable samples, files read back without differences |
 | `test_workflow.py` | complete workflows and recorded results |
-| `test_documentation.py` | complete docstrings; every example is executed; tables of defaults are equal to the code |
+| `test_documentation.py` | complete docstrings; every example is executed; tables of defaults and of parameters are equal to the code |
 
 ## Principles
 

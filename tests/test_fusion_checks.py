@@ -75,7 +75,10 @@ COMMON = {
     "space-name": ({"tuner": space(SVM={"C": 1})}, "'SVM', which does not exist.*Did you mean"),
     "space-value": ({"tuner": space(SVMRegressor=[1])}, r"space\['SVMRegressor'\] must be a dict"),
     "space-list": ({"tuner": Tuner(space=[1])}, "one entry per model"),
-    "space-mlr": ({"tuner": space(MLRRegressor={"C": 1})}, "MLRRegressor has no hyperparameters"),
+    "space-mlr": (
+        {"model": MLRRegressor(), "tuner": space(MLRRegressor={"C": 1})},
+        "Invalid parameter 'C' for estimator MLRRegressor",
+    ),
     "combinations-none": ({"combinations": None}, r"must be 'all' or a list.*\('a', 'b'\)"),
     "combinations-empty": ({"combinations": []}, "must be 'all' or a list"),
     "combinations-text": ({"combinations": "each"}, "must be 'all' or a list.*'each'"),
@@ -155,7 +158,7 @@ SPECIFIC = {
     "high-parameter": (
         HIGH,
         {"model": SVMRegressor(), "tuner": space(SVMRegressor={"c": [1, 2]})},
-        "Unknown parameter 'c'.*Did you mean 'C'",
+        "Invalid parameter 'c' for estimator SVMRegressor.*'C'",
     ),
     "high-final-value": (HIGH, {"model": SVMRegressor(C=-1), "tuner": None}, "'C' parameter.*-1"),
     "high-forest": (HIGH, {"source_models": RFRegressor(n_estimators=0)}, "n_estimators.*0"),
@@ -215,7 +218,7 @@ SPECIFIC = {
     "low-space-name": (
         LOW,
         {"model": SVMRegressor(), "tuner": space(SVMRegressor={"c": 1})},
-        "SVMRegressor: .*Did you mean 'C'",
+        "SVMRegressor: Invalid parameter 'c'.*'C'",
     ),
 }
 

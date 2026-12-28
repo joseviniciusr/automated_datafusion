@@ -152,6 +152,12 @@ COUNTS = {
     "mid-svm-empty": (MidLevelFusion(SVM, tuner=only(SVMRegressor={})), 4, 0),
     "mid-pls-empty": (MidLevelFusion(SVM, tuner=only(PLSRegressor={})), 0, 11),
     "high-svm-fixed": (HighLevelFusion(SVM, [PLS, SVM, RF], tuner=only(SVMRegressor={"C": 3})), 8, 0),
+    "high-mlr-fixed": (HighLevelFusion(tuner=only(MLRRegressor={"positive": True})), 4, 0),
+    "high-mlr-empty": (HighLevelFusion(tuner=only(MLRRegressor={})), 4, 0),
+    "high-mlr": (HighLevelFusion(tuner=only(MLRRegressor={"positive": [True, False]})), 4, 11),
+    "low-mlr-space": (LowLevelFusion(MLR, tuner=only(MLRRegressor={"tol": (1e-6, 0.1)})), 4, 11),
+    "low-pls-scale": (LowLevelFusion(tuner=only(PLSRegressor={"scale": True, "n_components": [1, 2]})), 4, 11),
+    "mid-pls-scale": (MidLevelFusion(tuner=only(PLSRegressor={"scale": True})), 0, 0),
 }
 
 
@@ -202,6 +208,33 @@ def test_space_applies_only_to_the_model_it_names(sources):
         assert fitted.search_history["C"].between(1, 2).all()
     assert result.sources["b"].search_history["n_components"].tolist() == [2, 3, 4]
     assert "max_features" in result.sources["c"].best_params
+
+
+# Hyperparameters that the default spaces do not contain, in the sources and in the final model.
+OTHERS = {
+    "RFRegressor": ({"max_samples": (0.5, 0.9), "criterion": "absolute_error"}, {"max_samples"}),
+    "PLSRegressor": ({"n_components": (1, 2), "scale": True}, {"n_components"}),
+    "SVMRegressor": ({"kernel": "poly", "degree": [1, 2], "C": 9, "epsilon": 0.2}, {"degree"}),
+    "MLRRegressor": ({"fit_intercept": [True, False], "tol": 1e-8}, {"fit_intercept"}),
+}
+
+
+@pytest.mark.parametrize("name", OTHERS)
+@pytest.mark.parametrize("fusion", LEVELS)
+def test_any_hyperparameter_is_optimized_in_every_level(sources, fusion, name):
+    X, y, *_ = sources
+    entry, searched = OTHERS[name]
+    model = {"RFRegressor": RF, "PLSRegressor": PLS, "SVMRegressor": SVM, "MLRRegressor": MLR}[name]
+    arguments = {"source_models": model} if fusion is HighLevelFusion else {}
+    tuner = Tuner(search=RandomSearch(2), space={name: entry})
+    result = fusion(model, **arguments, tuner=tuner, **QUIET).run(X, y)
+    fitted = [result.best] + ([] if fusion is MidLevelFusion and model is not PLS else [result["a"]])
+    for each in fitted:
+        assert set(each.search_history) - {"candidate", "rmsecv", "fold_sd"} == searched
+        assert set(each.best_params) == searched
+        parameters = each.model.estimator_.get_params()
+        for parameter in entry.keys() - searched:
+            assert parameters[parameter] == entry[parameter]
 
 
 # Entry of the SVM in the space; what is searched; values of C of the two sources; epsilon.

@@ -45,6 +45,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from sklearn.exceptions import FitFailedWarning
 
 __all__ = ["LOGGER_NAME", "PACKAGE_FOLDER", "Reporter", "filter_genetic_output"]
@@ -53,7 +54,7 @@ LOGGER_NAME = "auto_datafusion"
 
 # Hyperparameters that accept a number (integer) or a fraction (real number). The two have different
 # meanings even when they are equal: 1 is one variable, and 1.0 is all of them.
-FRACTIONS = ("max_features", "min_samples_leaf", "min_samples_split")
+FRACTIONS = ("max_features", "max_samples", "min_samples_leaf", "min_samples_split")
 
 # Warnings point to the line of the user, never to a line of the package.
 PACKAGE_FOLDER = (str(Path(__file__).parent),)
@@ -204,10 +205,12 @@ def format_value(value: Any, name: str = "") -> str:
     """Write a value with at most four significant digits if it is a real number.
 
     ``name`` is the hyperparameter. The fraction 1.0 is written in full, to be distinguished from the
-    number 1.
+    number 1. A function is identified by its name.
     """
+    if isinstance(value, np.ndarray):
+        value = value.tolist()
     if not isinstance(value, float):
-        return str(value)
+        return getattr(value, "__name__", str(value))
     return "1.0" if name in FRACTIONS and value == 1 else f"{value:.4g}"
 
 
@@ -215,4 +218,4 @@ def same_value(name: str, one: Any, other: Any) -> bool:
     """Tell whether two values of a hyperparameter have the same meaning."""
     if name in FRACTIONS and isinstance(one, float) != isinstance(other, float):
         return False
-    return bool(one == other)
+    return bool(np.array_equal(one, other))

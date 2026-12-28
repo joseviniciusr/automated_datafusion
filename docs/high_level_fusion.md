@@ -159,7 +159,7 @@ The five steps are the same for any final model. Only the way of reading the tab
 | `SVMRegressor()` | allows a curved combination |
 | `RFRegressor()` | creates rules such as "if the prediction of XRF > 20"; does not predict values outside the range of calibration |
 
-If the final model has hyperparameters, they are selected with the same table, using the same folds. A single model is
+If the final model is optimized, its hyperparameters are selected with the same table, using the same folds. A single model is
 fitted in the end.
 
 The table has one column per source. With 2 or 3 sources, a final PLS tries at most 2 or 3 latent variables, and all default values of
@@ -271,7 +271,12 @@ depend on the unit. See [Effect of scaling](models.md#effect-of-scaling).
 With `MLRRegressor`, `result.weights` contains the intercept and the weight of each source for every combination:
 
 ```python
+from auto_datafusion import MLRRegressor
+
 print(result.weights)
+
+positive = HighLevelFusion(MLRRegressor(positive=True), random_state=0, verbose=0).run(X_cal, y_cal)
+print(positive.weights)                    # no weight below zero
 ```
 
 They are in the original unit of `y`, whatever the option of `fused_preprocessing`. With MLR, this option does not change the
@@ -281,6 +286,9 @@ Points to bear in mind when interpreting them:
 
 - **They do not add up to 1 and may be negative.** The regression is free and has an intercept, the form recommended by
   [Granger and Ramanathan (1984)](#references).
+- **Negative weights can be forbidden** with `HighLevelFusion(MLRRegressor(positive=True))`. A source that would receive a negative weight
+  usually receives zero, i.e. it does not take part in the prediction. The calibration error cannot be smaller than that of the free
+  regression, but the weights are easier to interpret.
 - **Similar sources share the weight arbitrarily.** If two sources give nearly the same predictions, one of them may receive a
   large weight and the other a negative one. The predictions remain valid, but the weights lose their meaning.
   `PLSRegressor` is an alternative as the final model in this case.
