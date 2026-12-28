@@ -67,7 +67,7 @@ from sklearn_genetic import GASearchCV
 from sklearn_genetic.callbacks.base import BaseCallback
 from sklearn_genetic.schedules.base import BaseAdapter
 
-from ._logging import Reporter, filter_genetic_output, format_params, format_value
+from ._logging import Reporter, filter_genetic_output, format_params, format_value, same_value
 from .spaces import ResolvedSpace
 from .tasks import Criterion, Folds
 
@@ -1087,12 +1087,12 @@ def _describe_list(strategy: SearchStrategy, count: int, problem: SearchProblem)
 
 
 def _as_grid(values: dict[str, list[Any]]) -> dict[str, list[Any]]:
-    """Remove repeated options, keeping the order."""
+    """Remove repeated options, keeping the order. The number 1 and the fraction 1.0 are different."""
     grid = {}
     for name, options in values.items():
         unique: list[Any] = []
         for option in options:
-            if not any(option is other or option == other for other in unique):
+            if not any(option is other or same_value(name, option, other) for other in unique):
                 unique.append(option)
         grid[name] = unique
     return grid

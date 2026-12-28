@@ -71,6 +71,20 @@ def test_grid_search_evaluates_repeated_options_once(small):
     assert tune(small, GridSearch(), space=space).search_history_["C"].tolist() == [1, 10]
 
 
+@pytest.mark.parametrize("search", [GridSearch(), RandomSearch(5), small_genetic()], ids=repr)
+def test_the_number_and_the_fraction_are_different_options(search, small):
+    """In a forest, 1 means one variable and 1.0 means all of them."""
+    space = {"max_features": [1, 1.0, 1]}
+    history = tune(small, search, RFRegressor(n_estimators=5), space).search_history_
+    errors = {}
+    for value, error in zip(history["max_features"], history["rmsecv"], strict=True):
+        errors.setdefault(type(value), set()).add(error)
+    assert set(errors) == {int, float}
+    assert len(errors[int] | errors[float]) == 2
+    if isinstance(search, GridSearch):
+        assert list(map(type, history["max_features"])) == [int, float]
+
+
 def test_pls_grid_equals_separate_fits(small):
     X, y = small
     tuner = tune(small, GridSearch(), PLSRegressor(), space=None, cv=7)
