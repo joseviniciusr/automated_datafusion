@@ -4,6 +4,9 @@ legacy/
 # Internal planning notes (local only).
 plans/
 
+# Internal logo and branding material (local only).
+logo/
+
 # Python environments and caches.
 .venv/
 venv/

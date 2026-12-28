@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/joseviniciusr/automated_datafusion/main/docs/autodatafusion-logo-principal-1200px.png" alt="AutoDataFusion" width="600">
+</p>
+
 # auto-data-fusion
 
 Python library to build, optimize and evaluate machine learning models for spectra and other
