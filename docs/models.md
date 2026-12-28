@@ -208,6 +208,27 @@ model. All values used are stored in `result.metadata["parameters"]`.
 | `scale` of `PLSRegressor` | `True` | `False` | scaling is a choice of preprocessing, which should be visible and may be harmful, as in many spectra |
 | `max_iter` of `SVMRegressor` | `-1`, no limit | `100000` | one difficult candidate could otherwise take hours |
 
+### Version of scikit-learn
+
+The package accepts **`scikit-learn>=1.9,<1.10`**, and `requirements.txt` contains the exact version used during the development. To
+see the installed version:
+
+```python
+import sklearn
+
+print(sklearn.__version__)
+```
+
+The range is short on purpose. The constructors list the parameters of scikit-learn one by one, and a new version may add, remove or
+reinterpret some of them. Two examples of version 1.9: `max_samples` started to accept fractions above 1.0, and `tol` of the linear
+regression, which had no effect on common matrices, started to have one. The same script could therefore give different results without
+any message.
+
+- `pip install` respects the range. With `--no-deps`, it is not verified, but `pip check` states any conflict.
+- With a later version, a new parameter would not be accepted here, and a removed one would cause an error in the first fit.
+- A test compares the tables above, the constructors and the installed scikit-learn. The steps to accept a new version are in
+  [Architecture](architecture.md#accepting-a-new-version-of-scikit-learn).
+
 ## Effect of scaling
 
 Autoscaling is frequent before SVM and rare before RF. The reason lies in how each model uses the numbers:

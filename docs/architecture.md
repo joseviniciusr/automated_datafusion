@@ -102,6 +102,18 @@ defined, `_inactive_parameters` (values without effect in combination with other
 data with few variables). Export it, add it to the lists of models in `tests/test_models.py` and write its table in
 [Models](models.md#all-parameters).
 
+### Accepting a new version of scikit-learn
+
+1. Install the new version in a separate environment and run `pytest`.
+2. `test_constructors_contain_every_parameter_of_scikit_learn` lists each parameter that was added, removed or had its default changed.
+   `test_every_parameter_reaches_scikit_learn` compares the predictions with those of scikit-learn, one parameter at a time.
+3. Read the changelog of scikit-learn for the four estimators, since a parameter may keep its name and change its meaning.
+4. Update the constructor, `parameter_kinds`, the docstring and the table in [Models](models.md#all-parameters).
+5. If `tests/golden` changes, find out why before recording it again.
+6. Extend the range in `pyproject.toml` and in [Models](models.md#version-of-scikit-learn), and the version in `requirements.txt`.
+
+### Other extensions
+
 **Another strategy.** Create a subclass of `SearchStrategy` with `describe` and `run`. Use
 `evaluate_candidates` for the cross-validation.
 

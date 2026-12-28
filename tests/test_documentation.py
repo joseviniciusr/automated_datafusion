@@ -8,11 +8,13 @@ import inspect
 import os
 import pkgutil
 import re
+import tomllib
 import warnings
 from pathlib import Path
 
 import numpy as np
 import pytest
+import sklearn
 
 import auto_datafusion
 
@@ -274,6 +276,20 @@ def test_table_of_parameters_equals_the_code(owner):
     ]
     assert sorted(row[:4] for row in rows) == sorted(expected)
     assert all(row[4] for row in rows)
+
+
+def test_versions_of_scikit_learn_stated_in_the_pages():
+    """The range of the project file is the one of the pages and contains the version in use."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    (required,) = [item for item in project["dependencies"] if item.startswith("scikit-learn")]
+    for page in ("docs/models.md", "README.md"):
+        assert re.findall(r"scikit-learn[>=<][^`]*", (ROOT / page).read_text(encoding="utf-8")) == [required]
+    low, high = (
+        tuple(map(int, limit.split("."))) for limit in re.fullmatch(r"scikit-learn>=(.+),<(.+)", required).groups()
+    )
+    frozen = re.search(r"^scikit-learn==(.+)$", (ROOT / "requirements.txt").read_text(encoding="utf-8"), re.MULTILINE)
+    for version in (frozen[1], sklearn.__version__):
+        assert low <= tuple(map(int, version.split(".")[:2])) < high
 
 
 def test_differences_from_scikit_learn_are_the_documented_ones():

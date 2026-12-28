@@ -75,7 +75,8 @@ divided by the standard deviation of `y` was 0.748 with the larger space and 0.7
 0.729 and 0.690 for the SVM. No gain was detected.
 
 **All parameters are written in the constructors.** A generic argument would be shorter, but the signature, the documentation and the
-verification of names would not show what exists. The cost is that the list must follow scikit-learn. A test compares both.
+verification of names would not show what exists. The cost is that the list must follow scikit-learn. A test compares both, and the
+accepted range of versions is short ([Models](models.md#version-of-scikit-learn)).
 
 **`scale=False` in PLS, unlike scikit-learn.** Scaling is a decision about preprocessing and should be visible in it. For the same reason,
 `scale` is not optimized: the tuner does not compare steps of preprocessing.

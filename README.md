@@ -47,6 +47,8 @@ pip install -r requirements.txt     # exact versions used during development
 pip install --no-deps -e .
 ```
 
+The package accepts `scikit-learn>=1.9,<1.10` ([why the range is short](docs/models.md#version-of-scikit-learn)).
+
 ## Example: data fusion
 
 ```python
