@@ -158,17 +158,17 @@ DEFECTS = [
     # Models
     Defect(
         "variance of y is not centered",
-        "models/pls.py",
-        "np.sum((y - y.mean()) ** 2)",
-        "np.sum(y**2)",
+        "interpretation.py",
+        "np.sum((target - target.mean()) ** 2)",
+        "np.sum(target**2)",
         ("models",),
     ),
     Defect(
         "PLS scales the data without a request",
-        "models/pls.py",
-        "        scale: bool = False,",
-        "        scale: bool = True,",
-        ("models",),
+        "fusion/low.py",
+        "model: Any = PLSRegression(scale=False),",
+        "model: Any = PLSRegression(),",
+        ("fusion_results", "fusion_exact"),
     ),
     # Tuning
     Defect(
@@ -227,8 +227,8 @@ DEFECTS = [
     Defect(
         "the seed of the tuner does not reach the forest",
         "tuning.py",
-        "            model.set_params(random_state=seed)",
-        "            pass",
+        "        model._set_seed(seed)\n",
+        "",
         ("search", "tuning"),
     ),
     # Search
@@ -285,39 +285,45 @@ DEFECTS = [
     Defect(
         "a parameter of the constructor does not reach scikit-learn",
         "models/base.py",
-        '        parameters.pop("preprocessing")\n'
-        "        return parameters",
-        '        parameters.pop("preprocessing")\n'
-        '        parameters.pop("tol", None)\n'
-        "        return parameters",
+        "self.estimator_ = clone(self.model).fit(*given)",
+        "model = clone(self.model)\n"
+        "        if 'tol' in model.get_params():\n"
+        "            model.set_params(tol=0.5)\n"
+        "        self.estimator_ = model.fit(*given)",
         ("models::test_every_parameter_reaches_scikit_learn",),
     ),
     Defect(
         "the option scale of PLS is ignored",
-        "models/pls.py",
-        "PLSRegression(**self._estimator_parameters())",
-        'PLSRegression(**{**self._estimator_parameters(), "scale": False})',
+        "models/base.py",
+        "self.estimator_ = clone(self.model).fit(*given)",
+        "model = clone(self.model)\n"
+        "        if 'scale' in model.get_params():\n"
+        "            model.set_params(scale=False)\n"
+        "        self.estimator_ = model.fit(*given)",
         ("models::test_every_parameter_reaches_scikit_learn",),
     ),
     Defect(
         "the explained variance ignores the option scale",
-        "models/pls.py",
-        "        if self.scale:",
-        "        if False:",
+        "interpretation.py",
+        "    if pls.scale:",
+        "    if False:",
         ("models::test_scale_equals_autoscaler",),
     ),
     Defect(
         "the forest always uses one thread",
-        "models/rf.py",
-        "RandomForestRegressor(**self._estimator_parameters())",
-        'RandomForestRegressor(**{**self._estimator_parameters(), "n_jobs": 1})',
+        "models/base.py",
+        "self.estimator_ = clone(self.model).fit(*given)",
+        "model = clone(self.model)\n"
+        "        if 'n_jobs' in model.get_params():\n"
+        "            model.set_params(n_jobs=1)\n"
+        "        self.estimator_ = model.fit(*given)",
         ("models::test_every_parameter_reaches_scikit_learn",),
     ),
     Defect(
         "scikit-learn overwrites the data of the user",
         "models/base.py",
-        '        if False in (getattr(self, "copy", True), getattr(self, "copy_X", True)):',
-        "        if False:",
+        'if any(self.hyperparameters().get(name) is False for name in ("copy", "copy_X")):',
+        "if False:",
         ("models::test_data_of_the_user_are_never_modified",),
     ),
     Defect(
@@ -422,23 +428,23 @@ DEFECTS = [
     # Default grids and verifications before the first fit
     Defect(
         "the default grid has another value",
-        "models/svm.py",
+        "models/profiles.py",
         'epsilon": Real(0.01, 0.5, log=True, scale="y_std", points=3)',
         'epsilon": Real(0.01, 0.4, log=True, scale="y_std", points=3)',
         ("spaces", "search::test_default_grid_of_the_svm_equals_scikit_learn"),
     ),
     Defect(
         "the elimination of repetitions discards valid candidates",
-        "models/svm.py",
-        'return _UNUSED_BY_KERNEL.get(params["kernel"], ())',
-        'return ("gamma",)',
+        "models/profiles.py",
+        '_BY_KERNEL.get(params["kernel"], ()) if isinstance(params["kernel"], str) else ()',
+        '("gamma",)',
         ("spaces", "search::test_default_grid_of_the_svm_equals_scikit_learn"),
     ),
     Defect(
         "the default limit of latent variables is 15",
-        "models/pls.py",
-        "Integer(1, 10)",
-        "Integer(1, 15)",
+        "models/profiles.py",
+        "Integer(1, 10)}",
+        "Integer(1, 15)}",
         ("spaces",),
     ),
     Defect(
@@ -465,9 +471,9 @@ DEFECTS = [
     ),
     Defect(
         "linear regression accepts more variables than samples",
-        "models/mlr.py",
-        "        if n_features >= n_samples:",
-        "        if False:",
+        "models/base.py",
+        "self.profile.fewer_variables and n_features >= n_samples",
+        "False",
         ("models::test_linear_regression_requires_more_samples_than_variables",),
     ),
     # Fusion: calculations
@@ -481,8 +487,8 @@ DEFECTS = [
     Defect(
         "calculations of one fold are reused in another",
         "fusion/_stages.py",
-        "key = (name, joblib.hash(encoder), _digest(block), target)",
-        "key = (name, joblib.hash(encoder))",
+        "key = (name, content_key(encoder), _digest(block), target)",
+        "key = (name, content_key(encoder))",
         ("fusion_exact::test_mid_level",),
     ),
     Defect(
@@ -562,7 +568,7 @@ DEFECTS = [
     Defect(
         "the space reaches the wrong model",
         "fusion/_optimization.py",
-        "entry = space.get(type(model).__name__) if isinstance(space, Mapping) else None",
+        "entry = space.get(name_of(model)) if isinstance(space, Mapping) else None",
         "entry = next(iter(space.values()), None) if isinstance(space, Mapping) else None",
         ("fusion_tuner::test_space_applies_only_to_the_model_it_names",),
     ),
@@ -692,9 +698,9 @@ DEFECTS = [
     ),
     Defect(
         "a notice names the sources in the wrong order",
-        "fusion/low.py",
-        "{', '.join(dict.fromkeys(names))}",
-        "{', '.join(reversed(names))}",
+        "_steps.py",
+        "names = list(dict.fromkeys(filter(None, labels)))",
+        "names = list(dict.fromkeys(filter(None, labels)))[::-1]",
         ("fusion_results::test_scaling_that_the_autoscaler_undoes",),
     ),
     Defect(
@@ -728,8 +734,8 @@ DEFECTS = [
     Defect(
         "the same mistake is repeated for each source",
         "fusion/base.py",
-        "key = (type(model).__name__, clean_message(error))",
-        "key = (type(model).__name__, name + clean_message(error))",
+        "key = (name_of(model), clean_message(error))",
+        "key = (name_of(model), name + clean_message(error))",
         ("fusion_checks::test_same_mistake_in_all_sources_is_reported_once",),
     ),
     Defect(
@@ -764,8 +770,8 @@ DEFECTS = [
     Defect(
         "the scaling undone by the autoscaler is not reported",
         "fusion/low.py",
-        "        if position is None or not _only_columns(run.fused_steps[:position]):",
-        "        if True:",
+        "by_the_matrix = position is not None and",
+        "by_the_matrix = False and",
         ("fusion_results::test_scaling_that_the_autoscaler_undoes",),
     ),
     # What is optimized
@@ -1010,9 +1016,9 @@ DEFECTS = [
     ),
     Defect(
         "the number of variables per split is rounded up",
-        "models/rf.py",
-        "            return max(1, int(value * n_features))\n",
-        "            return int(np.ceil(value * n_features))\n",
+        "models/profiles.py",
+        "        return max(1, int(value * n_features))\n",
+        "        return int(np.ceil(value * n_features))\n",
         ("notices::test_equivalent_values_agree_with_scikit_learn",),
     ),
     Defect(
@@ -1056,6 +1062,249 @@ DEFECTS = [
         "        if not space:\n",
         "        if False:\n",
         ("notices::test_empty_space_of_a_fusion_is_an_error",),
+    ),
+    # Any model
+    Defect(
+        "the preprocessing is ignored",
+        "models/base.py",
+        "chain = PreprocessingChain(self.preprocessing)",
+        "chain = PreprocessingChain(None)",
+        ("any_model::test_individual_model_equals_the_pipeline_of_scikit_learn",),
+    ),
+    Defect(
+        "the hyperparameters of the user are lost",
+        "models/base.py",
+        "clone(self.model).fit(*given)",
+        "type(self.model)().fit(*given)",
+        ("any_model::test_values_of_the_user_are_never_replaced",),
+    ),
+    Defect(
+        "a missing method is not verified",
+        "tasks.py",
+        "        _refuse_misplaced(model.model)\n"
+        "        model = model.model\n",
+        "        return REGRESSION\n",
+        ("any_model::test_objects_that_are_not_models_are_refused_before_any_fit",),
+    ),
+    Defect(
+        "a direct model is not converted in the sources",
+        "fusion/high.py",
+        '= ("model", "source_models")',
+        '= ("model",)',
+        ("any_model::test_direct_models_are_accepted_everywhere_and_not_modified",),
+    ),
+    Defect(
+        "the arguments of the user are replaced during the execution",
+        "fusion/base.py",
+        "setattr(ready, name, as_models(getattr(self, name)))",
+        "setattr(ready, name, as_models(getattr(self, name)))\n"
+        "            setattr(self, name, getattr(ready, name))",
+        ("any_model::test_direct_models_are_accepted_everywhere_and_not_modified",),
+    ),
+    Defect(
+        "predictions with a wrong shape are accepted",
+        "models/base.py",
+        "if values.size != len(processed):",
+        "if False:",
+        ("any_model::test_unusable_predictions_are_explained",),
+    ),
+    Defect(
+        "missing predictions are not explained",
+        "models/base.py",
+        "        if invalid:\n",
+        "        if False:\n",
+        ("any_model::test_unusable_predictions_are_explained",),
+    ),
+    Defect(
+        "models that cannot be identified are taken for the same",
+        "fusion/_stages.py",
+        "        return object()\n",
+        "        return None\n",
+        ("any_model::test_functions_without_a_name_are_accepted",),
+    ),
+    Defect(
+        "a profile names a parameter that does not exist",
+        "models/profiles.py",
+        'main=("n_components", "scale")',
+        'main=("n_components", "scaling")',
+        ("any_model::test_profiles_agree_with_scikit_learn",),
+    ),
+    Defect(
+        "a default space has an invalid value",
+        "models/profiles.py",
+        '"min_samples_leaf": Integer(1, 10, points=4)',
+        '"min_samples_leaf": Integer(0, 10, points=4)',
+        ("any_model::test_profiles_agree_with_scikit_learn",),
+    ),
+    Defect(
+        "the limit of iterations replaces that of the user",
+        "spaces.py",
+        "written = {*dimensions, *model._changed_parameters()}",
+        "written = {*dimensions}",
+        ("any_model::test_the_limit_of_iterations_never_replaces_the_one_of_the_user",),
+    ),
+    Defect(
+        "the search has no limit of iterations",
+        "models/profiles.py",
+        'fixed={"max_iter": 100_000}',
+        "fixed={}",
+        ("any_model::test_the_limit_of_iterations_never_replaces_the_one_of_the_user",),
+    ),
+    Defect(
+        "the limit of iterations is also applied without a search",
+        "spaces.py",
+        "    if dimensions:\n"
+        "        fixed = {**_values",
+        "    if True:\n"
+        "        fixed = {**_values",
+        ("any_model::test_there_is_no_limit_of_iterations_without_a_search",),
+    ),
+    Defect(
+        "a mistyped name of a model is accepted",
+        "fusion/_optimization.py",
+        "_SIMILAR = 0.8",
+        "_SIMILAR = 1.0",
+        ("any_model::test_a_mistyped_name_is_refused",),
+    ),
+    Defect(
+        "an old name of a model is not recognized",
+        "fusion/_optimization.py",
+        'given.removesuffix("regressor")',
+        "given",
+        ("any_model::test_a_mistyped_name_is_refused",),
+    ),
+    Defect(
+        "the name of another model is refused",
+        "fusion/_optimization.py",
+        "_SIMILAR = 0.8",
+        "_SIMILAR = 0.3",
+        ("any_model::test_the_name_of_another_model_is_not_a_mistake",),
+    ),
+    # List of the preprocessing steps
+    Defect(
+        "the steps are listed in the wrong order",
+        "_steps.py",
+        '    path = " -> ".join(texts)\n',
+        '    path = " -> ".join([*texts[:-1][::-1], texts[-1]])\n',
+        ("steps::test_the_order_announced_is_the_one_executed",),
+    ),
+    Defect(
+        "the origin of the steps is exchanged",
+        "fusion/base.py",
+        '["preprocessing"] * shared + [str(self._source_argument)] * own',
+        '[str(self._source_argument)] * shared + ["preprocessing"] * own',
+        ("steps::test_high_level",),
+    ),
+    Defect(
+        "the steps of the model of a source are not listed",
+        "fusion/base.py",
+        "                steps = as_steps(model.preprocessing)\n"
+        "                own =",
+        "                steps = as_steps(model.preprocessing)[:shared]\n"
+        "                own =",
+        ("steps::test_high_level",),
+    ),
+    Defect(
+        "a step without effect is not noticed",
+        "_steps.py",
+        "        if unchanged:\n",
+        "        if False:\n",
+        ("steps::test_notes_depend_on_what_the_steps_do",),
+    ),
+    Defect(
+        "a small effect is taken for none",
+        "_steps.py",
+        "_SAME = 1e-8",
+        "_SAME = 1e-1",
+        ("steps::test_notes_depend_on_what_the_steps_do",),
+    ),
+    Defect(
+        "a step that is undone is not noticed",
+        "_steps.py",
+        "has(after) and not has(before) and not has(final)",
+        "False",
+        ("steps::test_notes_depend_on_what_the_steps_do",),
+    ),
+    Defect(
+        "the recommended order generates a note",
+        "_steps.py",
+        "has(after) and not has(before) and not has(final)",
+        "not has(final)",
+        ("steps::test_notes_depend_on_what_the_steps_do",),
+    ),
+    Defect(
+        "a repeated step is not noticed",
+        "_steps.py",
+        "        if first != position:\n",
+        "        if False:\n",
+        ("steps::test_notes_depend_on_what_the_steps_do",),
+    ),
+    Defect(
+        "each source is judged without the others",
+        "fusion/low.py",
+        "finish=lambda matrix, name=name: finish(name, matrix)",
+        "finish=lambda matrix: PreprocessingChain(run.fused_steps).fit_transform(matrix, target)",
+        ("steps::test_steps_of_a_source_are_judged_by_the_joined_matrix",),
+    ),
+    Defect(
+        "a step required by another hides the notes",
+        "_steps.py",
+        "        except Exception:  # Another step requires those that were removed.\n",
+        "        except ZeroDivisionError:\n",
+        ("steps::test_a_step_required_by_another_does_not_hide_the_notes",),
+    ),
+    Defect(
+        "the low level does not state that the sources receive the fused steps",
+        "fusion/low.py",
+        '"or each source on its own, before the final model"',
+        '"before the final model"',
+        ("steps::test_low_level",),
+    ),
+    Defect(
+        "a mistake in a note prevents the training",
+        "_steps.py",
+        "        except Exception:  # The training explains any mistake. The notes never prevent it.\n"
+        "            return []\n",
+        "        except ZeroDivisionError:\n"
+        "            return []\n",
+        ("steps::test_an_unexpected_failure_of_the_notes_is_ignored",),
+    ),
+    Defect(
+        "the notes spend random numbers of the training",
+        "_steps.py",
+        "with warnings.catch_warnings(), preserved_random_state():",
+        "with warnings.catch_warnings():",
+        ("steps::test_the_list_does_not_change_the_result",),
+    ),
+    Defect(
+        "a step written in the fusion and in the model causes no warning",
+        "fusion/base.py",
+        "return found + explain_undone_scaling(",
+        "return [] + explain_undone_scaling(",
+        ("steps::test_a_step_of_the_fusion_and_of_the_model_causes_a_warning",),
+    ),
+    Defect(
+        "the scaling undone by the model causes no warning",
+        "_steps.py",
+        "scaling_undone_afterwards(steps) if autoscales(model) else ():",
+        "():",
+        ("steps::test_scaling_undone_by_the_model_itself",),
+    ),
+    Defect(
+        "the warnings about the steps depend on verbose",
+        "fusion/base.py",
+        "            return warnings_\n"
+        "        lines",
+        "            return []\n"
+        "        lines",
+        ("steps::test_a_step_of_the_fusion_and_of_the_model_causes_a_warning",),
+    ),
+    Defect(
+        "fit_report ignores verbose",
+        "results.py",
+        'Reporter(1 if verbose is None else verbose, "fit_report")',
+        'Reporter(1, "fit_report")',
+        ("steps::test_individual_models",),
     ),
 ]
 
