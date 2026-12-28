@@ -45,9 +45,10 @@ done is to divide first and then subtract the mean of the **original** variable.
 steps.
 
 ```python
-from auto_datafusion import AutoScaler, MeanCenter, SNV, SVMRegressor
+from auto_datafusion import AutoScaler, MeanCenter, Regressor, SNV
+from sklearn.svm import SVR
 
-model = SVMRegressor(preprocessing=[SNV(), MeanCenter()])     # first SNV, then MeanCenter
+model = Regressor(SVR(), [SNV(), MeanCenter()])     # first SNV, then MeanCenter
 ```
 
 - In `fit`, step 1 learns from the original data, and step 2 learns from the **output of step 1**.
@@ -55,8 +56,8 @@ model = SVMRegressor(preprocessing=[SNV(), MeanCenter()])     # first SNV, then 
 - In cross-validation, the whole sequence is learned again in each fold.
 - The same class may appear more than once; each occurrence is independent.
 
-The order is recorded in `model.preprocessing_steps_`, in the messages of the tuner and in the metadata of
-the results.
+The order is recorded in `model.preprocessing_steps_`, in the metadata of the results and in the
+[messages](#messages-about-the-steps) shown before the training.
 
 ### The order matters
 
@@ -67,8 +68,8 @@ from auto_datafusion import load_recipe
 data = load_recipe("reference_linear")
 X, y = data.X["source_1"], data.y
 
-first = SVMRegressor(preprocessing=[SNV(), MeanCenter()]).fit(X, y).predict(X)
-second = SVMRegressor(preprocessing=[MeanCenter(), SNV()]).fit(X, y).predict(X)
+first = Regressor(SVR(), [SNV(), MeanCenter()]).fit(X, y).predict(X)
+second = Regressor(SVR(), [MeanCenter(), SNV()]).fit(X, y).predict(X)
 print(np.abs(first - second).max())      # the predictions are different
 ```
 
@@ -89,10 +90,11 @@ corrected silently:
 | derivative, then `PoissonScaler` | derivatives have negative means |
 
 ```python
-from auto_datafusion import PLSRegressor, PoissonScaler
+from auto_datafusion import PoissonScaler, Regressor
+from sklearn.cross_decomposition import PLSRegression
 
 try:
-    PLSRegressor(preprocessing=[MeanCenter(), PoissonScaler()]).fit(X, y)
+    Regressor(PLSRegression(scale=False), [MeanCenter(), PoissonScaler()]).fit(X, y)
 except ValueError as error:
     print(error)
 ```
@@ -104,10 +106,110 @@ detected as well.
 
 In [data fusion](fusion.md), preprocessing takes place at two moments, both learned again within each fold:
 
-| Argument | Applied to | Purpose |
+| Moment | Argument | Purpose |
 |---|---|---|
-| `preprocessing` | each source, before anything else | correct what is typical of the technique |
-| `fused_preprocessing` | the fused matrix, before the final model | place the sources on comparable scales |
+| 1. each source | `preprocessing` of the fusion | correct what is typical of the technique |
+| | then the steps of the model given in `extractor` or `source_models` | prepare the source for that model |
+| 2. fused matrix | `fused_preprocessing` | place the sources on comparable scales |
+
+The steps written in the fusion and those of the model of a source **add up**: none replaces the other.
+
+## Messages about the steps
+
+Since the steps may be written in several arguments, the package shows what is going to be executed before any model is trained. In this
+example, the SVM of `xrf` has a step of its own:
+
+```python
+from auto_datafusion import HighLevelFusion
+
+sources = {"xrf": X, "nir": data.X["source_2"], "vis": data.X["source_3"]}
+crossed = HighLevelFusion(
+    source_models={
+        "xrf": Regressor(SVR(C=10, epsilon=0.2), AutoScaler()),
+        "nir": PLSRegression(3, scale=False),
+        "vis": PLSRegression(3, scale=False),
+    },
+    preprocessing={"xrf": PoissonScaler(), "nir": SNV(), "vis": SNV()},
+    tuner=None,
+    random_state=0,
+).run(sources, y)
+```
+
+<!-- table: steps -->
+
+```text
+[HighLevelFusion] Preprocessing, in order of execution
+[HighLevelFusion]   1. Each source, before its base model
+[HighLevelFusion]      xrf: PoissonScaler() [preprocessing] -> AutoScaler() [source_models] -> SVR
+[HighLevelFusion]      nir, vis: SNV() [preprocessing] -> PLSRegression
+[HighLevelFusion]   2. Fused matrix, before the final model
+[HighLevelFusion]      AutoScaler() [fused_preprocessing] -> LinearRegression
+[HighLevelFusion]   Notes
+[HighLevelFusion]      xrf: PoissonScaler() has no effect, because of the steps that follow it
+```
+
+<!-- end of table -->
+
+- **Each line is read from left to right**, in the order of execution, and ends with the model that receives the data.
+- **The name in brackets is the argument in which the step was written.** It separates what belongs to the fusion from what belongs to the
+  model of a source.
+- **Moments:** 1 is each source, separately, and 2 is the fused matrix. Sources with the same steps and the same model share a line. With a
+  list in `source_models`, there is one line per candidate. At the low level, the sources evaluated on their own go through both moments.
+
+`Tuner` and `fit_report` show a single line, such as `[Tuner] Preprocessing: SNV() -> AutoScaler() -> SVR`. `verbose=0` hides these messages.
+
+### Notes
+
+The notes at the end describe steps that may not do what was intended. They are obtained by applying the steps to the calibration data, with and
+without each one, and hence serve any transformer. They never change what is executed.
+
+| Note | Meaning | Example |
+|---|---|---|
+| `has no effect` | the data that reach the model are the same without the step | `ParetoScaler()`, then `AutoScaler()` |
+| `is partly undone` | the step gave the columns mean 0 or equal deviations, and a later step removed this property | `AutoScaler()`, then `SNV()` |
+| `is executed twice` | the same step, with the same arguments, appears more than once | `SNV()`, then `SNV()` |
+
+At the mid and high levels, the fused matrix does not exist before the training. Its steps are examined with a simulated matrix.
+
+### Warnings
+
+Two situations cause a warning, which is shown even with `verbose=0`:
+
+| Situation | Example |
+|---|---|
+| the same step comes from the fusion and from the model of the source, so that it is executed twice | `preprocessing=SNV()` and `source_models=Regressor(SVR(), SNV())` |
+| a scaling chosen by you is canceled by a default step or by the model | `PoissonScaler()` before the [default `AutoScaler()` of the low level](low_level_fusion.md#scaling-steps-applied-before-the-fusion) or before [`PLSRegression()`](models.md#plsregression-autoscales-the-variables) |
+
+```python
+import warnings
+
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    HighLevelFusion(
+        source_models=Regressor(SVR(C=10, epsilon=0.2), SNV()), preprocessing=SNV(), tuner=None, verbose=0
+    ).run(sources, y)
+print(caught[0].message)      # SNV() is executed twice in xrf, nir, vis: once from preprocessing and ...
+```
+
+**Is executing a step twice a problem?** It depends on the step. The table shows the error of a PLS with 4 latent variables:
+
+<!-- table: repeated_steps -->
+
+| Step | RMSECV, once | RMSECV, twice | Effect of the second time |
+| --- | --- | --- | --- |
+| `SNV()` | 1.4607 | 1.4607 | none |
+| `MeanCenter()` | 1.3698 | 1.3698 | none |
+| `AutoScaler()` | 1.3886 | 1.3886 | none |
+| `MinMaxScaler()` | 1.4210 | 1.4210 | none |
+| `FrobeniusScaler()` | 1.3698 | 1.3698 | none |
+| `MSC()` | 1.4653 | 1.4664 | changes the model |
+| smoothing (Savitzky-Golay) | 1.3674 | 1.3675 | changes the model |
+| `ParetoScaler()` | 1.3637 | 1.3763 | changes the model |
+| `PoissonScaler()` | 1.3693 | error | refused, because the means are already zero |
+
+<!-- end of table -->
+
+Where the second time changes the model, the preprocessing is no longer the one intended, even if the error changes little.
 
 ## Direct use
 
@@ -131,7 +233,7 @@ from sklearn.preprocessing import FunctionTransformer
 derivative = FunctionTransformer(
     savgol_filter, kw_args={"window_length": 11, "polyorder": 2, "deriv": 1}
 )
-model = PLSRegressor(3, preprocessing=[derivative, MeanCenter()]).fit(X, y)
+model = Regressor(PLSRegression(3, scale=False), [derivative, MeanCenter()]).fit(X, y)
 print(model.preprocessing_steps_)
 ```
 
