@@ -453,7 +453,7 @@ are tried, whatever the `search` of the tuner, because this is fast and cannot m
 - **A fixed number is never reduced.** If a model receives fewer columns, an error is raised before training.
 - `PLSRegressor()` without a number and without a search uses 2, the default of the library. A warning states in which argument, for
   example `extractor['xrf']`.
-- `GridSearch(one_standard_error=True)` applies to all PLS models of the fusion.
+- `GridSearch(one_standard_error=True)` applies to all PLS models of the fusion ([explanation](tuning.md#one-standard-error-rule)).
 
 ### How many optimizations
 

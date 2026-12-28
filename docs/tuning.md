@@ -39,8 +39,70 @@ the best one, whereas a random or genetic search could only repeat or skip value
 requested, the exhaustive search is executed and a `UserWarning` explains the replacement. The strategy
 actually used is stored in `tuner.search_used_`. Each number is fitted separately in each fold: 10 numbers and 5 folds require 50 fits.
 
-`GridSearch(one_standard_error=True)` selects the smallest number of latent variables whose RMSECV lies
-within one standard error of the minimum.
+### One standard error rule
+
+By default, the number of latent variables with the **smallest RMSECV** is selected. The difference between the smallest value and its
+neighbors, however, is often smaller than the uncertainty of the RMSECV itself, which depends on how the samples were divided into
+folds. The rule of one standard error selects the **simplest model that cannot be distinguished from the best one**. It is
+turned off by default:
+
+```python
+from auto_datafusion import GridSearch, PLSRegressor
+
+rule = Tuner(PLSRegressor(), search=GridSearch(one_standard_error=True), random_state=1, verbose=0)
+rule.fit(X[:80], y[:80])
+print(rule.best_params_)                                            # {'n_components': 1}
+print(rule.search_history_[["n_components", "rmsecv", "fold_sd"]])  # the numbers of the table below
+```
+
+How it works, with the values of this example:
+
+1. Each number of latent variables is evaluated by cross-validation, which gives its RMSECV and one RMSE per fold.
+2. `fold_sd` is the standard deviation of the RMSE of the folds.
+3. The smallest RMSECV is found: 1.321, with 2 latent variables.
+4. Its standard error is `fold_sd / √(number of folds)` = 0.177 / √5 = 0.079.
+5. The limit is the sum of both: 1.321 + 0.079 = 1.400.
+6. The **smallest number of latent variables whose RMSECV does not exceed the limit** is selected: 1.
+
+<!-- table: one_se_example -->
+
+| Latent variables | RMSECV | `fold_sd` | RMSECV up to 1.400 |  |
+| --- | --- | --- | --- | --- |
+| 1 | 1.327 | 0.239 | yes | selected by the rule |
+| 2 | 1.321 | 0.177 | yes | smallest RMSECV |
+| 3 | 1.333 | 0.138 | yes |  |
+| 4 | 1.343 | 0.128 | yes |  |
+| 5 | 1.379 | 0.169 | yes |  |
+| 6 | 1.590 | 0.147 | no |  |
+
+<!-- end of table -->
+
+What changes in practice, in 72 divisions of the synthetic datasets into 70 % for calibration and 30 % for testing:
+
+<!-- table: one_se_comparison -->
+
+| Selection | Latent variables, mean | RMSEP / std(y), mean |
+| --- | --- | --- |
+| smallest RMSECV, the default | 3.5 | 0.736 |
+| one standard error | 2.0 | 0.737 |
+| difference |  | 0.002 ± 0.006 |
+
+<!-- end of table -->
+
+The rule removed more than one latent variable on average, and the error with new samples was practically the same. The models are
+simpler to interpret, not more accurate.
+
+- **When to use it:** if you will interpret loadings or VIP, or if the RMSECV decreases slowly and the minimum lies at a high number.
+- **When not to use it:** if the smallest error is the priority. When the RMSECV of the folds varies a lot, the limit is high and the rule
+  may select too few latent variables.
+- **It is an approximation.** The folds share most of the training samples, so that their errors are not independent, and a deviation
+  calculated from 5 values is imprecise.
+- **It applies only to PLS**, in which the number of latent variables orders the models from the simplest to the most complex. An SVM or a
+  forest has no such order, hence the option is an error in them.
+- **In a data fusion**, it applies to every PLS that is optimized: sources, extractors and final model. The other models keep the smallest
+  RMSECV. The choice between combinations also uses the smallest RMSECV.
+
+The rule comes from [Breiman et al. (1984)](#references) and is discussed by [Hastie, Tibshirani and Friedman (2009)](#references).
 
 ## Search space
 
@@ -549,6 +611,9 @@ fit_report(PLSRegressor(2), X, y)
 
 ## References
 
+- L. Breiman, J. H. Friedman, R. A. Olshen, C. J. Stone. *Classification and Regression Trees*. Wadsworth (1984).
+- T. Hastie, R. Tibshirani, J. Friedman. *The Elements of Statistical Learning*, 2nd ed., section 7.10. Springer (2009).
+  [doi:10.1007/978-0-387-84858-7](https://doi.org/10.1007/978-0-387-84858-7)
 - C.-W. Hsu, C.-C. Chang, C.-J. Lin. *A practical guide to support vector classification*. National Taiwan University.
   [PDF](https://www.csie.ntu.edu.tw/~cjlin/papers/guide/guide.pdf)
 - P. Probst, M. N. Wright, A.-L. Boulesteix. Hyperparameters and tuning strategies for random forest. *WIREs Data Mining and

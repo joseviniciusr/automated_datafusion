@@ -58,6 +58,7 @@ from auto_datafusion import (
     AutoScaler,
     FrobeniusScaler,
     FusionResult,
+    GridSearch,
     HighLevelFusion,
     LowLevelFusion,
     MidLevelFusion,
@@ -70,6 +71,8 @@ from auto_datafusion import (
     Tuner,
     compare_levels,
     fit_report,
+    list_recipes,
+    load_recipe,
     make_multisource_regression,
 )
 from auto_datafusion.search import held_out_predictions
@@ -450,6 +453,57 @@ def replicates() -> str:
     return markdown(["Model", "Folds", "Latent variables", "RMSECV", "RMSEP"], rows)
 
 
+# ------------------------------------------------------------------- rule of one standard error
+def _latent_variables(X: Any, y: Any, seed: int, one: bool) -> Tuner:
+    """Select the number of latent variables of PLS, with or without the rule."""
+    search = GridSearch(one_standard_error=one)
+    return Tuner(PLSRegressor(), search=search, random_state=seed, verbose=0).fit(X, y)
+
+
+def one_se_example() -> str:
+    """RMSECV of each number of latent variables and limit of the rule, for one dataset."""
+    data = load_recipe("reference_linear")
+    X, y = data.X["source_2"][:80], data.y[:80]
+    history = _latent_variables(X, y, 1, one=False).search_history_[:6]
+    best = history.loc[history["rmsecv"].idxmin()]
+    limit = best["rmsecv"] + best["fold_sd"] / np.sqrt(5)
+    chosen = _latent_variables(X, y, 1, one=True).best_params_["n_components"]
+    rows = []
+    for number, error, deviation in history[["n_components", "rmsecv", "fold_sd"]].itertuples(index=False):
+        marks = {"smallest RMSECV": best["n_components"], "selected by the rule": chosen}
+        note = ", ".join(text for text, marked in marks.items() if number == marked)
+        within = "yes" if error <= limit else "no"
+        rows.append([int(number), float(error), float(deviation), within, note])
+    return markdown(
+        ["Latent variables", "RMSECV", "`fold_sd`", f"RMSECV up to {limit:.3f}", ""], rows
+    )
+
+
+def one_se_comparison() -> str:
+    """Both selections in all sources of the recipes, each divided at random six times."""
+    found: dict[bool, list[tuple[int, float]]] = {False: [], True: []}
+    for recipe in list_recipes():
+        data = load_recipe(recipe)
+        y = np.asarray(data.y)
+        for table in data.X.values():
+            X = np.asarray(table)
+            for seed in range(6):
+                order = np.random.default_rng(seed).permutation(len(y))
+                cal, new = np.split(order, [int(0.7 * len(y))])
+                for one, values in found.items():
+                    tuner = _latent_variables(X[cal], y[cal], seed, one)
+                    error = np.sqrt(np.mean((tuner.predict(X[new]) - y[new]) ** 2)) / y[cal].std(ddof=1)
+                    values.append((tuner.best_params_["n_components"], error))
+    rows = []
+    for one, name in ((False, "smallest RMSECV, the default"), (True, "one standard error")):
+        numbers, errors = np.array(found[one]).T
+        rows.append([name, f"{numbers.mean():.1f}", float(errors.mean())])
+    difference = np.subtract(*(np.array(found[one])[:, 1] for one in (True, False)))
+    error = difference.std(ddof=1) / np.sqrt(difference.size)
+    rows.append(["difference", "", f"{difference.mean():.3f} ± {error:.3f}"])
+    return markdown(["Selection", "Latent variables, mean", "RMSEP / std(y), mean"], rows)
+
+
 def levels() -> str:
     """The three levels with the default settings, for one dataset."""
     data = make_multisource_regression(n_samples=300, sources=3, n_features=100, random_state=0)
@@ -499,6 +553,8 @@ TABLES: dict[str, Callable[[], str]] = {
     "unit": unit,
     "blocks": blocks,
     "replicates": replicates,
+    "one_se_example": one_se_example,
+    "one_se_comparison": one_se_comparison,
     "levels": levels,
     "times": times,
 }

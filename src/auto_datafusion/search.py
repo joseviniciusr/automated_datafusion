@@ -383,7 +383,7 @@ class GridSearch(SearchStrategy):
     does not use ``gamma``, so that only the first value of ``gamma`` is combined with it.
 
     The standard error is the standard deviation of the criterion among folds divided by the
-    square root of the number of folds.
+    square root of the number of folds. The rule is explained step by step in ``docs/tuning.md``.
 
     Examples
     --------

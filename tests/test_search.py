@@ -134,6 +134,29 @@ def test_one_standard_error_prefers_fewer_components(small):
         tune(small, GridSearch(True), space={**SPACE, "C": [1], "epsilon": [0.1, 1]})
 
 
+def test_one_standard_error_step_by_step(linear):
+    """The numbers of the example in ``docs/tuning.md``, obtained from scikit-learn."""
+    X, y = linear.X["source_2"].to_numpy()[:80], linear.y.to_numpy()[:80]
+    folds = list(KFold(5, shuffle=True, random_state=1).split(X))
+    squares = np.array([
+        [np.mean((y[test] - PLSRegression(a, scale=False).fit(X[train], y[train]).predict(X[test])) ** 2)
+         for train, test in folds]
+        for a in range(1, 7)
+    ])  # fmt: skip
+    rmsecv, deviation = np.sqrt(squares.mean(axis=1)), np.sqrt(squares).std(axis=1, ddof=1)
+    limit = rmsecv.min() + deviation[rmsecv.argmin()] / np.sqrt(5)
+    space, options = {"n_components": (1, 6)}, {"random_state": 1}
+    standard = tune((X, y), GridSearch(), PLSRegressor(), space, **options)
+    simple = tune((X, y), GridSearch(one_standard_error=True), PLSRegressor(), space, **options)
+    np.testing.assert_allclose(simple.search_history_["rmsecv"], rmsecv)
+    np.testing.assert_allclose(simple.search_history_["fold_sd"], deviation)
+    assert standard.best_params_["n_components"] == rmsecv.argmin() + 1 == 2
+    assert simple.best_params_["n_components"] == np.flatnonzero(rmsecv <= limit)[0] + 1 == 1
+    shuffled = {"n_components": [5, 1, 6, 2, 4, 3]}
+    again = tune((X, y), GridSearch(one_standard_error=True), PLSRegressor(), shuffled, **options)
+    assert again.best_params_ == simple.best_params_
+
+
 @pytest.mark.filterwarnings("ignore:Solver terminated early")
 def test_default_grid_of_the_svm_equals_scikit_learn(small):
     """The complete grid of 96 combinations has the same winner as the 60 distinct candidates."""
