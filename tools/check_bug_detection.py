@@ -159,15 +159,15 @@ DEFECTS = [
     Defect(
         "variance of y is not centered",
         "models/pls.py",
-        "np.sum((y - self._y_mean) ** 2)",
+        "np.sum((y - y.mean()) ** 2)",
         "np.sum(y**2)",
         ("models",),
     ),
     Defect(
-        "PLS standardizes y",
+        "PLS scales the data without a request",
         "models/pls.py",
-        "scale=False)",
-        "scale=True)",
+        "        scale: bool = False,",
+        "        scale: bool = True,",
         ("models",),
     ),
     # Tuning
@@ -281,12 +281,121 @@ DEFECTS = [
         "return int(np.nanargmax(scores))",
         ("search",),
     ),
+    # Parameters of scikit-learn
     Defect(
-        "the number of latent variables is shifted by one",
+        "a parameter of the constructor does not reach scikit-learn",
+        "models/base.py",
+        '        parameters.pop("preprocessing")\n'
+        "        return parameters",
+        '        parameters.pop("preprocessing")\n'
+        '        parameters.pop("tol", None)\n'
+        "        return parameters",
+        ("models::test_every_parameter_reaches_scikit_learn",),
+    ),
+    Defect(
+        "the option scale of PLS is ignored",
+        "models/pls.py",
+        "PLSRegression(**self._estimator_parameters())",
+        'PLSRegression(**{**self._estimator_parameters(), "scale": False})',
+        ("models::test_every_parameter_reaches_scikit_learn",),
+    ),
+    Defect(
+        "the explained variance ignores the option scale",
+        "models/pls.py",
+        "        if self.scale:",
+        "        if False:",
+        ("models::test_scale_equals_autoscaler",),
+    ),
+    Defect(
+        "the forest always uses one thread",
+        "models/rf.py",
+        "RandomForestRegressor(**self._estimator_parameters())",
+        'RandomForestRegressor(**{**self._estimator_parameters(), "n_jobs": 1})',
+        ("models::test_every_parameter_reaches_scikit_learn",),
+    ),
+    Defect(
+        "scikit-learn overwrites the data of the user",
+        "models/base.py",
+        '        if False in (getattr(self, "copy", True), getattr(self, "copy_X", True)):',
+        "        if False:",
+        ("models::test_data_of_the_user_are_never_modified",),
+    ),
+    Defect(
+        "technical parameters are shown in the results",
+        "models/base.py",
+        "hidden = {*useless, *self.technical_parameters}",
+        "hidden = {*useless}",
+        ("models", "notices::test_technical_parameters_are_stored_but_not_shown"),
+    ),
+    Defect(
+        "an interval of integers becomes a fraction in the forest",
+        "spaces.py",
+        'kind = "integer" if whole and tuple(limits) != (0, 1) else "real"',
+        'kind = "real"',
+        ("spaces",),
+    ),
+    Defect(
+        "the interval from 0 to 1 becomes two integers in the forest",
+        "spaces.py",
+        'kind = "integer" if whole and tuple(limits) != (0, 1) else "real"',
+        'kind = "integer" if whole else "real"',
+        ("spaces",),
+    ),
+    Defect(
+        "GridSearch takes one variable for all variables",
         "search.py",
-        "columns = np.asarray(values) - 1",
-        "columns = np.asarray(values) - 2",
+        "option is other or same_value(name, option, other)",
+        "option is other or option == other",
+        ("search::test_the_number_and_the_fraction_are_different_options",),
+    ),
+    Defect(
+        "PLS compares options of other hyperparameters",
+        "spaces.py",
+        "        elif model.exhaustive_search_only and name not in defaults:",
+        "        elif False:",
+        ("spaces",),
+    ),
+    Defect(
+        "the numbers of latent variables are not in ascending order",
+        "search.py",
+        "            candidates.sort(key=lambda params: params[name])",
+        "            pass",
         ("search",),
+    ),
+    Defect(
+        "steps of preprocessing are accepted in the space",
+        "spaces.py",
+        "    if outer in _NOT_SEARCHABLE:",
+        "    if name in _NOT_SEARCHABLE:",
+        ("spaces", "early_checks"),
+    ),
+    Defect(
+        "comparing technical parameters causes no warning",
+        "_notices.py",
+        "    found += _technical(model, space)\n",
+        "",
+        ("notices::test_individual_models",),
+    ),
+    Defect(
+        "another value of PLS hides the number that nobody chose",
+        "_notices.py",
+        "number.keys() & model._changed_parameters().keys()",
+        "model._changed_parameters()",
+        ("notices::test_individual_models",),
+    ),
+    Defect(
+        "the entry of the linear regression in the space is ignored",
+        "fusion/_optimization.py",
+        "return bool(model.default_space() or self._space_of(model) or model._changed_parameters())",
+        "return bool(model.default_space())",
+        ("fusion_tuner::test_number_of_optimizations",),
+    ),
+    Defect(
+        "a weight of zero becomes a rounding error",
+        "fusion/high.py",
+        "            weights = np.where(np.abs(weights) < 1e-12 * np.abs(weights).max(), 0.0, weights)\n",
+        "",
+        ("fusion_exact::test_high_level_with_weights_that_are_not_negative",),
     ),
     # Messages, results and data
     Defect(
@@ -460,15 +569,15 @@ DEFECTS = [
     Defect(
         "tuner=None still optimizes",
         "fusion/_optimization.py",
-        "        if not (self.active and model.parameter_kinds):\n            return clone(model)",
-        "        if not model.parameter_kinds:\n            return clone(model)",
+        "        if not (self.active and self._concerned(model)):\n            return clone(model)",
+        "        if not self._concerned(model):\n            return clone(model)",
         ("fusion_tuner::test_number_of_optimizations",),
     ),
     Defect(
         "tuner=None still optimizes the number of latent variables",
         "fusion/_optimization.py",
-        "        if not (self.active and model.parameter_kinds):\n            return clone(model)",
-        "        if not (model.parameter_kinds and (self.active or model.exhaustive_search_only)):\n"
+        "        if not (self.active and self._concerned(model)):\n            return clone(model)",
+        "        if not (self._concerned(model) and (self.active or model.exhaustive_search_only)):\n"
         "            return clone(model)",
         ("fusion_tuner::test_number_of_optimizations",),
     ),
@@ -691,7 +800,7 @@ DEFECTS = [
     Defect(
         "values of the constructor are lost in a fusion with a manual space",
         "fusion/_optimization.py",
-        "replaced = model.default_space() if given is None and model.parameter_kinds else given",
+        "replaced = model.default_space() if given is None else given",
         "replaced = model.default_space()",
         ("fusion_tuner",),
     ),
@@ -812,8 +921,8 @@ DEFECTS = [
     Defect(
         "a number of latent variables chosen by nobody is not reported",
         "_notices.py",
-        "    if not model.exhaustive_search_only or model._changed_parameters():",
-        "    if True:",
+        "    if not model.exhaustive_search_only or number.keys()",
+        "    if True or number.keys()",
         ("notices::test_fusion_explains_the_values_nobody_chose",),
     ),
     Defect(
