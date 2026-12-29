@@ -5,7 +5,7 @@
 # Machine learning data fusion made easy
 
 Python library to build, optimize and evaluate machine learning models for spectra and other
-multivariate measurements, and to automate their **data fusion**.
+multivariate measurements, focusing on automating their **data fusion**.
 
 > **Status: under development.** Version 0.1 covers regression with individual models and with low-, mid- and high-level
 > fusion.
@@ -137,11 +137,3 @@ Every class and function also has detailed documentation, available through `hel
   [doi:10.1016/j.aca.2015.04.042](https://doi.org/10.1016/j.aca.2015.04.042)
 - C. W. J. Granger, R. Ramanathan. Improved methods of combining forecasts. *Journal of Forecasting* 3 (1984) 197–204.
   [doi:10.1002/for.3980030207](https://doi.org/10.1002/for.3980030207)
-
-## Author
-
-**Author**: Msc. Jose Vinicius Ribeiro
-
-**Applied Nuclear Physics Laboratory**, State University of Londrina, Brazil
-
-**Contact**: ribeirojosevinicius@gmail.com
