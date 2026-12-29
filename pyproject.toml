@@ -32,6 +32,7 @@ Changelog = "https://github.com/joseviniciusr/automated_datafusion/blob/main/CHA
 
 [project.optional-dependencies]
 dev = ["pytest>=9", "kennard-stone>=4"]
+examples = ["ipykernel", "ipywidgets"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
