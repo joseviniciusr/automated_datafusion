@@ -19,6 +19,7 @@ from sklearn.compose import TransformedTargetRegressor
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LinearRegression, Ridge
+from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVR
 
@@ -29,9 +30,9 @@ from auto_datafusion.fusion.base import BaseFusion
 PAGE = Path(__file__).parents[1] / "docs" / "tuning.md"
 SECTION = "## What happens in each situation\n"
 NOTHING = ("–", "")
-SEARCH_COLUMNS = ["candidate", "rmsecv", "fold_sd"]
+SEARCH_COLUMNS = ["candidate", "rmsecv", "maecv", "fold_sd"]
 MAIN = {"PLS": PLSRegression, "SVM": SVR, "RF": RandomForestRegressor, "MLR": LinearRegression}
-OTHERS = (Ridge, TransformedTargetRegressor, StandardScaler)
+OTHERS = (Ridge, TransformedTargetRegressor, StandardScaler, KFold)
 
 
 def _tables():
@@ -139,6 +140,9 @@ def outcome(monkeypatch, caplog):
         if error is None and "Fusion" in row:
             places = {**{name: [result[name]] for name in _data()[0]}, "fusion": [result.best]}
             places["sources"] = [result[name] for name in _data()[0]]
+            for name, extractor in (result.extractors or {}).items():
+                places[f"extractor of {name}"] = [extractor]
+                places.setdefault("extractors", []).append(extractor)
         elif error is None:
             places = {"": [result]}
         return SimpleNamespace(error=error, warnings=texts, messages=messages, result=result, places=places)
