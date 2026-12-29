@@ -249,6 +249,14 @@ def test_links_to_sections(page):
             assert section in _headings(file), target
 
 
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.stem)
+def test_equations_are_shown_correctly_by_github(page):
+    r"""Outside a math block, GitHub removes the backslash before punctuation: 0.2\, z becomes 0.2, z."""
+    text = re.sub(r"```.*?```", "", page.read_text(encoding="utf-8"), flags=re.DOTALL)
+    equations = re.findall(r"\$\$.+?\$\$|\$[^$\n]+\$", text, flags=re.DOTALL)
+    assert [e for e in equations if re.search(r"\\[!-/:-@\[-`{-~]", e)] == []
+
+
 def test_links_of_the_readme_are_absolute():
     """PyPI shows the text of the README without the other files, so that relative links would not work."""
     assert [target for target in _links(PAGES[0]) if not target.startswith("https://")] == []

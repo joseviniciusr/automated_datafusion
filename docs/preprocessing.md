@@ -10,7 +10,7 @@
 | `PoissonScaler(center=True)` | $x/\sqrt{\bar{x}_j}$, then centering | root of the mean; mean of the scaled variable |
 | `MinMaxScaler()` | $(x - \min_j)/(\max_j - \min_j)$ | minimum and range of each variable |
 | `FrobeniusScaler()` | $(x - \bar{x}_j)/s_F$, with $s_F = \lVert X - \bar{x} \rVert_F/\sqrt{n-1}$ | mean of each variable; a single scale for the whole matrix |
-| `MSC(reference=None)` | $(x - a_i)/b_i$, from the regression $x_i = a_i + b_i \, x_{ref}$ | reference spectrum |
+| `MSC(reference=None)` | $(x - a_i)/b_i$, from the regression $x_i = a_i + b_i x_{ref}$ | reference spectrum |
 | `SNV(ddof=1)` | $(x - \bar{x}_i)/s_i$ | nothing |
 
 Index *j* denotes a variable (column) and *i* a sample (row).
