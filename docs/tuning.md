@@ -1,7 +1,8 @@
 # Tuning
 
 `Tuner` finds the hyperparameters with the smallest cross-validation error and fits the final model with all
-calibration samples.
+calibration samples. The notebook on [individual models](../examples/01_individual_models.ipynb) shows the three strategies and the search
+space in practice.
 
 ```python
 from auto_datafusion import AutoScaler, RandomSearch, Regressor, Tuner, load_recipe

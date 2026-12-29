@@ -1,7 +1,8 @@
 # Synthetic data
 
 `make_multisource_regression` generates several sources that describe the same samples, together with
-everything that is hidden in real data: concentrations, positions of the peaks and the best possible R².
+everything that is hidden in real data: concentrations, positions of the peaks and the best possible R². The notebook on
+[individual models](../examples/01_individual_models.ipynb) explains the generation step by step.
 
 ```python
 from auto_datafusion import make_multisource_regression

@@ -117,6 +117,23 @@ report = fit_report(tuner, X_cal["source_2"], y_cal, X_test["source_2"], y_test)
 print(report)
 ```
 
+## Example notebooks
+
+The folder [examples](https://github.com/joseviniciusr/automated_datafusion/blob/main/examples) contains notebooks that can be read on GitHub or executed step by step, in less than
+one minute each. All of them use synthetic data and explain how these are generated.
+
+| Notebook | Content |
+|---|---|
+| [Individual models](https://github.com/joseviniciusr/automated_datafusion/blob/main/examples/01_individual_models.ipynb) | models with and without optimization, the search space and the three search strategies |
+| [Data fusion](https://github.com/joseviniciusr/automated_datafusion/blob/main/examples/02_data_fusion.ipynb) | low, mid and high level, with and without optimization, and their comparison |
+| [Other models](https://github.com/joseviniciusr/automated_datafusion/blob/main/examples/03_other_models.ipynb) | Ridge and a neural network, whose search space is written by the user |
+
+To execute them, install what is needed for notebooks as well:
+
+```bash
+pip install -e ".[examples]"
+```
+
 ## Documentation
 
 | Page | Content |

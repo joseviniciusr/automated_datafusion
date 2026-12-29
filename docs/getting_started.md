@@ -1,7 +1,7 @@
 # Getting started
 
 This page goes from data to a validated and saved model. Installation is described in the
-[README](../README.md).
+[README](../README.md). If you prefer to execute the code step by step, use the [example notebooks](index.md#example-notebooks).
 
 ## 1. Data
 
