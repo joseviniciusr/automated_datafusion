@@ -539,7 +539,7 @@ DEFECTS = [
     Defect(
         "the optimizations use folds of their own",
         "fusion/_optimization.py",
-        "cv=FixedFolds(settings.folds)",
+        'cv=declared.get("cv", FixedFolds(settings.folds))',
         "cv=len(settings.folds) + 1",
         ("fusion_exact::test_low_level",),
     ),
@@ -554,8 +554,8 @@ DEFECTS = [
     Defect(
         "the tuner is ignored in the sources",
         "fusion/base.py",
-        "run.layout.widths[name])\n                    training = self._train(estimator, data, run)",
-        "run.layout.widths[name])\n                    training = self._train(clone(model), data, run)",
+        "training = self._train(run.shared.assign(model, run.settings, run.layout.widths[name]), data, run)",
+        "training = self._train(clone(model), data, run)",
         ("fusion_tuner::test_number_of_optimizations",),
     ),
     Defect(
@@ -575,22 +575,22 @@ DEFECTS = [
     Defect(
         "tuner=None still optimizes",
         "fusion/_optimization.py",
-        "        if not (self.active and self._concerned(model)):\n            return clone(model)",
-        "        if not self._concerned(model):\n            return clone(model)",
+        "        if not (self._decides(model) and self._concerned(model)):\n            return plain(model)",
+        "        if not self._concerned(model):\n            return plain(model)",
         ("fusion_tuner::test_number_of_optimizations",),
     ),
     Defect(
         "tuner=None still optimizes the number of latent variables",
         "fusion/_optimization.py",
-        "        if not (self.active and self._concerned(model)):\n            return clone(model)",
+        "        if not (self._decides(model) and self._concerned(model)):\n            return plain(model)",
         "        if not (self._concerned(model) and (self.active or model.exhaustive_search_only)):\n"
-        "            return clone(model)",
+        "            return plain(model)",
         ("fusion_tuner::test_number_of_optimizations",),
     ),
     Defect(
         "values of the constructor are ignored without a warning",
         "_notices.py",
-        "        return [_replaced_by_the_default_space(model, searched, shared)]",
+        "        return [_replaced_by_the_default_space(model, searched, shared, rewrite)]",
         "        return []",
         (
             "fusion_tuner::test_number_of_latent_variables_of_the_constructor_is_ignored_with_a_warning",
@@ -624,6 +624,154 @@ DEFECTS = [
         '"maecv": "MAE"',
         '"maecv": "RMSE"',
         ("fusion_tuner::test_criterion_governs_every_choice",),
+    ),
+    # Fusion: settings of the extractor
+    Defect(
+        "a final model is refused because the smallest number of scores does not suit it",
+        "fusion/mid.py",
+        "dict.fromkeys((smallest, largest))",
+        "[smallest]",
+        ("extractor::test_final_model_may_need_more_scores_than_the_smallest_interval_gives",),
+    ),
+    Defect(
+        "an impossible final model is only discovered during the training",
+        "fusion/mid.py",
+        "raise errors[0 if too_many else -1]",
+        "return sum(largest)",
+        ("extractor::test_final_model_that_no_number_of_scores_suits_is_refused",),
+    ),
+    Defect(
+        "the tuner prevails over the extractor",
+        "fusion/_optimization.py",
+        "if name not in declared} | own",
+        "if name in given} | (own if entry is None else {})",
+        (
+            "extractor::test_tuner_does_not_change_what_is_declared",
+            "extractor::test_each_source_has_its_own_extractor",
+            "extractor::test_extractor_does_not_change_the_other_models",
+        ),
+    ),
+    Defect(
+        "an interval of the extractor is ignored without a tuner",
+        "fusion/_optimization.py",
+        'return self.active or "n_components" in declared_in(model)',
+        "return self.active",
+        ("extractor::test_tuner_does_not_change_what_is_declared",),
+    ),
+    Defect(
+        "the criterion of the extractor is ignored",
+        "fusion/_optimization.py",
+        'criterion=declared.get("criterion", self.criterion)',
+        "criterion=self.criterion",
+        ("extractor::test_each_source_has_its_own_extractor",),
+    ),
+    Defect(
+        "the folds of the extractor are ignored",
+        "fusion/_optimization.py",
+        'cv=declared.get("cv", FixedFolds(settings.folds))',
+        "cv=FixedFolds(settings.folds)",
+        ("extractor::test_each_source_has_its_own_extractor",),
+    ),
+    Defect(
+        "the scaling of the extractor is replaced by that of the tuner",
+        "fusion/extractors.py",
+        'for name in (*_SELECTION, "scale")}',
+        "for name in _SELECTION}",
+        ("extractor::test_scaling_follows_the_hierarchy",),
+    ),
+    Defect(
+        "the numbers of the extractor reach the source on its own",
+        "fusion/extractors.py",
+        "if name not in _SELECTION}",
+        'if name not in ("criterion", "cv")}',
+        ("extractor::test_extractor_does_not_change_the_other_models",),
+    ),
+    Defect(
+        "the fusion is compared with a restricted extractor",
+        "fusion/mid.py",
+        "                found[name] = reference\n",
+        "                pass\n",
+        ("extractor::test_source_on_its_own_is_the_best_pls_of_the_tuner",),
+    ),
+    Defect(
+        "the ranking uses the folds of the extractor",
+        "fusion/base.py",
+        "training = dataclasses.replace(chosen, held_out=again.held_out, folds=again.folds)",
+        "training = chosen",
+        (
+            "extractor::test_scaling_follows_the_hierarchy",
+            "extractor::test_each_setting_follows_the_hierarchy",
+        ),
+    ),
+    Defect(
+        "the results show the source on its own as the extractor",
+        "fusion/mid.py",
+        '"extractors": dict(run.chosen)',
+        '"extractors": dict(run.sources)',
+        ("extractor::test_results_describe_the_extractor",),
+    ),
+    Defect(
+        "folds of the extractor separate replicates",
+        "fusion/mid.py",
+        "if isinstance(own, Integral) and not isinstance(self.cv, Integral):",
+        "if False:",
+        ("extractor::test_integer_in_the_extractor_could_separate_replicates",),
+    ),
+    Defect(
+        "latent variables of the extractor exceed the folds of the fusion",
+        "fusion/_optimization.py",
+        "min(own.smallest, settings.smallest_fold)",
+        "own.smallest",
+        ("extractor::test_limits_consider_both_folds",),
+    ),
+    Defect(
+        "the results contain an internal class",
+        "fusion/extractors.py",
+        "return Regressor(copy.model, copy.preprocessing) if isinstance(copy, Extractor) else copy",
+        "return copy",
+        ("extractor::test_saved_result_is_used_in_another_process",),
+    ),
+    Defect(
+        "the optimization of the sources on their own is not counted",
+        "fusion/base.py",
+        "        sources += sum(is_tuned(model) for model in run.references.values())\n",
+        "",
+        ("extractor::test_messages_state_where_each_model_comes_from",),
+    ),
+    Defect(
+        "a failure of a source on its own prevents the fusions",
+        "fusion/base.py",
+        '            run.fail((name,), "source", model, error, f"{_ALONE}: ")\n            return',
+        "            raise",
+        ("extractor::test_failure_of_the_source_on_its_own_does_not_prevent_the_fusions",),
+    ),
+    Defect(
+        "settings of the extractor without effect are not reported",
+        "fusion/_optimization.py",
+        "if useless and not self.is_searched(model):",
+        "if False:",
+        ("extractor::test_advice_solves_the_problem",),
+    ),
+    Defect(
+        "an entry that the extractor replaces is not reported",
+        "fusion/_optimization.py",
+        "            if unused:\n",
+        "            if False:\n",
+        ("extractor::test_advice_solves_the_problem",),
+    ),
+    Defect(
+        "the advice about the extractor changes its scaling",
+        "fusion/extractors.py",
+        'written = {**({"scale": True} if self.scale else {}), **values}',
+        "written = {**values}",
+        ("extractor::test_advice_solves_the_problem",),
+    ),
+    Defect(
+        "an extractor is accepted in place of a model",
+        "tasks.py",
+        "    refuse_settings(model)\n    if isinstance(model, type):",
+        "    if isinstance(model, type):",
+        ("extractor::test_extractor_in_place_of_a_model_is_refused",),
     ),
     # Fusion: verifications and outputs
     Defect(
@@ -734,8 +882,8 @@ DEFECTS = [
     Defect(
         "the same mistake is repeated for each source",
         "fusion/base.py",
-        "key = (name_of(model), clean_message(error))",
-        "key = (name_of(model), name + clean_message(error))",
+        "key = (label_of_model(model), clean_message(error))",
+        "key = (label_of_model(model), name + clean_message(error))",
         ("fusion_checks::test_same_mistake_in_all_sources_is_reported_once",),
     ),
     Defect(
@@ -813,8 +961,8 @@ DEFECTS = [
     Defect(
         "an empty entry of the space is treated as absent",
         "fusion/_optimization.py",
-        "return None if entry is None else dict(entry)",
-        "return dict(entry) if entry else None",
+        "        if entry is None and not own:\n            return None",
+        "        if not entry and not own:\n            return None",
         ("fusion_tuner",),
     ),
     Defect(
@@ -1096,8 +1244,8 @@ DEFECTS = [
     Defect(
         "the arguments of the user are replaced during the execution",
         "fusion/base.py",
-        "setattr(ready, name, as_models(getattr(self, name)))",
-        "setattr(ready, name, as_models(getattr(self, name)))\n"
+        "setattr(ready, name, self._converted(name))",
+        "setattr(ready, name, self._converted(name))\n"
         "            setattr(self, name, getattr(ready, name))",
         ("any_model::test_direct_models_are_accepted_everywhere_and_not_modified",),
     ),
@@ -1311,8 +1459,8 @@ DEFECTS = [
 
 def copy_project(folder: Path) -> None:
     """Copy only what the tests need."""
-    for name in ("src", "tests"):
-        ignored = shutil.ignore_patterns("__pycache__", "*.egg-info")
+    for name in ("src", "tests", "docs"):  # Some tests execute the cases of the pages.
+        ignored = shutil.ignore_patterns("__pycache__", "*.egg-info", "images")
         shutil.copytree(ROOT / name, folder / name, ignore=ignored)
     shutil.copy(ROOT / "pyproject.toml", folder)
 
