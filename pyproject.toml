@@ -23,6 +23,7 @@ dependencies = [
     "scikit-learn>=1.9,<1.10",
     "sklearn-genetic-opt>=0.18,<0.19",
     "joblib>=1.4",
+    "matplotlib>=3.10",
 ]
 
 [project.urls]

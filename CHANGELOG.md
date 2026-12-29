@@ -27,4 +27,5 @@ First version of the package. It covers regression with individual models and wi
   hyperparameters of each result.
 - Generator of synthetic data from several sources and five ready-made recipes.
 - Three example notebooks: individual models, data fusion and models without a default search space.
+- Matplotlib as a dependency.
 - Tests, documentation and a tool that verifies whether the tests detect known defects.
