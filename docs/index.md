@@ -18,6 +18,16 @@
 | [High-level fusion](high_level_fusion.md) | How are the predictions of the sources combined, and what is `oof`? |
 | [Synthetic data](synthetic_data.md) | How are the artificial datasets generated? |
 
+## Example notebooks
+
+They can be read on GitHub or executed after `pip install -e ".[examples]"`, from the root of the repository.
+
+| Notebook | Question it answers |
+|---|---|
+| [Individual models](../examples/01_individual_models.ipynb) | How do I optimize a model, define its search space and choose the search strategy? |
+| [Data fusion](../examples/02_data_fusion.ipynb) | How do I execute and compare the three levels, with and without optimization? |
+| [Other models](../examples/03_other_models.ipynb) | How do I use a model without a default search space, such as Ridge or a neural network? |
+
 ## For developers
 
 | Page | Question it answers |
@@ -26,4 +36,4 @@
 | [Testing](testing.md) | How do I run the tests, and what do they guarantee? |
 | [Decisions](decisions.md) | Why was each choice made, and on which evidence? |
 
-All examples in these pages are executed by the tests, so they correspond to the current version.
+All examples in these pages and in the notebooks are executed by the tests, so they correspond to the current version.

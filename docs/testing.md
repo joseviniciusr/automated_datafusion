@@ -34,7 +34,7 @@ Tests use synthetic data only.
 | `test_fusion_results.py` | tables, identification of the model of each row, new data, saving, interpretation, failures, comparison of levels |
 | `test_export.py` | identification of every joined row, comparable samples, files read back without differences |
 | `test_workflow.py` | complete workflows and recorded results |
-| `test_documentation.py` | complete docstrings; every example is executed; tables of defaults, of parameters and versions are equal to the code; links lead to existing files and sections, and those of the README are absolute, as PyPI requires |
+| `test_documentation.py` | complete docstrings; every example is executed, and the notebooks have no warnings; tables of defaults, of parameters and versions are equal to the code; links lead to existing files and sections, and those of the README are absolute, as PyPI requires |
 
 ## Principles
 
@@ -69,6 +69,12 @@ Run the tool again after a change that affects numerical results, and review the
 
 The cases of [What happens in each situation](tuning.md#what-happens-in-each-situation) are not generated, but verified: the code of each
 row is executed. To add a case, write a row in the page; the test needs no change.
+
+## Notebooks
+
+The tests execute the code of the notebooks in `examples/` and verify that the stored results come from one complete execution. They do
+**not** compare the stored numbers with the new ones, because the elapsed times and the last digits vary. After a change that affects numerical
+results or messages, execute the notebooks again from beginning to end, save them and review the text around the results.
 
 ## Do the tests detect defects?
 

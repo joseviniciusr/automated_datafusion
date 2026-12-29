@@ -26,4 +26,5 @@ First version of the package. It covers regression with individual models and wi
 - `fit_report`, `ModelResult` and `load_result`, with the target, the source, the folds, the residuals, the search space and all
   hyperparameters of each result.
 - Generator of synthetic data from several sources and five ready-made recipes.
+- Three example notebooks: individual models, data fusion and models without a default search space.
 - Tests, documentation and a tool that verifies whether the tests detect known defects.

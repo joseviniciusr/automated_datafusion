@@ -24,6 +24,9 @@ dist/
 /results/
 /resultados/
 
+# Models saved by the notebooks.
+/examples/*.joblib
+
 # Editors and operating systems.
 .vscode/
 .idea/

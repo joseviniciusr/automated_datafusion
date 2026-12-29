@@ -5,6 +5,7 @@ import doctest
 import importlib
 import importlib.util
 import inspect
+import json
 import os
 import pkgutil
 import re
@@ -13,6 +14,7 @@ import warnings
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 import sklearn
 from sklearn.ensemble import RandomForestRegressor
@@ -26,6 +28,7 @@ MODULES = [PACKAGE] + [
     info.name for info in pkgutil.walk_packages(auto_datafusion.__path__, PACKAGE + ".")
 ]
 PAGES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
+NOTEBOOKS = sorted((ROOT / "examples").glob("*.ipynb"))
 REPOSITORY = "https://github.com/joseviniciusr/automated_datafusion"
 FILES_OF_THE_REPOSITORY = (  # Addresses of a formatted page and of the content of a file.
     f"{REPOSITORY}/blob/main/",
@@ -171,9 +174,39 @@ def test_examples_of_the_pages(page, tmp_path, monkeypatch, capsys):
             exec(compile(block, str(page), "exec"), namespace)
 
 
+def _cells(notebook, kind):
+    """Return the cells of a notebook that contain code or text."""
+    cells = json.loads(notebook.read_text(encoding="utf-8"))["cells"]
+    return [cell for cell in cells if cell["cell_type"] == kind]
+
+
+def _text(page):
+    """Return the text of a page or of a notebook, without the code and the results of the latter."""
+    if page.suffix != ".ipynb":
+        return page.read_text(encoding="utf-8")
+    return "\n\n".join("".join(cell["source"]) for cell in _cells(page, "markdown"))
+
+
+@pytest.mark.parametrize("notebook", NOTEBOOKS, ids=lambda p: p.stem)
+def test_notebooks(notebook, tmp_path, monkeypatch, capsys):
+    """The code works without warnings, and the stored results come from one complete execution."""
+    monkeypatch.chdir(tmp_path)
+    cells = _cells(notebook, "code")
+    assert [cell["execution_count"] for cell in cells] == list(range(1, len(cells) + 1))
+    stored = [output for cell in cells for output in cell["outputs"]]
+    assert not [item for item in stored if item["output_type"] == "error" or item.get("name") == "stderr"]
+    namespace = {"__name__": "example"}
+    option = "display.max_colwidth"  # The notebooks change it, which must not affect the other tests.
+    with warnings.catch_warnings(), pd.option_context(option, pd.get_option(option)):
+        warnings.simplefilter("error", UserWarning)
+        warnings.simplefilter("error", FutureWarning)
+        for cell in cells:
+            exec(compile("".join(cell["source"]), f"{notebook} {cell['id']}", "exec"), namespace)
+
+
 def _links(page):
     """Return the targets of the links and images of a page, in Markdown and in HTML."""
-    text = page.read_text(encoding="utf-8")
+    text = _text(page)
     return re.findall(r"\]\(([^)]+)\)", text) + re.findall(r'\b(?:src|href)="([^"]+)"', text)
 
 
@@ -194,7 +227,7 @@ def _exists(path):
     return path.exists() and path.resolve().relative_to(ROOT.resolve()).as_posix() == written.as_posix()
 
 
-@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.stem)
+@pytest.mark.parametrize("page", PAGES + NOTEBOOKS, ids=lambda p: p.stem)
 def test_links_between_pages(page):
     for target in _links(page):
         if found := _local(page, target):
@@ -203,12 +236,12 @@ def test_links_between_pages(page):
 
 def _headings(page):
     """Return the anchors that GitHub creates for the headings of a page."""
-    text = re.sub(r"^```.*?^```", "", page.read_text(encoding="utf-8"), flags=re.DOTALL | re.MULTILINE)
+    text = re.sub(r"^```.*?^```", "", _text(page), flags=re.DOTALL | re.MULTILINE)
     titles = re.findall(r"^#+ (.+)$", text, flags=re.MULTILINE)
     return {re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-") for title in titles}
 
 
-@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.stem)
+@pytest.mark.parametrize("page", PAGES + NOTEBOOKS, ids=lambda p: p.stem)
 def test_links_to_sections(page):
     for target in _links(page):
         file, section = _local(page, target) or (None, "")
@@ -242,6 +275,9 @@ def test_all_pages_are_listed_in_the_index():
     for page in PAGES[1:]:
         if page.stem != "index":
             assert f"({page.name})" in index
+    assert len(NOTEBOOKS) == 3
+    for notebook in NOTEBOOKS:
+        assert f"(../examples/{notebook.name})" in index
 
 
 # ------------------------------------------------------------------------ tables of the pages
