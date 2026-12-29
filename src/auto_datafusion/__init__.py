@@ -22,7 +22,8 @@ Module                 Content
 ``spaces``             notation of the search spaces
 ``metrics``            figures of merit
 ``results``            fit_report, ModelResult and load_result
-``fusion``             LowLevelFusion, MidLevelFusion, HighLevelFusion and compare_levels
+``fusion``             LowLevelFusion, MidLevelFusion, HighLevelFusion, PLSExtractor and
+                       compare_levels
 ``export``             gather_results, which joins results and writes them to CSV files
 ``datasets``           synthetic data with known ground truth
 ``tasks``              rules of each type of problem, regression at present
@@ -63,6 +64,7 @@ from .fusion import (
     HighLevelFusion,
     LowLevelFusion,
     MidLevelFusion,
+    PLSExtractor,
     compare_levels,
 )
 from .interpretation import explained_variance, vip_scores
@@ -111,6 +113,7 @@ __all__ = [
     "LowLevelFusion",
     "MidLevelFusion",
     "HighLevelFusion",
+    "PLSExtractor",
     "FusionResult",
     "FusedModel",
     "compare_levels",

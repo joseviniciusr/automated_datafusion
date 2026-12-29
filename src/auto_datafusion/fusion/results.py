@@ -95,6 +95,11 @@ class FusionResult(SavedResult):
         ``y = intercept + sum(weight * prediction of the source)``.
     n_scores : dict of str to int or None
         Mid level only. Number of scores that each source provides.
+    extractors : dict of str to ModelResult or None
+        Mid level only. Extractor of each source: selected number of latent variables, candidates and trained
+        model, whose method ``transform`` computes the scores. If the extractor has settings of its own, the
+        source on its own (``sources``) is another model, and the figures of merit of the extractor come from
+        the folds in which it was chosen.
 
     Attributes
     ----------
@@ -138,6 +143,7 @@ class FusionResult(SavedResult):
     source_selection: pd.DataFrame | None = None
     weights: pd.DataFrame | None = None
     n_scores: dict[str, int] | None = None
+    extractors: dict[str, ModelResult] | None = None
     metrics: pd.DataFrame = field(init=False)
     ranking: pd.DataFrame = field(init=False)
     predictions: pd.DataFrame = field(init=False)
@@ -220,6 +226,15 @@ class FusionResult(SavedResult):
             Content that can be written as JSON. Undefined values become ``None``.
         """
         models = {(name,): result for name, result in self.sources.items()} | self.fusions
+
+        def described(result: ModelResult) -> dict[str, Any]:
+            """Return what describes one model."""
+            return {
+                "best_params": result.best_params,
+                "search_history": _records(result.search_history),
+                "metadata": result.metadata,
+            }
+
         content = {
             "best_combination": self.best_combination,
             "ranking": self.ranking.reset_index().to_dict(orient="records"),
@@ -229,14 +244,9 @@ class FusionResult(SavedResult):
             "source_selection": _records(self.source_selection),
             "weights": _records(self.weights),
             "n_scores": self.n_scores,
-            "models": {
-                label_of(names): {
-                    "best_params": result.best_params,
-                    "search_history": _records(result.search_history),
-                    "metadata": result.metadata,
-                }
-                for names, result in models.items()
-            },
+            "extractors": self.extractors
+            and {name: described(result) for name, result in self.extractors.items()},
+            "models": {label_of(names): described(result) for names, result in models.items()},
             "metadata": self.metadata,
         }
         return to_basic(content)

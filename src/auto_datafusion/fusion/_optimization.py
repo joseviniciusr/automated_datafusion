@@ -22,6 +22,11 @@ absent                                  the default intervals
 With ``tuner=None``, nothing is optimized. PLS differs only in the strategy: all numbers of latent
 variables are tried, whatever the ``search`` of the tuner.
 
+The **extractor** of the mid level may declare settings of its own
+(:class:`~auto_datafusion.fusion.extractors.PLSExtractor`). Each one prevails over the corresponding setting
+of the tuner, and what is not declared follows the rule above. An interval declared there is searched even with
+``tuner=None``.
+
 A model **without default intervals** is optimized only if the space has an entry for it. Otherwise it
 keeps its values, and the other models are optimized normally. A warning is issued if these values were
 chosen by nobody, as in ``Ridge()``. ``LinearRegression``, which needs no optimization, is the exception.
@@ -51,8 +56,10 @@ from .._notices import (
     explain_equivalent_values,
     explain_fixed_model,
     explain_reduced_search,
+    explain_selection_without_effect,
     explain_tuned_model,
     explain_unknown_model,
+    explain_unused_entry,
     is_written,
     shortened,
     single_effects,
@@ -64,6 +71,7 @@ from ..spaces import Choice, ResolvedSpace, describe_use, resolve_space
 from ..tasks import REGRESSION, Folds
 from ..tuning import Tuner
 from ._checks import Problems, is_off
+from .extractors import Extractor, PLSExtractor, declared_in, has_own_selection, label_of_model, plain
 
 __all__ = ["FixedFolds", "Settings", "SharedTuner"]
 
@@ -77,6 +85,9 @@ _ABBREVIATIONS = {
     "rf": "RandomForestRegressor",
     "mlr": "LinearRegression",
 }
+
+# Names with which a user may try to give instructions to the extractor in the space of the tuner.
+_EXTRACTOR_NAMES = ("extractor", "plsextractor")
 
 # A name with at least this similarity to that of a model of the fusion is a mistake. Of the 2,970 pairs of
 # regressors of scikit-learn, 33 are more similar than this, such as Ridge and RidgeCV.
@@ -100,6 +111,11 @@ class FixedFolds:
         """Return the number of folds."""
         return len(self.folds)
 
+    @property
+    def smallest(self) -> int:
+        """Number of samples of the smallest training fold."""
+        return min(train.size for train, _ in self.folds)
+
     def __deepcopy__(self, memo: Any) -> "FixedFolds":
         """Return the same object, which is never modified."""
         return self
@@ -117,7 +133,7 @@ class Settings:
     @property
     def smallest_fold(self) -> int:
         """Number of samples of the smallest training fold."""
-        return min(train.size for train, _ in self.folds)
+        return FixedFolds(self.folds).smallest
 
 
 class _SilentTuner(Tuner):
@@ -208,6 +224,13 @@ class SharedTuner:
             )
             return
         for name, content in space.items():
+            if name not in known and str(name).lower() in _EXTRACTOR_NAMES:
+                problems.add(
+                    f"The space of the tuner mentions {name!r}, but it is separated by model class. Give the "
+                    "settings of the extractor in its own argument: "
+                    f"MidLevelFusion(extractor={PLSExtractor.__name__}((1, 15)), ...)."
+                )
+                continue
             meant = None if name in known else intended_model(name, present)
             if meant or (name not in known and not isinstance(content, Mapping)):
                 hint = f" Did you mean {meant!r}?" if meant else ""
@@ -222,7 +245,6 @@ class SharedTuner:
 
     def notices(self, models: Mapping[str, Sequence[Regressor]]) -> tuple[list[str], list[str]]:
         """Return the messages and the warnings that explain what is optimized and what is not."""
-        messages: list[str] = []
         every = [(argument, model) for argument, group in models.items() for model in group]
         concerned = [(argument, model) for argument, model in every if self._concerned(model)]
         # The same explanation is given once, with all the arguments that it concerns.
@@ -234,15 +256,16 @@ class SharedTuner:
             unknown = model.profile is NO_PROFILE and self._space_of(model) is None
             if self.active and unknown and not model._changed_parameters():
                 places.setdefault(explain_unknown_model(model), []).append(argument)
-        warnings = [
-            text.replace(WHERE, f" ({', '.join(dict.fromkeys(arguments))})")
-            for text, arguments in places.items()
-        ]
+        warnings = _with_places(places)
+        warnings += self._unused_entries([model for _, model in every])
         tuned = [model for _, model in concerned if self.is_searched(model)]
         fixed = [model for _, model in concerned if not self.is_searched(model)]
-        for model in tuned:
-            messages.append(self._describe(model))
-            warnings += explain_reduced_search(self.tuner.search, model, self._resolved(model))
+        described: dict[str, list[str]] = {}
+        for argument, model in concerned:
+            if self.is_searched(model):
+                described.setdefault(self._describe(model), []).append(argument)
+                warnings += explain_reduced_search(self.tuner.search, model, self._resolved(model))
+        messages = _with_places(described)
         if fixed:
             listed = dict.fromkeys(describe_model(self.effective(model)) for model in fixed)
             reason = "" if self.active else " (tuner turned off)"
@@ -283,16 +306,39 @@ class SharedTuner:
 
     def _explain(self, model: Regressor) -> list[str]:
         """Return the warnings about the values that one model is going to use."""
-        if not self.active:
-            return explain_fixed_model(model, shared=True)
-        return explain_tuned_model(model, self._space_of(model), self._resolved(model), shared=True)
+        rewrite = model.rewritten if isinstance(model, Extractor) else None
+        if self._decides(model):
+            given, resolved = self._space_of(model), self._resolved(model)
+            found = explain_tuned_model(model, given, resolved, shared=True, rewrite=rewrite)
+        else:
+            found = explain_fixed_model(model, shared=True, rewrite=rewrite)
+        useless = [name for name in ("criterion", "cv") if name in declared_in(model)]
+        if useless and not self.is_searched(model):
+            found.append(explain_selection_without_effect(label_of_model(model), useless))
+        return found
+
+    def _unused_entries(self, models: Sequence[Regressor]) -> list[str]:
+        """Return the warnings about items of the space that the declarations of the extractors replace."""
+        found = []
+        for owner, content in (self.tuner.space or {}).items():
+            group = [declared_in(model) for model in models if name_of(model) == owner]
+            unused = [name for name in content if group and all(name in declared for declared in group)]
+            if unused:
+                found.append(explain_unused_entry(owner, unused))
+        return found
 
     def _describe(self, model: Regressor) -> str:
         """Return the message about what is searched in one model."""
-        owner = name_of(model)
-        text = f"{owner}: {describe_use(model, self._resolved(model))}"
+        owner, own = name_of(model), has_own_selection(model)
+        text = f"{label_of_model(model)}{WHERE if own else ''}: {describe_use(model, self._resolved(model))}"
         if self.tuner.space and self._space_of(model) is None:
             text += f" | default space, because the space of the tuner has no entry for {owner}"
+        if own:
+            declared = declared_in(model)
+            listed = [f"{name}={declared[name]!r}" for name in ("n_components", "criterion") if name in declared]
+            if "cv" in declared:
+                listed.append(f"{declared['cv'].get_n_splits()} folds")
+            text += f" | declared in the extractor, which prevails over the tuner: {', '.join(listed)}"
         return text
 
     def check_strategy(self, models: Mapping[str, Sequence[Regressor]], problems: Problems) -> None:
@@ -312,26 +358,26 @@ class SharedTuner:
         ``n_columns`` is the number of columns that the model receives. It limits the number of
         latent variables of PLS.
         """
-        if not (self.active and self._concerned(model)):
-            return clone(model)
-        plain, given = self.without_ignored_values(model), self._space_of(model)
-        resolved = resolve_space(plain, given, None, allow_fixed=True)
+        if not (self._decides(model) and self._concerned(model)):
+            return plain(model)
+        ready, given = plain(self.without_ignored_values(model)), self._space_of(model)
+        resolved, declared = resolve_space(ready, given, None, allow_fixed=True), declared_in(model)
         if not resolved.dimensions:
-            self._check_fixed(plain, resolved.fixed, settings, n_columns)
-            return plain.set_params(**resolved.fixed)
+            self._check_fixed(model, resolved.fixed, settings, n_columns)
+            return ready.set_params(**resolved.fixed)
         if model.exhaustive_search_only:
-            given = self._possible_space(plain, given, resolved, settings, n_columns)
+            given = self._possible_space(model, given, resolved, settings, n_columns)
             search: Any = GridSearch(one_standard_error=self._one_standard_error)
         elif isinstance(self.tuner.search, GridSearch):
             search = GridSearch()
         else:
             search = None if self.tuner.search is None else clone(self.tuner.search)
         return _SilentTuner(
-            plain,
+            ready,
             search=search,
             space=given,
-            criterion=self.criterion,
-            cv=FixedFolds(settings.folds),
+            criterion=declared.get("criterion", self.criterion),
+            cv=declared.get("cv", FixedFolds(settings.folds)),
             scale_space_to_data=self.tuner.scale_space_to_data,
             random_state=settings.random_state,
             n_jobs=settings.n_jobs,
@@ -340,7 +386,7 @@ class SharedTuner:
 
     def is_searched(self, model: Regressor) -> bool:
         """Tell whether any hyperparameter of a model is subject to a search."""
-        if not (self.active and self._concerned(model)):
+        if not (self._decides(model) and self._concerned(model)):
             return False
         try:
             return bool(self._resolved(model).dimensions)
@@ -360,8 +406,8 @@ class SharedTuner:
         for label, model, n_columns in entries:
             if not self.is_searched(model):
                 continue
-            owner, given, resolved = name_of(model), self._space_of(model), self._resolved(model)
-            possible = model._space_limits(settings.smallest_fold, n_columns)
+            owner, given, resolved = label_of_model(model), self._space_of(model), self._resolved(model)
+            possible = model._space_limits(self._smallest_fold(model, settings), n_columns)
             for name, limit in possible.items():
                 dimension = resolved.dimensions.get(name)
                 if dimension is not None and max(dimension.to_list()) > limit:
@@ -381,26 +427,28 @@ class SharedTuner:
             (warnings if written else messages).append(text)
         return messages, warnings
 
-    def smallest_value(self, model: Regressor, settings: Settings, n_columns: int) -> int:
-        """Return the smallest number of latent variables that a model may have.
+    def possible_sizes(self, model: Regressor, settings: Settings, n_columns: int) -> tuple[int, int]:
+        """Return the smallest and the largest number of latent variables that a model may have.
 
-        An impossible number is replaced, since the verification of the source reports it.
+        Impossible numbers are replaced, since the verification of the source reports them. The number of
+        scores of a model that is not PLS is unknown until it is trained.
         """
         if not model.exhaustive_search_only:
-            return 1
+            return 1, n_columns
         (name,) = model.default_space()
         if self.is_searched(model):
-            number = min(self._resolved(model).dimensions[name].to_list())
+            numbers = self._resolved(model).dimensions[name].to_list()
         else:
-            number = self.effective(model).hyperparameters()[name]
-        if not isinstance(number, (int, np.integer)):
-            return 1
-        limits = model._space_limits(settings.smallest_fold, n_columns)
-        return max(1, min(number, limits.get(name, number)))
+            numbers = [self.effective(model).hyperparameters()[name]]
+        if not all(isinstance(number, (int, np.integer)) for number in numbers):
+            return 1, n_columns
+        limit = model._space_limits(self._smallest_fold(model, settings), n_columns).get(name, max(numbers))
+        smallest, largest = (max(1, min(number, limit)) for number in (min(numbers), max(numbers)))
+        return smallest, largest
 
     def without_ignored_values(self, model: Regressor) -> Regressor:
         """Return a copy in which the values replaced by the tuner are the default ones."""
-        if not self.active:
+        if not self._decides(model):
             return clone(model)
         standard, given = model._standard_values(), self._space_of(model)
         replaced = model.default_space() if given is None else given
@@ -414,7 +462,7 @@ class SharedTuner:
 
     def effective(self, model: Regressor) -> Regressor:
         """Return a model with the values that it is going to use, except those that are searched."""
-        if not self.active:
+        if not self._decides(model):
             return clone(model)
         return self.without_ignored_values(model).set_params(**self._resolved(model).fixed)
 
@@ -425,9 +473,16 @@ class SharedTuner:
         if n_columns is None:
             return
         owner = name_of(model)
-        for name, limit in model._space_limits(settings.smallest_fold, n_columns).items():
+        limits = model._space_limits(self._smallest_fold(model, settings), n_columns)
+        for name, limit in limits.items():
             number = fixed.get(name)
             if isinstance(number, (int, np.integer)) and number > limit:
+                if name in declared_in(model):
+                    raise ValueError(
+                        f"{name}={fixed[name]!r} is too large: this source has {n_columns} columns and accepts "
+                        f"at most {limit} latent variables. To use different numbers, give one extractor per "
+                        f"source, e.g. extractor={{'xrf': {PLSExtractor.__name__}({limit}), ...}}."
+                    )
                 raise ValueError(
                     f"space[{owner!r}][{name!r}] = {fixed[name]!r} is used by every {owner} of the "
                     f"fusion, but this one receives {n_columns} columns and accepts at most {limit}. "
@@ -444,16 +499,20 @@ class SharedTuner:
         n_columns: int | None,
     ) -> dict[str, Any] | None:
         """Restrict the interval given by the user to what the model accepts."""
+        declared = declared_in(model)
+        if given is None and "cv" in declared:  # Its folds may accept more than those of the fusion.
+            given = model.default_space()
         if given is None or n_columns is None:
             return given
         owner = name_of(model)
-        limits = model._space_limits(settings.smallest_fold, n_columns)
+        limits = model._space_limits(self._smallest_fold(model, settings), n_columns)
         for name, dimension in resolved.dimensions.items():
             options, limit = dimension.to_list(), limits.get(name)
             allowed = [option for option in options if limit is None or option <= limit]
             if not allowed:
+                place = f"{name}=" if name in declared else f"space[{owner!r}][{name!r}] = "
                 raise ValueError(
-                    f"space[{owner!r}][{name!r}] = {given[name]!r}: the model receives {n_columns} "
+                    f"{place}{given[name]!r}: the model receives {n_columns} "
                     f"columns here and accepts at most {limit} latent variables. Start the interval "
                     f"at 1, e.g. (1, {max(options)})."
                 )
@@ -469,11 +528,33 @@ class SharedTuner:
         """
         return bool(model.default_space() or self._space_of(model) or model._changed_parameters())
 
+    def _decides(self, model: Regressor) -> bool:
+        """Tell whether the tuner, or the model itself, states what to do with the hyperparameters."""
+        return self.active or "n_components" in declared_in(model)
+
     def _space_of(self, model: Regressor) -> dict[str, Any] | None:
-        """Return what the user gave for the class of the model; ``None`` if it is not mentioned."""
-        space = self.tuner.space if self.active else None
+        """Return what the user gave for the model; ``None`` if it is not mentioned.
+
+        It is the entry of its class in the space of the tuner, whose items are replaced by those that an
+        extractor declares. The scaling that it declares is already in the model.
+        """
+        space, declared = self.tuner.space if self.active else None, declared_in(model)
         entry = space.get(name_of(model)) if isinstance(space, Mapping) else None
-        return None if entry is None else dict(entry)
+        own = {name: declared[name] for name in ("n_components",) if name in declared}
+        if entry is None and not own:
+            return None
+        given = {} if entry is None else dict(entry)
+        return {name: value for name, value in given.items() if name not in declared} | own
+
+    def uses_own_folds(self, model: Regressor) -> bool:
+        """Tell whether the search of a model is done in other folds than those of the fusion."""
+        return "cv" in declared_in(model) and self.is_searched(model)
+
+    @staticmethod
+    def _smallest_fold(model: Regressor, settings: Settings) -> int:
+        """Return the size of the smallest training fold in which the model is going to be fitted."""
+        own = declared_in(model).get("cv")
+        return settings.smallest_fold if own is None else min(own.smallest, settings.smallest_fold)
 
     @property
     def _one_standard_error(self) -> bool:
@@ -501,6 +582,13 @@ def _models_with_profile() -> dict[str, Regressor]:
         with contextlib.suppress(TypeError):  # The constructor has mandatory arguments.
             found[kind.__name__] = Regressor(kind())
     return found
+
+
+def _with_places(texts: Mapping[str, Iterable[str]]) -> list[str]:
+    """Write in each text the arguments that it concerns, without repetitions."""
+    return [
+        text.replace(WHERE, f" ({', '.join(dict.fromkeys(arguments))})") for text, arguments in texts.items()
+    ]
 
 
 def _class_names(models: Iterable[Regressor]) -> list[str]:

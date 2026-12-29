@@ -54,8 +54,12 @@ class Run:
     level: str = ""
     target_name: str | None = None
     candidates: dict[str, list[Regressor]] = field(default_factory=dict)
+    # Models that represent the sources on their own, where the candidates cannot do it.
+    references: dict[str, Regressor] = field(default_factory=dict)
     entries: list[Entry] = field(default_factory=list)
+    # Models that take part in the fusions, with their results, and results of the sources on their own.
     trainings: dict[str, Training] = field(default_factory=dict)
+    chosen: dict[str, ModelResult] = field(default_factory=dict)
     sources: dict[str, ModelResult] = field(default_factory=dict)
     selection: list[dict[str, Any]] = field(default_factory=list)
     failures: list[dict[str, Any]] = field(default_factory=list)

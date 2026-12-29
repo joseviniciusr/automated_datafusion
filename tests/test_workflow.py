@@ -9,7 +9,7 @@ import pytest
 
 from auto_datafusion import (
     MSC, SNV, AutoScaler, FrobeniusScaler, GeneticSearch, HighLevelFusion, LowLevelFusion, MidLevelFusion,
-    PoissonScaler, RandomSearch, Tuner, fit_report, load_recipe, make_multisource_regression,
+    PLSExtractor, PoissonScaler, RandomSearch, Tuner, fit_report, load_recipe, make_multisource_regression,
 )
 from factories import pls_model, rf_model, svr_model
 
@@ -78,6 +78,15 @@ FUSIONS = {
     "mid": MidLevelFusion(preprocessing=AutoScaler()),
     "mid-svm": MidLevelFusion(
         svr_model(), tuner=Tuner(search=RandomSearch(3), space={"SVR": RBF})
+    ),
+    "mid-extractor": MidLevelFusion(
+        pls_model(),
+        extractor={
+            "source_1": PLSExtractor((1, 12)),
+            "source_2": PLSExtractor(4, preprocessing=SNV()),
+            "source_3": PLSExtractor((2, 6), criterion="maecv", cv=8, scale=True),
+        },
+        tuner=Tuner(space={"PLSRegression": {"n_components": (1, 5)}}),
     ),
     "high": HighLevelFusion(
         source_models=[pls_model(), rf_model(n_estimators=10)],

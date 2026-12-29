@@ -238,6 +238,7 @@ def get_task_profile(model: Any) -> TaskProfile:
     if isinstance(model, Regressor):
         _refuse_misplaced(model.model)
         model = model.model
+    refuse_settings(model)
     if isinstance(model, type):
         raise TypeError(
             f"Expected a model, got the class {model.__name__}. Create an instance: {model.__name__}()."
@@ -259,6 +260,39 @@ def get_task_profile(model: Any) -> TaskProfile:
     return REGRESSION
 
 
+def refuse_settings(model: Any) -> None:
+    """Refuse the objects that contain only settings, such as those of an extractor, in place of a model.
+
+    Parameters
+    ----------
+    model : object
+        Object given by the user. Only those with the text ``_refusal`` are refused.
+
+    Returns
+    -------
+    None
+        Nothing, if the object is not one of them.
+
+    Raises
+    ------
+    TypeError
+        With this text, which states where the object is used.
+
+    Examples
+    --------
+    >>> from auto_datafusion import PLSExtractor
+    >>> from auto_datafusion.tasks import refuse_settings
+    >>> try:
+    ...     refuse_settings(PLSExtractor())
+    ... except TypeError as error:
+    ...     print(str(error)[:31])
+    PLSExtractor is not a model: it
+    """
+    text = getattr(type(model), "_refusal", None)
+    if isinstance(text, str):
+        raise TypeError(text)
+
+
 def _refuse_misplaced(model: Any) -> None:
     """Explain what cannot be placed inside a :class:`~auto_datafusion.models.base.Regressor`."""
     from .models.base import Regressor
@@ -274,6 +308,12 @@ def _refuse_misplaced(model: Any) -> None:
     if isinstance(model, Tuner):
         raise TypeError(
             "Regressor received a Tuner. Do the opposite: Tuner(Regressor(SVR(), preprocessing=[...]))."
+        )
+    if hasattr(type(model), "_refusal"):
+        name = type(model).__name__
+        raise TypeError(
+            f"Regressor received {name}, which is not a model and already accepts steps. Give them to it, in "
+            f"the argument 'extractor' of MidLevelFusion: {name}(preprocessing=[...])."
         )
 
 

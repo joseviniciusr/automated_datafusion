@@ -171,7 +171,7 @@ Its errors are only reported, so that the performance with new samples can be ju
 | Argument | `LowLevelFusion` | `MidLevelFusion` | `HighLevelFusion` | If `None` | If `False` |
 |---|---|---|---|---|---|
 | `model` | `PLSRegression(scale=False)` | `LinearRegression()` | `LinearRegression()` | error | error |
-| `extractor` | | `PLSRegression(scale=False)` | | error | error |
+| `extractor` | | `PLSExtractor()` | | error | error |
 | `source_models` | | | `PLSRegression(scale=False)` | error | error |
 | `preprocessing` | `None` | `None` | `None` | no steps | no steps |
 | `fused_preprocessing` | `AutoScaler()` | `AutoScaler()` | `AutoScaler()` | no steps | no steps |

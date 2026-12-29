@@ -31,7 +31,7 @@ is true of ``PLSRegression(scale=False)``, which is the default model of its arg
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from sklearn.base import clone
@@ -55,8 +55,10 @@ __all__ = [
     "explain_equivalent_values",
     "explain_fixed_model",
     "explain_reduced_search",
+    "explain_selection_without_effect",
     "explain_tuned_model",
     "explain_unknown_model",
+    "explain_unused_entry",
     "is_written",
     "shortened",
     "single_effects",
@@ -65,6 +67,10 @@ __all__ = [
 # Mark placed after the name of the model, replaced by the arguments of a fusion that contain it.
 WHERE = "<where>"
 
+# Function that writes the same values in PLSExtractor, for a model in the argument ``extractor``. It returns
+# ``None`` if that class cannot represent the model.
+Rewrite = Callable[[Mapping[str, Any]], str | None]
+
 _DELIBERATE = "If this choice is deliberate, disregard this warning."
 
 # Difference between the default PLS of the data fusion classes and that of scikit-learn.
@@ -72,11 +78,14 @@ _DEFAULT_OF_THE_FUSIONS = {"scale": False}
 
 
 # ------------------------------------------------------------------------------------ constructor
-def explain_fixed_model(model: Any, shared: bool = False) -> list[str]:
+def explain_fixed_model(
+    model: Any, shared: bool = False, rewrite: Rewrite | None = None
+) -> list[str]:
     """Explain the values of a model that is used without a tuner.
 
     ``shared`` tells whether the model belongs to a data fusion. In the texts, :data:`WHERE` marks the
-    place of the arguments of the fusion.
+    place of the arguments of the fusion. ``rewrite`` is given for the extractors, whose solutions mention
+    their own class.
     """
     owner = model.name
     reason = "the tuner is turned off" if shared else "there is no tuner"
@@ -89,22 +98,27 @@ def explain_fixed_model(model: Any, shared: bool = False) -> list[str]:
             f"because {reason}. {_unit_of_y(values)} Give {_listed(values)} in the constructor, or "
             f"optimize {'it' if len(values) == 1 else 'them'} with {tuner}. {_DELIBERATE}"
         )
-    found += _number_by_default(model, reason, shared)
+    found += _number_by_default(model, reason, shared, rewrite)
     # In a data fusion, the steps depend on the source and are explained by the fusion itself.
     return found if shared else found + explain_undone_scaling([("", model)])
 
 
 def explain_tuned_model(
-    model: Any, given: Mapping[str, Any] | None, space: ResolvedSpace, shared: bool = False
+    model: Any,
+    given: Mapping[str, Any] | None,
+    space: ResolvedSpace,
+    shared: bool = False,
+    rewrite: Rewrite | None = None,
 ) -> list[str]:
     """Explain the values of a model that is given to a tuner.
 
     ``given`` is the space written by the user for this model, ``None`` if there is none, and ``space``
     is what is going to be searched and fixed. In a data fusion (``shared``), the tuner serves several
-    models, and :data:`WHERE` marks the place of the arguments that contain this one.
+    models, and :data:`WHERE` marks the place of the arguments that contain this one. ``rewrite`` is given for
+    the extractors, whose solutions mention their own class.
     """
     owner = model.name
-    found = _replaced(model, given, space, shared) + _without_effect(model, given, space)
+    found = _replaced(model, given, space, shared, rewrite) + _without_effect(model, given, space)
     found += _technical(model, space)
     if shared and given and not space.dimensions and not _useless_entries(model, given, space):
         found += _only_fixed_values(model, given)
@@ -116,7 +130,7 @@ def explain_tuned_model(
             f"intervals: {{**Regressor({owner}()).default_space(), ...}}."
         )
     if shared and given is not None and not given:
-        found += _number_by_default(model, "its space is empty", shared)
+        found += _number_by_default(model, "its space is empty", shared, rewrite)
     # The space may contain the value of ``scale``.
     complete = clone(model).set_params(**space.fixed)
     return found if shared else found + explain_undone_scaling([("", complete)])
@@ -133,8 +147,32 @@ def explain_unknown_model(model: Any) -> str:
     )
 
 
+def explain_selection_without_effect(owner: str, names: Iterable[str]) -> str:
+    """Explain that the criterion or the folds of an extractor are not used, because nothing is searched."""
+    names = list(names)
+    return (
+        f"{_listed(names)} declared in {owner}{WHERE} {_has(names)} no effect, because its number of latent "
+        f"variables is not searched. Declare the numbers to be tried, e.g. {owner}((1, 10), ...), or remove "
+        f"{_listed(names)}."
+    )
+
+
+def explain_unused_entry(owner: str, names: Iterable[str]) -> str:
+    """Explain that items of the space are not used, because every extractor declares its own."""
+    names = list(names)
+    return (
+        f"The space of the tuner gives {_listed(names)} to {owner}, but no model of this fusion uses "
+        f"{'it' if len(names) == 1 else 'them'}, because the extractor declares its own. Remove "
+        f"{_listed(names)} from the entry {owner!r} of space."
+    )
+
+
 def _replaced(
-    model: Any, given: Mapping[str, Any] | None, space: ResolvedSpace, shared: bool
+    model: Any,
+    given: Mapping[str, Any] | None,
+    space: ResolvedSpace,
+    shared: bool,
+    rewrite: Rewrite | None,
 ) -> list[str]:
     """Explain the values of the constructor that the space replaces."""
     owner, changed = model.name, model._changed_parameters()
@@ -151,8 +189,10 @@ def _replaced(
     if not names:
         return []
     if given is None:
-        return [_replaced_by_the_default_space(model, searched, shared)]
-    if shared and set(names) >= set(given):
+        return [_replaced_by_the_default_space(model, searched, shared, rewrite)]
+    if own := rewrite and rewrite({name: changed[name] for name in names}):
+        solution = f"To keep the {_value(names)}, use {own} instead of {owner}."
+    elif shared and set(names) >= set(given):
         solution = f"To use the values of the constructors, use tuner=Tuner(space={{{owner!r}: {{}}}})."
     elif shared:
         solution = (
@@ -180,13 +220,20 @@ def _replaced(
     return found
 
 
-def _replaced_by_the_default_space(model: Any, values: Mapping[str, Any], shared: bool) -> str:
+def _replaced_by_the_default_space(
+    model: Any, values: Mapping[str, Any], shared: bool, rewrite: Rewrite | None
+) -> str:
     """Explain the values that are ignored because the space does not mention the model."""
     owner = model.name
     added = "".join(f", {name!r}: {value!r}" for name, value in values.items())
     text = (
         f"{format_params(values)} set in {owner}{WHERE} will be ignored, because the tuner optimizes "
     )
+    if own := rewrite and rewrite(values):
+        return text + (
+            f"all hyperparameters of the default space when space has no entry for {owner}. To keep the "
+            f"{_value(values)}, use {own} instead of {owner}."
+        )
     if shared:
         text += (
             f"all hyperparameters of the default space when space has no entry for {owner}. To optimize "
@@ -218,7 +265,9 @@ def _only_fixed_values(model: Any, given: Mapping[str, Any]) -> list[str]:
     ]
 
 
-def _number_by_default(model: Any, reason: str, shared: bool) -> list[str]:
+def _number_by_default(
+    model: Any, reason: str, shared: bool, rewrite: Rewrite | None = None
+) -> list[str]:
     """Explain the use of a number of latent variables that nobody chose."""
     number = {name: model.hyperparameters()[name] for name in model.default_space()}
     if not model.exhaustive_search_only or number.keys() & model._changed_parameters().keys():
@@ -226,9 +275,12 @@ def _number_by_default(model: Any, reason: str, shared: bool) -> list[str]:
     owner = model.name
     kept = "".join(f", {name}={value!r}" for name, value in model._changed_parameters().items())
     tuner = "let the tuner choose it" if shared else f"let Tuner({owner}({kept[2:]})) choose it"
+    example = f"{owner}(4{kept})"
+    if own := rewrite and rewrite(dict.fromkeys(number, 4)):
+        example = f"{own}, or an interval, e.g. {rewrite(dict.fromkeys(number, (1, 10)))}"
     return [
         f"{owner}{WHERE} is going to use {format_params(number)}, the default of "
-        f"the library, because {reason}. Give the number suitable for the data, e.g. {owner}(4{kept}), or "
+        f"the library, because {reason}. Give the number suitable for the data, e.g. {example}, or "
         f"{tuner}. {_DELIBERATE}"
     ]
 

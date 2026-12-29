@@ -429,7 +429,7 @@ def test_final_pls_is_limited_by_the_number_of_columns(sources):
 
 def test_number_of_latent_variables_of_the_constructor_is_ignored_with_a_warning(sources):
     X, y, *_ = sources
-    with pytest.warns(UserWarning, match=r"n_components=4 set in PLSRegression \(extractor\).*space="):
+    with pytest.warns(UserWarning, match=r"n_components=4 set in PLSRegression \(extractor\).*PLSExtractor\(4\)"):
         given = MidLevelFusion(extractor=pls_model(4), **QUIET).run(X, y)
     same(given, MidLevelFusion(**QUIET).run(X, y))
 

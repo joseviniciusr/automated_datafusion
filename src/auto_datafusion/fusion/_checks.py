@@ -32,7 +32,7 @@ from .._validation import check_same_index, check_X, check_y, located
 from ..models.base import Regressor, name_of
 from ..preprocessing import as_steps
 from ..results import check_source_name
-from ..tasks import get_task_profile
+from ..tasks import get_task_profile, refuse_settings
 from ..tuning import Tuner
 
 __all__ = [
@@ -228,6 +228,8 @@ def check_model(model: Any, argument: str, default: Any) -> None:
             f"{model.__name__}()."
         )
     if not isinstance(model, Regressor):
+        with located(argument):
+            refuse_settings(model)
         raise TypeError(f"{argument} must be a model, such as {default!r}, got {model!r}.")
     with located(argument):
         get_task_profile(model)

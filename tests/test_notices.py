@@ -433,20 +433,23 @@ def test_fusion_explains_the_values_replaced(sources, observe, name, place):
     owner = name_of(model)
     given = rf"^{parameter}={value} set in {owner} \({where}\) will be"
     every = given.replace(" set in", ", epsilon=0.2 set in") if name == "svm" else given
+    general = rf"use the values of the constructors, use tuner=Tuner\(space=\{{'{owner}': \{{\}}\}}\)\.$"
+    nothing = rf"in this model, use tuner=Tuner\(space=\{{'{owner}'"
+    if name == "pls" and "extractor" in where:  # The extractor has a class for its own settings.
+        general = nothing = rf"keep the value, use PLSExtractor\({value}\) instead of PLSRegression\.$"
     situations = {
         "replaced": (
             {owner: {parameter: fixed}},
-            rf"{given} replaced by {parameter}={fixed}, fixed in space for every {owner} of the fusion\. To "
-            rf"use the values of the constructors, use tuner=Tuner\(space=\{{'{owner}': \{{\}}\}}\)\.$",
+            rf"{given} replaced by {parameter}={fixed}, fixed in space for every {owner} of the fusion\. To {general}",
         ),
         "ignored": (
             {owner: {parameter: interval}},
-            rf"{given} ignored, because space optimizes {parameter}\. To use the values of the constructors",
+            rf"{given} ignored, because space optimizes {parameter}\. To {general}",
         ),
         "default": (
             None,
             rf"{every} ignored, because the tuner optimizes all hyperparameters of the default space when "
-            rf"space has no entry for {owner}\. .* in this model, use tuner=Tuner\(space=\{{'{owner}'",
+            rf"space has no entry for {owner}\. .* {nothing}",
         ),
     }
     for situation, (space, expected) in situations.items():

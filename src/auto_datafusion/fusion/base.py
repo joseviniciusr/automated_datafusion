@@ -105,6 +105,7 @@ from ._checks import (
 from ._optimization import Entry, FixedFolds, Settings, SharedTuner
 from ._run import FAILURE_COLUMNS, Run
 from ._stages import FitMemory, SourceStage, apply_per_source
+from .extractors import label_of_model
 from .model import FusedModel
 from .results import FusionResult
 
@@ -113,6 +114,8 @@ __all__ = ["BaseFusion"]
 _MANY_COMBINATIONS = 100
 # Label of the matrix that the final model receives, in the messages about the steps.
 _FUSED_MATRIX = "fused matrix"
+# Label of the models that represent the sources on their own, when they do not take part in the fusions.
+_ALONE = "sources on their own"
 # Errors that describe a mistake of the user; any other type reveals a defect of the package.
 _MISTAKES = (ValueError, TypeError, NotImplementedError)
 
@@ -169,8 +172,15 @@ class BaseFusion(BaseEstimator):
             setattr(self, name, clone(value) if is_default else value)
 
     # ------------------------------------------------------------------- parts defined by a level
+    def _converted(self, argument: str) -> Any:
+        """Return an argument that receives models, with each one converted to a Regressor."""
+        return as_models(getattr(self, argument))
+
     def _check_arguments(self, problems: Problems) -> None:
         """Verify the arguments that exist only in this level."""
+
+    def _prepare_folds(self, target: np.ndarray, seed: int, problems: Problems) -> None:
+        """Create the folds that belong only to some models of this level."""
 
     def _source_candidates(
         self, names: Sequence[str], steps: dict[str, list[Any]], fused: list[Any], problems: Problems
@@ -181,6 +191,12 @@ class BaseFusion(BaseEstimator):
     def _model_groups(self, candidates: dict[str, list[Regressor]]) -> dict[str, list[Regressor]]:
         """Return the models of the fusion by the text of the argument that contains them."""
         raise NotImplementedError
+
+    def _references(
+        self, candidates: dict[str, list[Regressor]], shared: SharedTuner
+    ) -> dict[str, Regressor]:
+        """Return the models that represent the sources on their own, where the candidates cannot do it."""
+        return {}
 
     def _check_groups(self, candidates: dict[str, list[Regressor]], shared: SharedTuner) -> None:
         """Verify rules that involve several models of the sources."""
@@ -244,7 +260,7 @@ class BaseFusion(BaseEstimator):
         # uses a copy of the object, in which each one is a Regressor.
         ready = copy.copy(self)
         for name in self._model_arguments:
-            setattr(ready, name, as_models(getattr(self, name)))
+            setattr(ready, name, self._converted(name))
         arguments = {name: describe_value(value) for name, value in self.get_params(deep=False).items()}
         return ready._execute(X_cal, y_cal, X_test, y_test, ddof, arguments)
 
@@ -338,6 +354,7 @@ class BaseFusion(BaseEstimator):
         if target is not None:
             with problems.record():
                 folds = make_folds(self.cv, target[:, None], target, REGRESSION, seed)
+            self._prepare_folds(target, seed, problems)
         before = len(problems)
         with problems.isolated():
             candidates = self._source_candidates(names, steps, fused, problems)
@@ -347,6 +364,8 @@ class BaseFusion(BaseEstimator):
 
         groups = self._model_groups(candidates)
         shared.check_space(groups, problems)
+        if references := self._references(candidates, shared):
+            groups[_ALONE] = list(references.values())
         if not flawed:  # Rules that involve all models of the sources.
             shared.check_strategy(groups, problems)
         if problems.blocking:
@@ -380,6 +399,7 @@ class BaseFusion(BaseEstimator):
             level=self.level,
             target_name=target_name(y_cal),
             candidates=candidates,
+            references=references,
         )
         self._rehearse_all(run, problems)
         problems.stop()
@@ -427,7 +447,8 @@ class BaseFusion(BaseEstimator):
             warnings.simplefilter("ignore")
             for name, models in run.candidates.items():
                 data = run.layout.as_given(name, run.blocks[name])
-                for model in models:
+                alone = [run.references[name]] if name in run.references else []
+                for model in [*models, *alone]:
                     try:
                         estimator = run.shared.assign(model, run.settings, run.layout.widths[name])
                         chain = rehearse(estimator, data, run.target, folds, run.settings.random_state)
@@ -437,7 +458,9 @@ class BaseFusion(BaseEstimator):
                         if chain is not None:
                             run.entries.append((name, model, chain.n_features_out_))
                     except _MISTAKES as error:
-                        key = (name_of(model), clean_message(error))
+                        key = (label_of_model(model), clean_message(error))
+                        if model in alone and any(text == key[1] for _, text in repeated):
+                            continue  # The extractor of the source has the same problem.
                         repeated.setdefault(key, []).append((name, error))
             for (owner, _), cases in repeated.items():
                 names = list(dict.fromkeys(name for name, _ in cases))
@@ -477,6 +500,11 @@ class BaseFusion(BaseEstimator):
         messages, notices = run.shared.notices(groups)
         for message in messages:
             run.reporter.info(message)
+        if run.references:
+            run.reporter.info(
+                f"Sources evaluated on their own with a separate model, optimized by the tuner, because their "
+                f"extractors have settings of their own: {', '.join(run.references)}"
+            )
         self._announce_limits(run.entries, run)
         if len(run.combinations) > _MANY_COMBINATIONS:
             notices.append(
@@ -594,34 +622,22 @@ class BaseFusion(BaseEstimator):
             return isinstance(run.shared.assign(model, run.settings), Tuner)
 
         sources = sum(is_tuned(model) for models in run.candidates.values() for model in models)
+        sources += sum(is_tuned(model) for model in run.references.values())
         return sources, len(run.combinations) * is_tuned(run.final)
 
     # ------------------------------------------------------------------------ individual models
     def _train_sources(self, run: Run) -> None:
         """Optimize and train the model of each source, selecting among several candidates."""
         for position, (name, models) in enumerate(run.candidates.items(), start=1):
-            data = run.layout.as_given(name, run.blocks[name])
-            test = None
-            if run.test_blocks is not None:
-                test = run.layout.as_given(name, run.test_blocks[name])
+            place = f"{position}/{len(run.candidates)} {name}"
+            # The source on its own may require another model, or other folds, than its extractor.
+            separate = name in run.references or any(map(run.shared.uses_own_folds, models))
             outcomes: list[tuple[float, Training, ModelResult, dict[str, Any]]] = []
             for number, model in enumerate(models, start=1):
-                started = time.perf_counter()
                 try:
-                    estimator = run.shared.assign(model, run.settings, run.layout.widths[name])
-                    training = self._train(estimator, data, run)
-                    result = self._report(
-                        training,
-                        training.model,
-                        data,
-                        test,
-                        run,
-                        started,
-                        combination=[name],
-                        preprocessing=training.model.preprocessing_.descriptions,
-                    )
+                    training, result = self._train_source(name, model, run)
                 except Exception as error:
-                    note = f"{name_of(model)}: " if len(models) > 1 else ""
+                    note = f"{name_of(model)}: " if len(models) > 1 else "extractor: " * separate
                     run.fail((name,), "source", model, error, note)
                     run.causes[name] = error
                     continue
@@ -638,16 +654,65 @@ class BaseFusion(BaseEstimator):
                 }
                 run.selection.append(row)
                 outcomes.append((self._score(result, run), training, result, row))
-                run.reporter.info(
-                    f"Source {position}/{len(run.candidates)} {name}: "
-                    f"{self._summary(training, result, run)}"
-                )
+                if separate:
+                    run.reporter.info(f"Extractor {place}: {self._summary_of_extractor(training, result, run)}")
+                else:
+                    run.reporter.info(f"Source {place}: {self._summary(training, result, run)}")
             if outcomes:
-                _, run.trainings[name], chosen, row = min(outcomes, key=lambda outcome: outcome[0])
+                _, run.trainings[name], run.chosen[name], row = min(outcomes, key=lambda outcome: outcome[0])
                 row["selected"] = True
-                run.sources[name] = chosen
                 if len(models) > 1:
                     run.reporter.info(f"Selected for {name}: {row['model']}")
+            if separate:
+                self._train_alone(name, place, run)
+            elif outcomes:
+                run.sources[name] = run.chosen[name]
+
+    def _train_source(
+        self, name: str, model: Regressor, run: Run, chosen: Training | None = None
+    ) -> tuple[Training, ModelResult]:
+        """Optimize, train and evaluate a model with the data of one source.
+
+        ``chosen`` is a model that has already been optimized in other folds. It is only evaluated again, in
+        those of the fusion.
+        """
+        started = time.perf_counter()
+        data = run.layout.as_given(name, run.blocks[name])
+        test = None
+        if run.test_blocks is not None:
+            test = run.layout.as_given(name, run.test_blocks[name])
+        if chosen is None:
+            training = self._train(run.shared.assign(model, run.settings, run.layout.widths[name]), data, run)
+        else:
+            again = self._train(clone(chosen.model), data, run)
+            training = dataclasses.replace(chosen, held_out=again.held_out, folds=again.folds)
+        return training, self._report(
+            training,
+            training.model,
+            data,
+            test,
+            run,
+            started,
+            combination=[name],
+            preprocessing=training.model.preprocessing_.descriptions,
+        )
+
+    def _train_alone(self, name: str, place: str, run: Run) -> None:
+        """Evaluate a source on its own, when its extractor does not provide a fair comparison.
+
+        A failure is registered, and does not prevent the fusions.
+        """
+        model, chosen = run.references.get(name), None
+        if model is None:
+            if name not in run.trainings:
+                return  # The failure of the extractor has already been registered.
+            model, chosen = run.candidates[name][0], run.trainings[name]
+        try:
+            training, run.sources[name] = self._train_source(name, model, run, chosen)
+        except Exception as error:
+            run.fail((name,), "source", model, error, f"{_ALONE}: ")
+            return
+        run.reporter.info(f"Source {place}: {self._summary(training, run.sources[name], run)}")
 
     # ----------------------------------------------------------------------------- combinations
     def _train_combinations(self, run: Run) -> dict[tuple[str, ...], ModelResult]:
@@ -779,18 +844,27 @@ class BaseFusion(BaseEstimator):
             text += f" | RMSEP {result.metrics.at['pred', 'RMSE']:.4g}"
         return f"{text} | {result.metadata['seconds']:.1f}s"
 
+    def _summary_of_extractor(self, training: Training, result: ModelResult, run: Run) -> str:
+        """Describe in one line an extractor that was chosen in its own way."""
+        criterion = run.profile.get_criterion(training.search.get("criterion") or run.criterion.name)
+        score = float(criterion.evaluate(run.target, training.held_out))
+        return (
+            f"{describe_model(training.model)} | {criterion.label} {score:.4g} in {len(training.folds)} folds | "
+            f"{result.metadata['seconds']:.1f}s"
+        )
+
     def _describe(self, run: Run, seconds: float, arguments: dict[str, str]) -> dict[str, Any]:
         """Gather what is needed to understand and reproduce the fusion."""
         sources, combinations = self._count_optimizations(run)
         # At the low level, the steps of the fused matrix are not part of those of the sources.
         separate = self.level != "low"
         steps = {
-            name: run.sources[name].metadata["preprocessing"]
-            if separate and name in run.sources
+            name: run.chosen[name].metadata["preprocessing"]
+            if separate and name in run.chosen
             else _descriptions(PreprocessingChain(given))
             for name, given in run.source_steps.items()
         }
-        models = {name: describe_model(result.model) for name, result in run.sources.items()}
+        models = {name: describe_model(result.model) for name, result in run.chosen.items()}
         return {
             "target": run.target_name,
             "level": self.level,

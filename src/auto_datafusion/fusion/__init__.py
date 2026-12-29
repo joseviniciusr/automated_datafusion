@@ -14,6 +14,7 @@ Class                       What each source delivers      Default final model
 ==========================  =============================  ==============================
 
 All of them receive a dictionary with one matrix per source and return a :class:`FusionResult`.
+:class:`PLSExtractor` contains the settings that belong only to the extractor of the mid level.
 :func:`compare_levels` compares several fusions, and
 :func:`~auto_datafusion.export.gather_results` joins their tables and writes them to files.
 
@@ -32,6 +33,7 @@ Examples
 3
 """
 
+from .extractors import PLSExtractor
 from .high import HighLevelFusion
 from .low import LowLevelFusion
 from .mid import MidLevelFusion
@@ -42,6 +44,7 @@ __all__ = [
     "LowLevelFusion",
     "MidLevelFusion",
     "HighLevelFusion",
+    "PLSExtractor",
     "FusionResult",
     "FusedModel",
     "compare_levels",
