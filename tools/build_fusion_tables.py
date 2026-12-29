@@ -72,6 +72,7 @@ from auto_datafusion import (
     MidLevelFusion,
     MinMaxScaler,
     ParetoScaler,
+    PLSExtractor,
     PoissonScaler,
     RandomSearch,
     Regressor,
@@ -366,6 +367,65 @@ def mid_axes() -> str:
         correlations.append([abs(np.corrcoef(first, second)[0, 1]) for first, second in pairs])
     row = [f"{value:.2f}" for value in np.median(correlations, axis=0)]
     return markdown([f"LV{k + 1}" for k in range(n_scores)], [row])
+
+
+EXTRACTOR_DATA = {
+    "little noise": {"noise": 0.1, "n_interferents": 3, "n_shared": 1, "n_unique": 2},
+    "much noise": {"noise": 1.0, "n_interferents": 8, "n_shared": 2, "n_unique": 3},
+}
+
+
+def _extractor_data(kind: str, seed: int) -> tuple[dict, np.ndarray, dict, np.ndarray]:
+    """Three sources of 60 variables, with 100 calibration samples and 400 test samples."""
+    options = dict(EXTRACTOR_DATA[kind])
+    source = {name: options.pop(name) for name in ("noise", "n_interferents")}
+    sources = [SourceSpec(name, 60, **source) for name in ("xrf", "nir", "vis")]
+    return split(make_multisource_regression(500, sources=sources, random_state=seed, **options), 100)
+
+
+def extractor_interval() -> str:
+    """Error and number of scores with different intervals in the extractor, average of 20 datasets."""
+    intervals = {
+        "1 to 3": (1, 3),
+        "**1 to 10**, the default": None,
+        "1 to 15": (1, 15),
+        "5 to 15": (5, 15),
+        "8, fixed": 8,
+    }
+    rows = []
+    for label, interval in intervals.items():
+        row: list[Any] = [label]
+        for kind in EXTRACTOR_DATA:
+            values = []
+            for seed in range(20):
+                cal, y, new, y_new = _extractor_data(kind, seed)
+                fusion = MidLevelFusion(extractor=PLSExtractor(interval), combinations=[tuple(cal)], **QUIET)
+                result = fusion.run(cal, y, new, y_new)
+                n_scores = np.mean(list(result.n_scores.values()))
+                values.append([n_scores, *(error_of(result, each) / y_new.std() for each in ("cv", "pred"))])
+            mean = np.mean(values, axis=0)
+            row += [f"{mean[0]:.1f}", float(mean[1]), float(mean[2])]
+        rows.append(row)
+    columns = [f"{kind}: {name}" for kind in EXTRACTOR_DATA for name in ("LVs per source", "RMSECV", "RMSEP")]
+    return markdown(["Extractor", *(column[0].upper() + column[1:] for column in columns)], rows)
+
+
+def extractor_reference() -> str:
+    """Gain of the fusion if the reference were the extractor itself, and with the separate reference."""
+    rows = []
+    for kind in EXTRACTOR_DATA:
+        for label, interval in {"`PLSExtractor((5, 15))`": (5, 15), "`PLSExtractor(8)`": 8}.items():
+            gains = []
+            for seed in range(20):
+                cal, y, new, y_new = _extractor_data(kind, seed)
+                fusion = MidLevelFusion(extractor=PLSExtractor(interval), combinations=[tuple(cal)], **QUIET)
+                result = fusion.run(cal, y, new, y_new)
+                references = ([result.extractors[name] for name in cal], [result[name] for name in cal])
+                alone = [min(float(each.metrics.at["cv", "RMSE"]) for each in models) for models in references]
+                gains.append([100 * (1 - error_of(result, "cv") / error) for error in alone])
+            rows.append([kind, label, *(f"{value:+.1f} %" for value in np.mean(gains, axis=0))])
+    header = ["Sources", "Extractor", "Gain over the extractor itself", "Gain over the separate reference (this library)"]
+    return markdown(header, rows)
 
 
 # ------------------------------------------------------------------------- choice of the models
@@ -717,6 +777,8 @@ TABLES: dict[str, Callable[[], str]] = {
     "oof_error": oof_error,
     "mid_random": mid_random,
     "mid_axes": mid_axes,
+    "extractor_interval": extractor_interval,
+    "extractor_reference": extractor_reference,
     "forms": forms,
     "scaling": scaling,
     "unit": unit,

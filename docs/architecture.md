@@ -22,10 +22,11 @@ src/auto_datafusion/
     low.py            LowLevelFusion
     mid.py            MidLevelFusion
     high.py           HighLevelFusion
+    extractors.py     PLSExtractor: settings of the extractor of the mid level
     model.py          FusedModel
     results.py        FusionResult, compare_levels
     _checks.py        verifications and list of mistakes
-    _optimization.py  one tuner for all models
+    _optimization.py  what each model optimizes: extractor, tuner, default
     _stages.py        calculations that precede the final model
     _run.py           state of one execution
   export.py           gather_results: tables of several results and CSV files
@@ -68,6 +69,8 @@ Only `export` depends on `fusion`, so the individual models can be used and test
 | `TaskProfile` | folds, criteria and metrics of the task | which model is used |
 | `BaseFusion` | combinations, folds, order of the stages, failures | how each level describes a source |
 | `SourceStage` | what each source delivers in each fold | the final model |
+| `SharedTuner` | what is optimized in each model of a fusion: first what the extractor declares, then the tuner | how the data are obtained |
+| `PLSExtractor` | nothing: it only contains what the user declared | how it is used |
 | `_notices` | which values were ignored, replaced or left at the default, and the text of the warning | where the model is; the fusion adds the argument |
 | `_steps` | what is said about the preprocessing steps | what is executed: it only describes |
 | `gather_results` | how rows are identified and written | how anything was calculated |
@@ -138,7 +141,9 @@ identify the task from the model. The names `y_std` of the default spaces and th
 search refer to numerical targets and will need an equivalent.
 
 **Another extractor of scores.** A regressor that implements `transform` may be given in the argument `extractor` of `MidLevelFusion`
-without any other change ([example](mid_level_fusion.md#other-extractors)).
+without any other change ([example](mid_level_fusion.md#other-extractors)). It follows the tuner. If it needs settings that prevail over the
+tuner, create a class beside `PLSExtractor`, in `fusion/extractors.py`, that contains only settings, and convert it in `as_extractors` to
+an internal `Extractor`: a `Regressor` with the dictionary `declared`, which `SharedTuner` consults before the tuner.
 
 **Another scaling of the fused matrix.** Create a transformer with `fit` and `transform`. If it must act on each source separately,
 as `FrobeniusScaler` does, define the class attribute `per_source = True`.

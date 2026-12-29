@@ -91,7 +91,9 @@ folds = PredefinedSplit(sample % 5)       # number of the fold of each row, the 
 tuner = Tuner(PLSRegression(scale=False), cv=folds)
 ```
 
-`fit_report` and the data fusion classes accept the same object in their argument `cv`.
+`fit_report` and the data fusion classes accept the same object in their argument `cv`. At the mid level, the extractor uses the
+folds of the fusion, unless it [declares its own](mid_level_fusion.md#replicates-and-folds). If the fusion received an object such as this one, the
+extractor does not accept an integer, which could separate the replicates again.
 
 ## Data fusion
 

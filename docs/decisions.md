@@ -152,9 +152,34 @@ they receive the same scaling as the combinations, so that the comparison is fai
 **The best combination is the one with the smallest cross-validation error.** Choosing by the test error would make it
 optimistic, and there would no longer be an independent estimate.
 
-**One tuner for the whole fusion.** The models state what is used, and the tuner states how it is optimized. Different settings
-for each phase were considered, but no gain was observed that justified the additional arguments. Search spaces are
-separated by model, since a hyperparameter of one model has no meaning for another.
+**One tuner for the whole fusion, except for the extractor of the mid level.** The models state what is used, and the tuner states how it is
+optimized. Search spaces are separated by model, since a hyperparameter of one model has no meaning for another. This separation is not
+sufficient at the mid level, where the extractor and the final model are often both PLS and would share the same entry.
+
+**The extractor has a class for its settings, and they prevail over the tuner.** Extracting information from a source and predicting `y` are
+different tasks. An interval that suits the first may not suit the second. `PLSExtractor` gives the extractor its own latent variables, criterion
+and folds. Each setting is decided separately: extractor, then fusion, then default. The alternatives were:
+
+- A dictionary in `extractor`, such as `{"n_components": (1, 15)}`. It could not be told apart from a dictionary of sources, and mistyped names
+  would only be found at run time.
+- A `Tuner` in `extractor`. It has options that do not apply, such as `search` and `n_jobs`, and there would be two tuners in the same call.
+- One class per method. Future extractors, such as those that select variables, may follow the same pattern without a change in the others.
+
+**The defaults of the extractor are those of any other PLS**: 1 to 10 latent variables, RMSECV and the 5 folds of the fusion. In 600 synthetic
+datasets, selecting by MAECV with 10 folds changed the number of latent variables, but not for the better: the average test error varied from
+-0.4 % to +2.4 %, according to the type of data.
+
+**The source on its own is a separate PLS if the extractor has settings of its own.** The improvement of a fusion is only meaningful in relation
+to a good individual model. If the extractor were always the reference, restricting it would seem to improve the fusion
+([measurements](mid_level_fusion.md#the-source-on-its-own)).
+
+**An integer is refused as `cv` of the extractor if the fusion received its own folds.** They usually exist to keep replicates together. In
+simulations with replicates, 10 random folds in the extractor increased the average number of latent variables from 2.0 to 5.1, without any
+sign of the problem in the results.
+
+**A final model is refused before the training only if no possible number of scores suits it.** The number of scores is known after the
+extractors are trained. A final PLS with 3 latent variables is possible with extractors of 1 to 10. If they retain too few, the
+combination is registered in `failures`.
 
 **The tuner decides whether, and the space decides what.** Without `space`, all important hyperparameters are optimized. With
 `space`, only what is written is optimized or fixed, and everything else keeps the value of the model. The rule has no exceptions,

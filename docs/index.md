@@ -14,7 +14,7 @@
 | [Results](results.md) | How do I read results, join them in tables for a paper, save and load them? |
 | [Data fusion](fusion.md) | How do I combine several sources, and what does each argument do? |
 | [Low-level fusion](low_level_fusion.md) | How are the variables of the sources joined, and how should they be scaled? |
-| [Mid-level fusion](mid_level_fusion.md) | How are the scores of the sources obtained and validated? |
+| [Mid-level fusion](mid_level_fusion.md) | How are the scores of the sources obtained and validated, and how do I give settings of its own to the extractor? |
 | [High-level fusion](high_level_fusion.md) | How are the predictions of the sources combined, and what is `oof`? |
 | [Synthetic data](synthetic_data.md) | How are the artificial spectra and their target generated, and what does each argument test? |
 

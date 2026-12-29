@@ -6,8 +6,10 @@ the interval change the number of latent variables, so that a setting that is ig
 """
 
 import itertools
+import re
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -287,6 +289,50 @@ def test_other_hyperparameters_of_the_tuner_are_preserved():
     result = run(PLSExtractor((1, 4)), tuner=Tuner(space={PLS: {"max_iter": 900, "n_components": (1, 3)}}))
     assert result.extractors["a"].model.max_iter == result["a"].model.max_iter == 900
     assert len(result.extractors["a"].search_history) == 4 and len(result["a"].search_history) == 3
+
+
+# ---------------------------------------------------------------------------------------- page
+def _cases_of_the_page():
+    """Rows of the table that states the outcome of each combination of ``extractor`` and ``tuner``."""
+    page = (Path(__file__).parents[1] / "docs" / "mid_level_fusion.md").read_text(encoding="utf-8")
+    table = page.split("<!-- cases of the extractor -->")[1].strip().split("\n\n")[0]
+    return [[cell.strip() for cell in line.strip("|").split(" | ")] for line in table.splitlines()[2:]]
+
+
+def _tried(model):
+    """Numbers of latent variables that were tried or, without a search, the one in use."""
+    if model.search_history is None:
+        return [model.metadata["parameters"]["n_components"]]
+    return sorted(model.search_history["n_components"])
+
+
+@pytest.mark.parametrize("row", _cases_of_the_page(), ids=lambda row: " + ".join(row[:2]))
+def test_table_of_the_page(row, recwarn):
+    names = {"PLSExtractor": PLSExtractor, "Tuner": Tuner}
+    code = [None if cell == "omitted" else eval(cell.strip("`"), names) for cell in row[:2]]
+    arguments = {} if row[0] == "omitted" else {"extractor": code[0]}
+    arguments |= {} if row[1] == "omitted" else {"tuner": code[1]}
+    fixed = row[4] == "number of `model`"
+    result = MidLevelFusion(pls(3) if fixed else pls(2), **arguments, **QUIET).run(X, Y)
+
+    def numbers(cell):
+        if limits := re.fullmatch(r"(\d+) to (\d+)", cell):
+            return list(range(int(limits[1]), int(limits[2]) + 1))
+        return [int(number) for number in re.findall(r"\d+", cell)]
+
+    n_scores = sum(result.n_scores.values())
+    assert _tried(result[PAIR]) == ([3] if fixed else [k for k in numbers(row[4]) if k <= n_scores])
+    for name in PAIR:
+        assert _tried(result.extractors[name]) == numbers(row[2])
+        assert _tried(result[name]) == numbers(row[2] if row[3] == "same" else row[3])
+        assert (result.extractors[name] is result[name]) == (row[3] == "same")
+    warned = [str(item.message) for item in recwarn if "going to use n_components=2" in str(item.message)]
+    assert len(warned) == ("with a warning" in row[2])
+
+
+def test_table_of_the_page_is_complete():
+    rows = _cases_of_the_page()
+    assert len(rows) == len({tuple(row[:2]) for row in rows}) == 13
 
 
 # ------------------------------------------------------------------------------------ reference

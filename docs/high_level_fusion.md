@@ -159,6 +159,10 @@ fitted in the end.
 The table has one column per source. With 2 or 3 sources, a final PLS tries at most 2 or 3 latent variables, and all default values
 of `max_features` of a final forest are [equivalent](models.md#random-forest). A message states both.
 
+If PLS is used in the sources and as the final model, both share the entry `"PLSRegression"` of `space`. An interval such as `(1, 15)` is then
+applied to the sources and reduced to the number of sources in the final model, with a warning. A fixed number has to suit both. The
+settings that separate them at the mid level, those of [`PLSExtractor`](mid_level_fusion.md#the-extractor), do not exist at this level.
+
 [Any other regressor](models.md#other-models) is accepted as the final model and in `source_models`.
 
 ## Why an error may be too good to be true

@@ -109,7 +109,7 @@ In [data fusion](fusion.md), preprocessing takes place at two moments, both lear
 | Moment | Argument | Purpose |
 |---|---|---|
 | 1. each source | `preprocessing` of the fusion | correct what is typical of the technique |
-| | then the steps of the model given in `extractor` or `source_models` | prepare the source for that model |
+| | then the steps of the extractor or model given in `extractor` or `source_models` | prepare the source for that model |
 | 2. fused matrix | `fused_preprocessing` | place the sources on comparable scales |
 
 The steps written in the fusion and those of the model of a source **add up**: none replaces the other.

@@ -221,13 +221,21 @@ The page about the [low level](low_level_fusion.md#scale-of-the-sources) compare
 
 ### `extractor`: origin of the scores (mid level)
 
-A model that provides scores. PLS is the usual one, and [others](mid_level_fusion.md#other-extractors) are accepted if they have the method
-`transform`.
+What summarizes each source in a few columns. It is an analysis of its own, which may have settings different from those of the other
+models. `PLSExtractor` states them, and **what it declares prevails over the `tuner`**.
 
-- `PLSRegression(scale=False)`: the same settings for all sources, each with its own number of latent variables.
-- `{"xrf": Regressor(PLSRegression(scale=False), AutoScaler()), "nir": PLSRegression(scale=False)}`: one model per source. All
-  sources must be present.
-- A list is not accepted.
+| You write | Extractor |
+|---|---|
+| nothing, or `PLSExtractor()` | PLS with 1 to 10 latent variables, selected by RMSECV with 5 folds, unless `tuner` or `cv` of the fusion state otherwise |
+| `PLSExtractor((1, 15))` | the same, with 1 to 15 latent variables; the other models are not affected |
+| `PLSExtractor(4)` | always 4 latent variables |
+| `{"xrf": PLSExtractor((1, 15)), "nir": PLSExtractor(3, preprocessing=AutoScaler())}` | one per source; all sources must be present |
+| `PLSRegression(scale=False)` | the same as `PLSExtractor()`: it follows the `tuner` |
+| [another model](mid_level_fusion.md#other-extractors) with the method `transform` | follows the `tuner` |
+| a list | error |
+
+The page about the mid level explains [the extractor](mid_level_fusion.md#the-extractor) in detail: what each setting affects, all
+combinations of `extractor` and `tuner`, and which interval to use.
 
 ### `source_models`: which model predicts `y` from each source (high level)
 
@@ -250,7 +258,8 @@ With `True`, the final model learns from predictions of samples that the individ
 
 ### `tuner`: how to optimize
 
-A `Tuner` **without a model**, which serves the whole fusion. It is explained [below](#optimization).
+A `Tuner` **without a model**, which serves the whole fusion, except for what the [extractor](#extractor-origin-of-the-scores-mid-level)
+of the mid level declares. It is explained [below](#optimization).
 
 ### `combinations`: what to fuse
 
@@ -430,6 +439,9 @@ print(case_d["nir"].best_params)               # {'n_components': ...}
 | `scale_space_to_data` | the default intervals of all models |
 | `cv`, `random_state`, `n_jobs`, `verbose` | error: they belong to the fusion class, because they must be the same for all models |
 
+At the mid level, `PLSExtractor` may declare latent variables, criterion and folds of its own. They prevail over the tuner, one by one, and
+[apply only to the extractor](mid_level_fusion.md#where-each-setting-comes-from).
+
 The default intervals are computed again in each optimization. `gamma` follows the matrix that reaches the model, while
 `C` and `epsilon` follow the standard deviation of `y`.
 
@@ -459,7 +471,8 @@ tuner = Tuner(
 - To change one item and keep the others: `{"SVR": {**Regressor(SVR()).default_space(), "kernel": "rbf"}}`.
 - An entry applies to that model in all places. If SVM is used in a source and as the final model, both follow it. Values that
   differ from source to source belong to the constructors: with `{}`, `{"xrf": SVR(C=10), "nir": SVR(C=50)}`
-  uses 10 and 50.
+  uses 10 and 50. At the mid level, a PLS that extracts the scores is separated from a final PLS with
+  [`PLSExtractor`](mid_level_fusion.md#the-extractor). At the high level, there is no equivalent.
 - The entry of a model that is not used causes a warning, not an error, so that the same tuner serves the three levels. A name that is
   almost certainly mistyped, such as `"Rigde"` or `"SVM"`, is [an error](tuning.md#one-tuner-for-several-models).
 - `Tuner(space={})`, without any entry, is an error, because it does not state what to optimize. Omit `space` to optimize all models,
@@ -480,10 +493,13 @@ are tried, whatever the `search` of the tuner, because this is fast and cannot m
 | `Tuner(space={"PLSRegression": {"n_components": 4}})` | 4 in all PLS models, the final one included |
 | `Tuner(space={"PLSRegression": {}})` or `None` | the number of each model: 4 with `PLSRegression(4, scale=False)` |
 
+- The extractor of the mid level also follows this table, unless [`PLSExtractor`](mid_level_fusion.md#where-each-setting-comes-from) declares
+  its own numbers, e.g. `PLSExtractor((1, 20))` or `PLSExtractor(4)`.
 - If there are fewer than 10 columns, the default limit decreases by itself, which a message states. A final PLS that joins 2
   predictions tries 1 and 2.
 - An interval of your own is reduced in the same way, but with a warning that lists the sources and combinations concerned.
-- **A fixed number is never reduced.** If a model receives fewer columns, an error is raised before training.
+- **A fixed number is never reduced.** If a model receives fewer columns, an error is raised before training. At the mid level, the number of
+  scores may be known only after the extractors are trained. If there are too few, the combination is registered in `result.failures`.
 - `PLSRegression(scale=False)` without a number and without a search uses 2, the default of the library. A warning states in which argument, for
   example `extractor['xrf']`.
 - `GridSearch(one_standard_error=True)` applies to all PLS models of the fusion ([explanation](tuning.md#one-standard-error-rule)).
@@ -498,13 +514,15 @@ Each source is optimized **once** and used in all combinations. For 4 sources, a
 | Low level with PLS, SVM or RF | 4 | 11 | 15 | 4 individual models, as a reference, and 11 fused models |
 | Mid or high level, default (PLS, then MLR) | 4 | 0 | 4 | 4 PLS and 11 MLR |
 | Mid level with SVM as the final model | 4 | 11 | 15 | 4 PLS and 11 SVM |
+| Mid level with `PLSExtractor((1, 15))`, then MLR | 8 | 0 | 8 | 4 extractors, 4 PLS as a [reference](mid_level_fusion.md#the-source-on-its-own) and 11 MLR |
+| Mid level with `PLSExtractor(6)`, then MLR | 4 | 0 | 4 | 4 extractors without a search, 4 PLS as a reference and 11 MLR |
 | High level, SVM in the sources and at the end | 4 | 11 | 15 | 4 individual SVM and 11 final SVM |
 | High level, dictionary, then MLR | 4 | 0 | 4 | the model indicated for each source and 11 MLR |
 | High level, list of 3 models, then MLR | 12 | 0 | 12 | the best model of each source and 11 MLR |
 | High level, list of 3 models, then SVM | 12 | 11 | 23 | the best model of each source and 11 SVM |
 
-With `tuner=None`, there are no optimizations. At the mid level, the number of latent variables of the sources
-is not searched again in the combinations.
+With `tuner=None`, there are no optimizations, except for an interval declared in `PLSExtractor`. At the mid level, the number of
+latent variables of the extractors is not searched again in the combinations.
 
 An optimization of PLS takes 5 fits, one per fold. The default random search takes 300 for SVM (60 candidates) and 150
 for RF (30 candidates).
@@ -520,6 +538,8 @@ for RF (30 candidates).
 | `RandomForestRegressor()` | 100 trees, all variables in each split, unlimited depth |
 | `LinearRegression()` | free coefficients and an intercept |
 | list in `source_models` | each candidate with its values; the smallest RMSECV is still selected |
+| `PLSExtractor(4)` in `extractor` | 4 latent variables |
+| `PLSExtractor((1, 15))` in `extractor` | from 1 to 15: what is declared in the extractor does not depend on the tuner |
 
 **Be careful with SVM.** `C` and `epsilon` are in the unit of `y`, hence the default values suit some units and not
 others. This is why a warning is issued if one of them is not given. In the table, only the unit of `y` changes. The values are
@@ -551,6 +571,9 @@ The initial messages show the fixed values in use:
 | Selected hyperparameters | `result["xrf"].best_params` | `result["xrf", "nir"].best_params` |
 | Candidates that were tried | `result["xrf"].search_history` | `result["xrf", "nir"].search_history` |
 | Strategy and reason for stopping | `result["xrf"].metadata` | `result["xrf", "nir"].metadata` |
+
+At the mid level, `result.extractors["xrf"]` has the same attributes and refers to the extractor. It differs from `result["xrf"]` only if the
+extractor [has settings of its own](mid_level_fusion.md#the-source-on-its-own).
 
 `best_params` contains only what was selected by a search; without optimization, it is empty and `search_history` is `None`. All
 values in use, optimized or not, are in `metadata["parameters"]`, and the intervals are in `metadata["space"]`.
@@ -608,7 +631,7 @@ conclusions. An error is raised only if all combinations fail.
 ```text
 FusionResult
  |-- metrics, ranking, predictions, best_combination, best, failures, metadata
- |-- source_selection, weights (high level) | n_scores (mid level)
+ |-- source_selection, weights (high level) | n_scores, extractors (mid level)
  |-- result["xrf"]          -> ModelResult of the individual model
  |-- result["xrf", "nir"]   -> ModelResult of the fused model
                                  |-- .model -> FusedModel
@@ -628,6 +651,7 @@ FusionResult
 | `source_selection` | high level: one row per source and candidate, with figures of merit, hyperparameters and `selected` |
 | `weights` | high level with MLR: intercept and weight of each source, one row per combination |
 | `n_scores` | mid level: number of scores of each source |
+| `extractors` | mid level: dictionary with the `ModelResult` of the extractor of each source |
 
 - **`improvement_pct`** is the percentage by which the RMSECV is smaller than that of the best single source, whose name is in
   `reference_source`. A negative value means that the fusion was not worthwhile. If no fusion is better than the best source, the
@@ -637,7 +661,7 @@ FusionResult
   | Level | Model of `result["xrf"]` |
   |---|---|
   | Low | the same final model and steps as the fusions, `fused_preprocessing` included |
-  | Mid | the PLS that provides the scores, used as a regression model |
+  | Mid | the extractor, used as a regression model; if it has settings of its own, a [separate PLS](mid_level_fusion.md#the-source-on-its-own), optimized by the tuner |
   | High | the model of `source_models` that takes part in the fusions |
 
 - **`weights`** are in the original unit of `y`, whatever the preprocessing:
