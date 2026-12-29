@@ -228,3 +228,8 @@ allow the synthetic data to be generated again instead of being stored.
 
 **The figures of the synthetic data show the steps of the generator.** The script that draws them repeats the generation of each source and stops if the
 result differs from the data of the package. A figure hence cannot describe an earlier version of the generator without being noticed.
+
+## Dependencies
+
+**Matplotlib is installed with the package.** The notebooks draw the data with it, and functions that draw the results are planned. No module of the
+package imports it so far. A function that needs it should import it when it is called, so that `import auto_datafusion` does not become slower.

@@ -13,6 +13,7 @@ import tomllib
 import warnings
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
@@ -191,6 +192,7 @@ def _text(page):
 def test_notebooks(notebook, tmp_path, monkeypatch, capsys):
     """The code works without warnings, and the stored results come from one complete execution."""
     monkeypatch.chdir(tmp_path)
+    plt.switch_backend("Agg")  # Figures are drawn, but no window is opened.
     cells = _cells(notebook, "code")
     assert [cell["execution_count"] for cell in cells] == list(range(1, len(cells) + 1))
     stored = [output for cell in cells for output in cell["outputs"]]
@@ -202,6 +204,7 @@ def test_notebooks(notebook, tmp_path, monkeypatch, capsys):
         warnings.simplefilter("error", FutureWarning)
         for cell in cells:
             exec(compile("".join(cell["source"]), f"{notebook} {cell['id']}", "exec"), namespace)
+    plt.close("all")
 
 
 def _links(page):
