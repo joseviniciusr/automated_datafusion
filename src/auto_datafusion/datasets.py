@@ -12,7 +12,8 @@ The data reproduce the *style* of spectra. No parameter was estimated from measu
 Position in the architecture
 ----------------------------
 ``datasets`` is independent of the models: it only depends on NumPy and pandas. The bundled
-recipes live in the ``recipes`` folder of the package.
+recipes live in the ``recipes`` folder of the package. The page ``docs/synthetic_data.md``
+explains the generation step by step, with figures and a worked example in the same notation.
 
 Generation strategy
 -------------------
@@ -22,13 +23,15 @@ always known.
 1. **Concentrations.** Every analyte *k* has a hidden concentration in each sample *i*:
    ``z_ik ~ Normal(0, 1)``. Some analytes are shared by all complementary sources, others are
    seen by one source only.
-2. **Target.** With ``response="linear"``, ``y_i = 10 + sum_k beta_k * z_ik + e_i``. With
+2. **Target.** With ``response="linear"``, ``y_i = 10 + sum_k c_k * z_ik + e_i``, in which the
+   coefficients ``c_k`` are drawn between 0.7 and 1.3. With
    ``response="nonlinear"``, each concentration first goes through one of three functions,
    assigned cyclically: ``z``, ``(z**2 - 1) / sqrt(2)`` and ``tanh(2 z)``. The variance of
    ``e`` is ``Var(signal) * (1 / r2_max - 1)``, so that no model can be expected to exceed
    ``r2_max``.
 3. **Peaks.** Along an axis ``t`` from 0 to 1, component *k* produces a Gaussian peak
-   ``S_k(t) = exp(-(t - c_k)**2 / (2 w_k**2))``.
+   ``S_k(t) = exp(-(t - mu_k)**2 / (2 w_k**2))``. Its center ``mu_k`` and its width ``w_k`` are
+   the same in all samples, and only its height ``h_ik`` varies.
 4. **Signal.** The signal depends on the kind of source (see below).
 
 Kinds of source
@@ -36,19 +39,20 @@ Kinds of source
 ``"spectral"`` imitates visible and near-infrared spectra: broad peaks, a smooth baseline and
 noise of the same magnitude in every channel::
 
-    height    a_ik   = 1 + 0.2 z_ik
-    pure      p_i(t) = sum_k a_ik S_k(t) + 0.5 + 0.5 t + 0.3 t**2
+    height    h_ik   = 1 + 0.2 z_ik
+    pure      p_i(t) = sum_k h_ik S_k(t) + 0.5 + 0.5 t + 0.3 t**2
     measured  x_i(t) = g_i p_i(t) + o_i + Normal(0, sigma**2)
 
 ``"counts"`` imitates X-ray fluorescence and gamma-ray spectra: narrow peaks, integer values
 and noise that grows with the signal::
 
-    height    a_ik   = exp(0.25 z_ik)
-    expected  l_i(t) = I [sum_k a_ik S_k(t) + 0.4 exp(-3 t) + 0.02]
+    height    h_ik   = exp(0.25 z_ik)
+    expected  l_i(t) = I [sum_k h_ik S_k(t) + 0.4 exp(-3 t) + 0.02]
     measured  x_i(t) ~ Poisson(g_i l_i(t))
 
-The gain ``g_i = exp(Normal(0, scatter**2))`` and the offset ``o_i = Normal(0, scatter**2)``
-represent light scattering, which SNV and MSC are intended to correct.
+The sums include the interferents. ``I`` is the ``intensity``. The gain
+``g_i = exp(Normal(0, scatter**2))`` and the offset ``o_i = Normal(0, scatter**2)`` represent
+light scattering, which SNV and MSC are intended to correct.
 
 Roles
 -----

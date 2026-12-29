@@ -2,8 +2,8 @@
 
 Purpose
 -------
-The figures quoted in ``docs/`` about the behavior of the data fusion and of the cross-validation come
-from this script, so that they can be reproduced and updated. Only synthetic data are used.
+The figures quoted in ``docs/`` about the behavior of the data fusion, of the cross-validation and of the
+synthetic data come from this script, so that they can be reproduced and updated. Only synthetic data are used.
 
 Usage
 -----
@@ -566,6 +566,124 @@ def levels() -> str:
     return markdown(["Rank", "Level", "Combination", "RMSECV", "RMSEP"], rows)
 
 
+# ------------------------------------------------------------------------------ synthetic data
+def _guiding_example() -> Any:
+    """Return the small dataset that the page about synthetic data follows."""
+    return make_multisource_regression(
+        n_samples=5, sources=2, n_features=[200, 300], kinds=["spectral", "counts"], random_state=0
+    )
+
+
+def synthetic_samples() -> str:
+    """Hidden concentrations of the guiding example."""
+    table = _guiding_example().truth.concentrations
+    rows = [[name, *map(float, values)] for name, values in zip(table.index, table.to_numpy(), strict=True)]
+    return markdown(["Sample", *(f"`{name}`" for name in table)], rows)
+
+
+def synthetic_target() -> str:
+    """Origin of the target of every sample of the guiding example."""
+    data = _guiding_example()
+    truth = data.truth
+    parts = truth.concentrations * truth.coefficients
+    groups = {
+        "`shared_1`": ["shared_1"],
+        "Analytes of source 1": ["source_1_1", "source_1_2"],
+        "Analytes of source 2": ["source_2_1", "source_2_2"],
+    }
+    rows = []
+    for sample, y in data.y.items():
+        signal = float(truth.signal[sample])
+        added = [f"{parts.loc[sample, analytes].sum():+.3f}" for analytes in groups.values()]
+        rows.append([sample, "10", *added, signal, f"{y - signal:+.3f}", float(y)])
+    return markdown(["Sample", "Constant", *groups, "Signal s", "Noise", "y"], rows)
+
+
+def _explained(columns: Any, y: Any) -> float:
+    """Return the R² of a linear regression with many more samples than variables."""
+    return float(LinearRegression().fit(columns, y).score(columns, y))
+
+
+def _at_the_peaks(data: Any, *names: str) -> np.ndarray:
+    """Return the channels closest to the peaks of some sources, side by side."""
+    return np.hstack([data.X[name][data.truth.peaks[name]["channel"]].to_numpy() for name in names])
+
+
+def synthetic_overlap() -> str:
+    """How well the channel of a peak reveals the concentration of its analyte, average of 30 datasets."""
+    rows = []
+    for number in (0, 3, 10):
+        row: list[Any] = [str(number)]
+        for width in (0.05, 0.02):
+            spec = SourceSpec("source", 200, n_interferents=number, peak_width=width)
+            values = []
+            for seed in range(30):
+                data = make_multisource_regression(n_samples=500, sources=[spec], random_state=seed)
+                peaks = data.truth.peaks["source"]
+                for name, z in data.truth.concentrations.items():
+                    values.append(np.corrcoef(data.X["source"][peaks.at[name, "channel"]], z)[0, 1] ** 2)
+            row.append(float(np.mean(values)))
+        rows.append(row)
+    return markdown(["Interferents", "Broad peaks (0.05, the default)", "Narrow peaks (0.02)"], rows)
+
+
+def synthetic_roles() -> str:
+    """Part of the target explained by sources of different roles, average of ten datasets."""
+    sources = [
+        SourceSpec("a", 200),
+        SourceSpec("b", 200),
+        SourceSpec("copy", 200, role="redundant", redundant_of="a"),
+        SourceSpec("noise", 200, role="noise"),
+    ]
+    options = {
+        "`a` (complementary)": ("a",),
+        "`b` (complementary)": ("b",),
+        "`noise` (noise)": ("noise",),
+        "`a` + `b`": ("a", "b"),
+        "`a` + `copy` (redundant)": ("a", "copy"),
+        "`a` + `noise`": ("a", "noise"),
+    }
+    found: dict[str, list[list[float]]] = {label: [] for label in options}
+    for seed in range(10):
+        pair = [
+            make_multisource_regression(n_samples=1000, sources=sources, response=response, random_state=seed)
+            for response in ("linear", "nonlinear")
+        ]
+        for label, names in options.items():
+            found[label].append([_explained(_at_the_peaks(data, *names), data.y) for data in pair])
+    rows = [[label, *map(float, np.mean(values, axis=0))] for label, values in found.items()]
+    return markdown(["Sources", "R², linear response", "R², nonlinear response"], rows)
+
+
+def synthetic_nonlinear() -> str:
+    """Limit of a linear model that knows the true concentrations, in 40 datasets."""
+    rows = []
+    for response in ("linear", "nonlinear"):
+        values = []
+        for seed in range(40):
+            data = make_multisource_regression(5000, 2, 5, response=response, random_state=seed)
+            values.append(_explained(data.truth.concentrations, data.y))
+        rows.append([f'`"{response}"`', float(np.mean(values)), float(min(values)), float(max(values))])
+    return markdown(["`response`", "Mean R²", "Smallest", "Largest"], rows)
+
+
+def synthetic_scatter() -> str:
+    """Test R² of PLS with and without a correction of scattering, average of eight datasets."""
+    options = ([MeanCenter()], [SNV(), MeanCenter()], [MSC(), MeanCenter()])
+    rows = []
+    for scatter in (0.0, 0.05, 0.25):
+        errors: list[list[float]] = [[] for _ in options]
+        for seed in range(8):
+            spec = SourceSpec("source", 200, scatter=scatter)
+            data = make_multisource_regression(n_samples=500, sources=[spec], random_state=seed)
+            X, y = data.X["source"].to_numpy(), data.y.to_numpy()
+            for values, steps in zip(errors, options, strict=True):
+                result = fit_report(Tuner(Regressor(PLS, steps), **QUIET), X[:100], y[:100], X[100:], y[100:])
+                values.append(result.metrics.at["pred", "R2"])
+        rows.append([str(scatter), *(float(np.mean(values)) for values in errors)])
+    return markdown(["`scatter`", "Only `MeanCenter`", "`SNV`", "`MSC`"], rows)
+
+
 # ------------------------------------------------------------------------------- elapsed times
 def times() -> str:
     """Time of all fusions of 4 sources, with 100 samples and one thread."""
@@ -607,6 +725,12 @@ TABLES: dict[str, Callable[[], str]] = {
     "one_se_example": one_se_example,
     "one_se_comparison": one_se_comparison,
     "levels": levels,
+    "synthetic_samples": synthetic_samples,
+    "synthetic_target": synthetic_target,
+    "synthetic_overlap": synthetic_overlap,
+    "synthetic_roles": synthetic_roles,
+    "synthetic_nonlinear": synthetic_nonlinear,
+    "synthetic_scatter": synthetic_scatter,
     "times": times,
 }
 ON_REQUEST = ("times",)

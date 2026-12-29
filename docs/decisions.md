@@ -225,3 +225,6 @@ capital letter, such as `R2` and `r2`, are easily confused.
 
 **Tests and examples use only synthetic data.** Real data belong to their owners and are not distributed. Recipes
 allow the synthetic data to be generated again instead of being stored.
+
+**The figures of the synthetic data show the steps of the generator.** The script that draws them repeats the generation of each source and stops if the
+result differs from the data of the package. A figure hence cannot describe an earlier version of the generator without being noticed.

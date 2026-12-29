@@ -24,7 +24,7 @@ Tests use synthetic data only.
 | `test_situations.py` | the cases of [Tuning](tuning.md#what-happens-in-each-situation) are read from the page, executed and compared with it |
 | `test_results.py` | consistency and identification of tables, saving and loading in another process |
 | `test_messages.py` | silence, content of the messages, logging |
-| `test_datasets.py` | statistical properties of the synthetic data, recipes |
+| `test_datasets.py` | statistical properties of the synthetic data, independence of the sources, recipes |
 | `test_known_bugs.py` | errors that are common in this type of analysis do not occur |
 | `test_early_checks.py` | mistakes in individual models are reported before the first fit, with an explanation |
 | `test_fusion_exact.py` | the three levels are equal to calculations made directly with scikit-learn |
@@ -34,7 +34,7 @@ Tests use synthetic data only.
 | `test_fusion_results.py` | tables, identification of the model of each row, new data, saving, interpretation, failures, comparison of levels |
 | `test_export.py` | identification of every joined row, comparable samples, files read back without differences |
 | `test_workflow.py` | complete workflows and recorded results |
-| `test_documentation.py` | complete docstrings; every example is executed, and the notebooks have no warnings; tables of defaults, of parameters and versions are equal to the code; links lead to existing files and sections, and those of the README are absolute, as PyPI requires |
+| `test_documentation.py` | complete docstrings; every example is executed, and the notebooks have no warnings; tables of defaults, of parameters, of versions and of the effects on the synthetic data are equal to the code; links lead to existing files and sections, and those of the README are absolute, as PyPI requires |
 
 ## Principles
 
@@ -58,7 +58,7 @@ git diff tests/golden
 
 ## Tables of the documentation
 
-The numerical tables of the pages about fusion and cross-validation are generated from synthetic data:
+The numerical tables of the pages about fusion, cross-validation and synthetic data are generated:
 
 ```bash
 python tools/build_fusion_tables.py            # show the tables
@@ -69,6 +69,18 @@ Run the tool again after a change that affects numerical results, and review the
 
 The cases of [What happens in each situation](tuning.md#what-happens-in-each-situation) are not generated, but verified: the code of each
 row is executed. To add a case, write a row in the page; the test needs no change.
+
+## Figures of the documentation
+
+The figures of the page about synthetic data are in `docs/images/` and are drawn by a script:
+
+```bash
+python tools/build_synthetic_figures.py            # draw all figures
+python tools/build_synthetic_figures.py counts     # draw one of them
+```
+
+The tests verify that the steps drawn lead to the data of the package and that every figure is used, but not the content of the images, which varies with
+the version of Matplotlib. Execute the script after a change in the generator, and look at the figures.
 
 ## Notebooks
 

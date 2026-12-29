@@ -396,9 +396,9 @@ def test_number_of_variables_per_split_of_the_page():
             assert model.estimator_.estimators_[0].max_features_ == int(number)
 
 
-def _tool():
-    """Import the script that generates the numerical tables."""
-    path = ROOT / "tools" / "build_fusion_tables.py"
+def _tool(name="build_fusion_tables"):
+    """Import one of the scripts that generate the content of the pages: by default, the numerical tables."""
+    path = ROOT / "tools" / f"{name}.py"
     spec = importlib.util.spec_from_file_location(path.stem, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -431,6 +431,11 @@ QUICK_TABLES = [
     "oof_weights",
     "oof_new_sample",
     "replicates",
+    "synthetic_samples",
+    "synthetic_target",
+    "synthetic_overlap",
+    "synthetic_roles",
+    "synthetic_nonlinear",
 ]
 
 
@@ -443,6 +448,99 @@ def test_numerical_tables_are_up_to_date(name):
 
     page = dict(_numerical_tables())[name]
     assert without_times(page) == without_times(_tool().TABLES[name]())
+
+
+# --------------------------------------------------------------------- page about synthetic data
+def test_every_figure_is_generated_and_used():
+    files = {path.name for path in (ROOT / "docs" / "images").iterdir()}
+    assert files == {f"synthetic_{name}.png" for name in _tool("build_synthetic_figures").FIGURES}
+    cited = {Path(target).name for page in PAGES for target in _links(page) if target.startswith("images/")}
+    assert files == cited
+
+
+@pytest.mark.parametrize("recipe", auto_datafusion.list_recipes())
+def test_steps_drawn_in_the_figures_lead_to_the_data_of_the_package(recipe):
+    data = auto_datafusion.load_recipe(recipe)
+    for name, block in data.X.items():
+        steps = _tool("build_synthetic_figures").stages(data, name)  # Verifies the measured signal.
+        np.testing.assert_allclose(steps["centers"], data.truth.peaks[name]["center"])
+        summed = steps["heights"] @ steps["shapes"]
+        intensity = data.recipe["sources"][list(data.X).index(name)]["intensity"] or 1
+        np.testing.assert_allclose(steps["pure"], intensity * summed + steps["baseline"])
+        assert steps["measured"].shape == block.shape
+
+
+def test_figures_are_not_drawn_if_the_generator_changed():
+    data = auto_datafusion.load_recipe("small_sample")
+    data.X["source_1"].iloc[0, 0] += 1e-3
+    with pytest.raises(RuntimeError, match="source_1"):
+        _tool("build_synthetic_figures").stages(data, "source_1")
+
+
+def _effects():
+    """Return the table with the effect of each argument on the synthetic data: argument, then column."""
+    text = (ROOT / "docs" / "synthetic_data.md").read_text(encoding="utf-8")
+    section = text.split("### What changes and what remains\n")[1].split("\n> ")[0]
+    header, _, *rows = [
+        [cell.strip(" `") for cell in line.strip("|").split("|")]
+        for line in section.splitlines()
+        if line.startswith("|")
+    ]
+    return {name: dict(zip(header[1:], cells, strict=True)) for name, *cells in rows}
+
+
+OTHER_VALUES = {
+    "noise": 0.5,
+    "scatter": 0.2,
+    "peak_width": 0.02,
+    "intensity": 50,
+    "n_features": 60,
+    "kinds": "counts",
+    "n_interferents": 5,
+    "r2_max": 0.8,
+    "response": "nonlinear",
+    "n_samples": 90,
+    "n_shared": 2,
+    "n_unique": 3,
+    "random_state": 1,
+}
+
+
+def test_effects_of_all_arguments_are_documented():
+    generator = inspect.signature(auto_datafusion.make_multisource_regression).parameters
+    source = inspect.signature(auto_datafusion.SourceSpec).parameters
+    explained_elsewhere = {"sources", "roles", "name", "kind", "role", "redundant_of"}
+    assert set(_effects()) == set(OTHER_VALUES) == {*generator, *source} - explained_elsewhere
+
+
+@pytest.mark.parametrize("argument", OTHER_VALUES)
+def test_effect_of_each_argument_is_the_documented_one(argument):
+    generator = inspect.signature(auto_datafusion.make_multisource_regression).parameters
+    source = {"n_features": 80, "kind": "counts" if argument == "intensity" else "spectral"}
+    changed, other = dict(source), {}
+    if argument in generator and argument not in ("n_features", "kinds"):
+        other[argument] = OTHER_VALUES[argument]
+    else:
+        changed[argument.replace("kinds", "kind")] = OTHER_VALUES[argument]
+    before, after = (
+        auto_datafusion.make_multisource_regression(
+            **{"n_samples": 60, **arguments},
+            sources=[auto_datafusion.SourceSpec(name, **values) for name in ("one", "two")],
+        )
+        for values, arguments in ((source, {}), (changed, other))
+    )
+
+    def same(get):
+        first, second = np.asarray(get(before)), np.asarray(get(after))
+        return first.shape[1:] == second.shape[1:] and np.allclose(first, second[: len(first)])
+
+    observed = {
+        "Concentrations": same(lambda data: data.truth.concentrations),
+        "y": same(lambda data: data.y),
+        "Positions of the peaks": same(lambda data: data.truth.peaks["one"][["center"]].T),
+        "X": same(lambda data: data.X["one"]),
+    }
+    assert {name: "same" if equal else "changes" for name, equal in observed.items()} == _effects()[argument]
 
 
 def test_working_directory_is_not_polluted():

@@ -35,7 +35,8 @@ src/auto_datafusion/
 
 Modules whose names start with `_` are internal: they may change without notice.
 
-The folder `examples/` contains notebooks for users. They are not part of the installed package.
+The folder `examples/` contains notebooks for users, and `tools/` contains the scripts that generate the tables and figures of `docs/`. They are
+not part of the installed package.
 
 ## Dependencies between modules
 

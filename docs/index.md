@@ -16,7 +16,7 @@
 | [Low-level fusion](low_level_fusion.md) | How are the variables of the sources joined, and how should they be scaled? |
 | [Mid-level fusion](mid_level_fusion.md) | How are the scores of the sources obtained and validated? |
 | [High-level fusion](high_level_fusion.md) | How are the predictions of the sources combined, and what is `oof`? |
-| [Synthetic data](synthetic_data.md) | How are the artificial datasets generated? |
+| [Synthetic data](synthetic_data.md) | How are the artificial spectra and their target generated, and what does each argument test? |
 
 ## Example notebooks
 

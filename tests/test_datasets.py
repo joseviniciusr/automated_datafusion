@@ -59,6 +59,41 @@ def test_adding_a_noise_source_preserves_the_others():
         pd.testing.assert_frame_equal(two.X[name], three.X[name])
 
 
+def test_position_of_a_source_defines_its_random_numbers():
+    a, b, noise = SourceSpec("a"), SourceSpec("b"), SourceSpec("noise", role="noise")
+    alone, last, first, more = (
+        make_multisource_regression(sources=sources)
+        for sources in ([a, b], [a, b, noise], [noise, a, b], [a, b, SourceSpec("c")])
+    )
+    pd.testing.assert_frame_equal(alone.X["a"], last.X["a"])
+    pd.testing.assert_series_equal(alone.y, last.y)
+    assert not np.allclose(alone.X["a"], first.X["a"])
+    assert not np.allclose(alone.y, first.y)
+    pd.testing.assert_frame_equal(alone.X["a"], more.X["a"])  # Another complementary source at the end
+    assert not np.allclose(alone.y, more.y)  # brings new analytes.
+
+
+def test_more_samples_are_not_an_extension_of_the_dataset():
+    small, large = (make_multisource_regression(n_samples=n) for n in (100, 200))
+    np.testing.assert_array_equal(small.truth.concentrations, large.truth.concentrations[:100])
+    assert not np.allclose(small.truth.coefficients, large.truth.coefficients)
+    assert not np.allclose(small.truth.peaks["source_1"]["center"], large.truth.peaks["source_1"]["center"])
+
+
+def test_noise_of_the_channels_is_relative_to_the_variation_of_the_spectra():
+    empty = SourceSpec("empty", role="noise", n_interferents=0, noise=0.5)
+    block = make_multisource_regression(sources=[SourceSpec("a"), empty]).X["empty"]
+    np.testing.assert_allclose(block, np.broadcast_to(block.iloc[0], block.shape))
+
+
+def test_nonlinear_response_of_a_single_analyte_is_linear():
+    linear, nonlinear = (
+        make_multisource_regression(sources=1, n_shared=1, n_unique=0, response=response)
+        for response in ("linear", "nonlinear")
+    )
+    pd.testing.assert_series_equal(linear.y, nonlinear.y)
+
+
 # ------------------------------------------------------------------------------ statistics
 @pytest.mark.parametrize("r2_max", [0.5, 0.8, 0.99])
 def test_noise_of_the_target_respects_r2_max(r2_max):
