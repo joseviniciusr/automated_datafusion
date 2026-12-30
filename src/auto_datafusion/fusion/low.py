@@ -127,6 +127,12 @@ class LowLevelFusion(BaseFusion):
         result.
     verbose : {0, 1, 2}, default=1
         0 is silent, 1 reports the progress, 2 also reports each candidate of the searches.
+    fused_per_source : bool, default=True
+        Whether the steps of ``fused_preprocessing`` are executed in **each source** separately, the same
+        steps for all, or in all columns together (``False``). ``AutoScaler()`` and the other steps that
+        use only the values of each column give the same result. It matters for those that combine
+        columns, such as ``FrobeniusScaler()``, ``SNV()``, ``SavitzkyGolay()`` or a PCA. It must be given
+        by its name.
 
     Notes
     -----
@@ -213,6 +219,8 @@ class LowLevelFusion(BaseFusion):
         random_state: int | None = None,
         n_jobs: int | None = 1,
         verbose: int = 1,
+        *,
+        fused_per_source: bool = True,
     ):
         self._store(
             model=model,
@@ -224,6 +232,7 @@ class LowLevelFusion(BaseFusion):
             random_state=random_state,
             n_jobs=n_jobs,
             verbose=verbose,
+            fused_per_source=fused_per_source,
         )
 
     def _source_candidates(
@@ -340,7 +349,8 @@ class LowLevelFusion(BaseFusion):
         def finish(name: str, matrix: np.ndarray) -> np.ndarray:
             """Join the matrix of one source to the others and apply the fused steps."""
             parts = [matrix if other == name else blocks[other] for other in names]
-            steps = apply_per_source(run.fused_steps, names, [part.shape[1] for part in parts])
+            widths = [part.shape[1] for part in parts]
+            steps = apply_per_source(run.fused_steps, names, widths, run.per_source)
             return PreprocessingChain(steps).fit_transform(np.hstack(parts), target)
 
         found, start = [], 0
@@ -357,7 +367,13 @@ class LowLevelFusion(BaseFusion):
                 explained=explained.get((name, 0), ()),
             )
             found += [(name, note) for note in notes]
-        steps = apply_per_source(run.fused_steps, names, [block.shape[1] for block in blocks.values()])
-        joined, done = np.hstack(list(blocks.values())), explained.get(("fused matrix", 0), ())
-        notes = find_notes(steps, joined, target, final, explained=done)
+        widths = [block.shape[1] for block in blocks.values()]
+        notes = find_notes(
+            run.fused_steps,
+            np.hstack(list(blocks.values())),
+            target,
+            final,
+            explained=explained.get(("fused matrix", 0), ()),
+            arrange=lambda chosen: apply_per_source(chosen, names, widths, run.per_source),
+        )
         return found + [("fused matrix", note) for note in notes]

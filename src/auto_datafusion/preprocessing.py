@@ -96,7 +96,7 @@ import inspect
 import math
 import re
 from numbers import Integral
-from typing import Any, ClassVar
+from typing import Any
 
 import numpy as np
 from scipy import sparse
@@ -435,8 +435,8 @@ class FrobeniusScaler(_ColumnScaler):
     matrices: a source with 700 variables or with large units no longer dominates another with 30
     variables or with small units.
 
-    In data fusion, this transformer is applied to **each source separately**, both in the argument
-    ``preprocessing`` and in ``fused_preprocessing``.
+    In data fusion, it balances the sources when it is applied to each of them: in ``preprocessing``, or
+    in ``fused_preprocessing`` with ``fused_per_source=True``, which is the default.
 
     Attributes
     ----------
@@ -471,9 +471,6 @@ class FrobeniusScaler(_ColumnScaler):
     >>> scaler.transform(X).var(axis=0, ddof=1).round(2).tolist()
     [0.36, 0.64]
     """
-
-    #: Whether data fusion applies the step to each source, not to the fused matrix as a whole.
-    per_source: ClassVar[bool] = True
 
     def _compute_scale(self, X: np.ndarray) -> np.ndarray:
         """Return the root of the total variance."""
@@ -781,12 +778,12 @@ class PreprocessingChain(TransformerMixin, BaseEstimator):
     @property
     def names(self) -> list[str]:
         """Names of the steps, in the order of execution."""
-        return [_step_name(step) for step in as_steps(self.steps)]
+        return [_step_name(step) for step in _written_steps(self.steps)]
 
     @property
     def descriptions(self) -> list[str]:
         """Names of the steps with the arguments that differ from the default ones."""
-        return [describe_step(step) for step in as_steps(self.steps)]
+        return [describe_step(step) for step in _written_steps(self.steps)]
 
     def fit(self, X: Any, y: Any = None) -> "PreprocessingChain":
         """Fit every step to the output of the preceding one.
@@ -859,6 +856,8 @@ class PreprocessingChain(TransformerMixin, BaseEstimator):
         try:
             result = action(step, data)
         except (ValueError, TypeError) as error:
+            if hasattr(step, "written_steps"):
+                raise  # The message already states the source and the step.
             kind = ValueError if isinstance(error, ValueError) else TypeError
             raise kind(f"Preprocessing failed at {label}: {error}") from error
         if sparse.issparse(result):
@@ -947,7 +946,6 @@ def describe_step(step: Any) -> str:
     >>> describe_step(smoothing), describe_step(SNV())
     ('savgol_filter(window_length=11, polyorder=2)', 'SNV()')
     """
-    step = getattr(step, "step", step)  # Step that a fusion applies to each source separately.
     if callable(getattr(step, "func", None)):
         arguments = dict(getattr(step, "kw_args", None) or {})
         return _describe_call(describe_value(step.func), arguments)
@@ -1040,9 +1038,13 @@ def _describe_call(name: str, arguments: dict[str, Any]) -> str:
     return f"{name}({', '.join(f'{key}={describe_value(item)}' for key, item in arguments.items())})"
 
 
+def _written_steps(steps: Any) -> list[Any]:
+    """Return the steps as the user wrote them, also when a fusion executes them in each source."""
+    return [each for step in as_steps(steps) for each in getattr(step, "written_steps", [step])]
+
+
 def _step_name(step: Any) -> str:
     """Return a readable name; wrapped functions are shown by the name of the function."""
-    step = getattr(step, "step", step)  # Step that a fusion applies to each source separately.
     function = getattr(step, "func", None)
     return getattr(function, "__name__", None) or type(step).__name__
 

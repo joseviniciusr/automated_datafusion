@@ -12,7 +12,7 @@ The four parts of a fusion
 
     X (dictionary) --> [1] preprocessing of each source        preprocessing
                    --> [2] what each source delivers           variables | scores | predictions
-                   --> [3] preprocessing of the fused matrix   fused_preprocessing
+                   --> [3] preprocessing of the fused matrix   fused_preprocessing, fused_per_source
                    --> [4] final model                         model
 
 Position in the architecture
@@ -76,7 +76,7 @@ from .._steps import (
 )
 from .._validation import check_ddof, located
 from ..models.base import Regressor, as_models, describe_model, name_of, reported_parameters
-from ..preprocessing import PreprocessingChain, as_steps, describe_value
+from ..preprocessing import AutoScaler, FrobeniusScaler, PreprocessingChain, as_steps, describe_value
 from ..results import (
     ModelResult,
     Training,
@@ -140,10 +140,9 @@ class BaseFusion(BaseEstimator):
     # Arguments that receive models, and the one with those of the sources, if there is any.
     _model_arguments: ClassVar[tuple[str, ...]] = ("model",)
     _source_argument: ClassVar[str | None] = None
-    # When the steps of each source are executed, and how many columns each one delivers in a simulation.
+    # When the steps of each source, and those of the fused matrix, are executed.
     _source_moment: ClassVar[str] = ""
     _fused_moment: ClassVar[str] = "before the final model"
-    _simulated_columns: ClassVar[int] = 1
 
     def __getattr__(self, name: str) -> Any:
         """Explain how a fusion is executed to those who look for the methods of a model.
@@ -199,6 +198,10 @@ class BaseFusion(BaseEstimator):
         The number of columns that reach the estimator of the final model is returned.
         """
         raise NotImplementedError
+
+    def _simulated_width(self, name: str, run: Run) -> int:
+        """Return the number of columns of a source in the matrix used to examine the fused steps."""
+        return 1
 
     def _fit(self, combination: tuple[str, ...], run: Run) -> tuple[Training, FusedModel]:
         """Train the final model of a combination."""
@@ -305,6 +308,7 @@ class BaseFusion(BaseEstimator):
         owner = type(self).__name__
         reporter, seed, shared = Reporter(0, owner), 0, SharedTuner(self.tuner)
         fused: list[Any] = []
+        per_source = True
         with problems.isolated(), problems.record():
             reporter = Reporter(self.verbose, owner)
         with problems.record():
@@ -318,6 +322,8 @@ class BaseFusion(BaseEstimator):
             self._check_final_model(default)
         with problems.record():
             fused = check_steps(self.fused_preprocessing, "fused_preprocessing")
+        with problems.isolated(), problems.record():
+            per_source = _check_per_source(self.fused_per_source)
         shared.check(owner, problems)
         before = len(problems)
         with problems.isolated():
@@ -386,6 +392,7 @@ class BaseFusion(BaseEstimator):
             criterion=profile.get_criterion(shared.criterion),
             ddof=ddof,
             memory=FitMemory(),
+            per_source=per_source,
             level=self.level,
             target_name=target_name(y_cal),
             candidates=candidates,
@@ -504,13 +511,14 @@ class BaseFusion(BaseEstimator):
             for name, group in run.candidates.items()
         }
         warnings_, explained = self._explain_steps(run, models, final)
+        warnings_ += _explain_shared_scale(run, final)
         if not run.reporter.verbose:
             return warnings_
         lines = ["Preprocessing, in order of execution", f"  1. Each source, {self._source_moment}"]
         lines += [f"     {line}" for line in group_by_text(self._source_paths(run, models))]
         lines.append(f"  2. {_FUSED_MATRIX.capitalize()}, {self._fused_moment}")
         origins = ["fused_preprocessing"] * len(run.fused_steps)
-        lines.append(f"     {describe_path(run.fused_steps, final, origins)}")
+        lines.append(f"     {describe_path(run.fused_steps, final, origins, run.per_source)}")
         if notes := group_by_text(self._step_notes(run, models, final, explained)):
             lines += ["  Notes", *(f"     {note}" for note in notes)]
         for line in lines:
@@ -566,12 +574,18 @@ class BaseFusion(BaseEstimator):
                 steps = as_steps(model.preprocessing)
                 done = explained.get((name, number), ())
                 found += [(name, note) for note in find_notes(steps, data, run.target, model, explained=done)]
-        names, sizes = list(models), [self._simulated_columns] * len(models)
+        names = list(models)
+        sizes = [self._simulated_width(name, run) for name in names]
         columns = np.arange(1, sum(sizes) + 1)
         simulated = np.random.RandomState(0).normal(10 * columns, columns, (run.target.size, columns.size))
-        steps = apply_per_source(run.fused_steps, names, sizes)
-        done = explained.get((_FUSED_MATRIX, 0), ())
-        notes = find_notes(steps, simulated, run.target, final, explained=done)
+        notes = find_notes(
+            run.fused_steps,
+            simulated,
+            run.target,
+            final,
+            explained=explained.get((_FUSED_MATRIX, 0), ()),
+            arrange=lambda chosen: apply_per_source(chosen, names, sizes, run.per_source),
+        )
         return found + [(_FUSED_MATRIX, note) for note in notes]
 
     # ------------------------------------------------------------------------------------- limits
@@ -731,6 +745,7 @@ class BaseFusion(BaseEstimator):
             "source_models": models or None,
             "source_preprocessing": steps,
             "fused_preprocessing": _descriptions(fused.fused_preprocessing_),
+            "fused_per_source": bool(self.fused_per_source),
             "n_variables": joined.shape[1],
             "n_fused_variables": int(fused.final_model_.preprocessing_.n_features_out_),
         }
@@ -738,7 +753,7 @@ class BaseFusion(BaseEstimator):
     def _stage_model(self, combination: tuple[str, ...], encoders: list, method: str, run: Run) -> Any:
         """Return the final model whose preprocessing includes the calculations of the sources."""
         stage = SourceStage(
-            run.layout, combination, encoders, method, run.fused_steps, run.memory
+            run.layout, combination, encoders, method, run.fused_steps, run.memory, run.per_source
         )
         return clone(run.final).set_params(preprocessing=[stage])
 
@@ -853,6 +868,7 @@ class BaseFusion(BaseEstimator):
             "arguments": arguments,
             "source_preprocessing": steps,
             "fused_preprocessing": _descriptions(PreprocessingChain(run.fused_steps)),
+            "fused_per_source": run.per_source,
             "criterion": run.criterion.name,
             "n_samples_cal": int(run.target.size),
             "n_samples_test": len(run.test_labels),
@@ -877,6 +893,32 @@ def _rephrased(error: Exception, context: str) -> Exception:
     new = kind(f"{context}: {clean_message(error)}")
     new.__cause__ = error
     return new
+
+
+def _check_per_source(value: Any) -> bool:
+    """Require ``fused_per_source`` to be true or false."""
+    if not isinstance(value, (bool, np.bool_)):
+        raise TypeError(
+            "fused_per_source must be True (the steps of fused_preprocessing are executed in each source) or "
+            f"False (in all columns together), got {value!r}."
+        )
+    return bool(value)
+
+
+def _explain_shared_scale(run: Run, final: Regressor) -> list[str]:
+    """Warn that a single scale for all columns does not balance the sources.
+
+    If the columns are autoscaled afterwards, the scale has no effect in any case, which is explained elsewhere.
+    """
+    kinds = [type(step) for step in run.fused_steps]
+    if run.per_source or autoscales(final) or FrobeniusScaler not in kinds:
+        return []
+    if AutoScaler in kinds[kinds.index(FrobeniusScaler) :]:
+        return []
+    return [
+        "FrobeniusScaler with fused_per_source=False divides all sources by the same number, so that they are "
+        "not balanced. To give each source the same total variance, use fused_per_source=True."
+    ]
 
 
 def _check_n_jobs(value: Any) -> None:

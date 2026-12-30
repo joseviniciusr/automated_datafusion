@@ -51,6 +51,7 @@ def test_omitted_arguments_equal_the_documented_defaults(sources, fusion):
         "model": pls_model() if fusion is LowLevelFusion else mlr_model(),
         "preprocessing": None,
         "fused_preprocessing": AutoScaler(),
+        "fused_per_source": True,
         "tuner": Tuner(search=None, space=None, criterion="rmsecv", scale_space_to_data=True),
         "combinations": "all",
         "cv": 5,

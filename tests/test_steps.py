@@ -162,7 +162,8 @@ def test_low_level(sources, listed):
     lines, *_ = listed(lambda: LowLevelFusion(PLS, fused_preprocessing=fused, **FIXED).run(X, y))
     assert lines[4:] == [
         "     FrobeniusScaler() (each source separately) [fused_preprocessing] -> "
-        "savgol_filter(window_length=5, polyorder=2, deriv=0) [fused_preprocessing] -> PLSRegression"
+        "savgol_filter(window_length=5, polyorder=2, deriv=0) (each source separately) [fused_preprocessing] "
+        "-> PLSRegression"
     ]
 
 
@@ -290,11 +291,22 @@ def test_a_note_about_no_effect_is_true():
 
 
 def test_steps_of_a_source_are_judged_by_the_joined_matrix(sources, listed):
-    """An SNV of the fused matrix makes a previous MSC useless for one source alone, but not for several."""
+    """An SNV of the whole fused matrix makes a previous MSC useless for one source alone, not for several.
+
+    If the SNV is executed in each source, the MSC is useless in all cases.
+    """
     X, y, *_ = sources
+    spectra = load_recipe("small_sample")
     for own in (MSC(), SNV()):
-        fusion = LowLevelFusion(PLS, preprocessing=own, fused_preprocessing=[SNV()], **FIXED)
-        assert "  Notes" not in listed(lambda fusion=fusion: fusion.run(X, y))[0]
+        options = {"preprocessing": own, "fused_preprocessing": [SNV()], **FIXED}
+        together = LowLevelFusion(PLS, fused_per_source=False, **options)
+        separate = LowLevelFusion(PLS, **options)
+        for data in ((X, y), (spectra.X, spectra.y)):
+            assert "  Notes" not in listed(lambda data=data, fusion=together: fusion.run(*data))[0]
+        lines = listed(lambda fusion=separate: fusion.run(spectra.X, spectra.y))[0]
+        assert lines[lines.index("  Notes") + 1 :] == [
+            f"     source_1, source_2: {own} has no effect, because of what is done to the fused matrix"
+        ]
 
 
 def test_a_note_never_prevents_the_training(sources, listed):

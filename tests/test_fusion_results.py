@@ -149,8 +149,14 @@ def test_features_after_a_step_that_changes_the_columns(sources):
     model = LowLevelFusion(preprocessing={"a": trimmed}, **QUIET).run(X, y)["a", "b"].model
     assert model.features["source"].value_counts().to_dict() == {"a": 7, "b": 6}
     assert model.features["variable"].tolist()[:7] == list(range(1, 8))
-    model = LowLevelFusion(fused_preprocessing=PCA(3), **QUIET).run(X, y)["a", "b"].model
+    whole = LowLevelFusion(fused_preprocessing=PCA(3), fused_per_source=False, **QUIET)
+    model = whole.run(X, y)["a", "b"].model
     assert model.features["column"].tolist() == ["fused:1", "fused:2", "fused:3"]
+    model = LowLevelFusion(fused_preprocessing=PCA(3), **QUIET).run(X, y)["a", "b"].model
+    assert model.features["column"].tolist() == ["a:1", "a:2", "a:3", "b:1", "b:2", "b:3"]
+    assert model.features["source"].tolist() == ["a"] * 3 + ["b"] * 3
+    assert model.features["variable"].tolist() == [1, 2, 3] * 2
+    assert model.fused_matrix(X).columns.tolist() == model.features["column"].tolist()
 
 
 def test_fused_matrix_is_what_the_estimator_receives(sources, result):
@@ -193,7 +199,9 @@ def test_weights_exist_only_for_linear_combinations(sources, results):
     assert results["low"].weights is None and results["mid"].weights is None
     forest = HighLevelFusion(rf_model(n_estimators=5), tuner=None, **QUIET).run(X, y)
     assert forest.weights is None
-    mixed = HighLevelFusion(fused_preprocessing=SNV(), combinations=[("a", "b", "c")], **QUIET)
+    mixed = HighLevelFusion(
+        fused_preprocessing=SNV(), fused_per_source=False, combinations=[("a", "b", "c")], **QUIET
+    )
     assert mixed.run(X, y).weights.isna().all(axis=None)
 
 
@@ -603,7 +611,7 @@ def test_configuration_of_each_source_is_stated(configured):
 
 def test_level_does_not_change_the_columns(configured):
     columns = [list(result.ranking) for result in configured.values()]
-    assert columns[0] == columns[1] == columns[2] and len(columns[0]) == 47
+    assert columns[0] == columns[1] == columns[2] and len(columns[0]) == 48
     for table in ("metrics", "predictions"):
         names = ["target", "kind", "level", "combination", "model"]
         assert all(list(getattr(r, table))[:5] == names for r in configured.values())

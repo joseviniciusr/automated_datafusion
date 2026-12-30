@@ -51,6 +51,7 @@ class Run:
     criterion: Criterion
     ddof: int
     memory: FitMemory
+    per_source: bool = True
     level: str = ""
     target_name: str | None = None
     candidates: dict[str, list[Regressor]] = field(default_factory=dict)

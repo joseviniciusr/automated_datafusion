@@ -72,7 +72,7 @@ def test_every_row_is_identified(tables):
 
 def test_order_of_the_columns(tables):
     names = tables.ranking.columns.tolist()
-    assert names[:7] == ["run", "rank", *KEY[1:5], "n_sources"] and len(names) == 50
+    assert names[:7] == ["run", "rank", *KEY[1:5], "n_sources"] and len(names) == 51
     assert names[-27] == "RMSE_cv" and names[-18] == "RMSE_pred" and names[-9] == "RMSE_cal"
     first = ["run", *KEY[1:], "sample", "position", "set", "fold", "y_true", "y_pred", "residual"]
     assert tables.predictions.columns.tolist() == first

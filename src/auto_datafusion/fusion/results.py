@@ -49,7 +49,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ..results import ModelResult, SavedResult, chain_text, to_basic
+from ..results import ModelResult, SavedResult, fused_steps_text, to_basic
 from ._checks import label_of, suggestion
 
 __all__ = ["FusionResult", "compare_levels"]
@@ -255,7 +255,7 @@ class FusionResult(SavedResult):
         """Return a readable summary."""
         data, table = self.metadata, self.ranking
         figure = f"{_FIGURES[data['criterion']]}_cv"
-        steps = chain_text(data["fused_preprocessing"])
+        steps = fused_steps_text(data)
         named = f" | target: {data['target']}" if data["target"] else ""
         tested = f" and {data['n_samples_test']} test" if data["n_samples_test"] else ""
         lines = [

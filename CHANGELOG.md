@@ -27,6 +27,8 @@ First version of the package. It covers regression with individual models and wi
   fusion, with the argument concerned and the solution. The page about tuning lists more than 100 cases with their outcome.
 - Preprocessing classes, `SNV` among them, that learn from calibration and are applied to new data.
 - `SavitzkyGolay`, which smooths spectra or calculates their derivatives. Its arguments are verified, and the errors state the correction.
+- `fused_per_source`, in the three levels of fusion: the steps of `fused_preprocessing` are executed in each source (`True`, the default) or in
+  all columns together (`False`). The choice is registered in the ranking and in `metadata`, and the messages state it wherever it matters.
 - `fit_report`, `ModelResult` and `load_result`, with the target, the source, the folds, the residuals, the search space and all
   hyperparameters of each result.
 - Generator of synthetic data from several sources and five ready-made recipes.
@@ -34,3 +36,16 @@ First version of the package. It covers regression with individual models and wi
 - Three example notebooks: individual models, data fusion and models without a default search space. They show the spectra before the models.
 - Matplotlib as a dependency.
 - Tests, documentation and a tool that verifies whether the tests detect known defects.
+
+### Changed
+
+- `SNV`, `MSC`, filters, PCA, selection of variables and other steps that combine columns, when written in `fused_preprocessing`, are now executed in
+  each source. Previously, they received all columns, and only `FrobeniusScaler` was executed in each source. `fused_per_source=False` gives the
+  previous result, except in lists that combine `FrobeniusScaler` with such steps. At the high level, in which each source has a single column, the
+  steps that need several columns require `fused_per_source=False`. Results with the scaling steps of the package alone, the default included, do
+  not change.
+- Steps that change the number of columns may be followed by `FrobeniusScaler`, e.g. `[PCA(3), FrobeniusScaler()]`.
+
+### Fixed
+
+- Transformers with an argument called `step`, such as `RFE` of scikit-learn, are described by their own name in the messages and tables.

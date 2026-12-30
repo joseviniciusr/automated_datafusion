@@ -65,6 +65,7 @@ __all__ = [
     "group_by_text",
     "in_parentheses",
     "quiet_calculation",
+    "same_in_each_source",
     "scaling_undone_afterwards",
     "treats_each_column",
 ]
@@ -78,15 +79,19 @@ _SAME = 1e-8
 
 # ----------------------------------------------------------------------------------------------- list
 def describe_path(
-    steps: Iterable[Any], model: Any = None, origins: Sequence[str] | None = None
+    steps: Iterable[Any],
+    model: Any = None,
+    origins: Sequence[str] | None = None,
+    per_source: bool | None = None,
 ) -> str:
     """Write the steps in the order of execution, followed by the model that receives the result.
 
-    ``origins`` contains the argument in which each step was written.
+    ``origins`` contains the argument in which each step was written. ``per_source`` states whether the
+    steps of a fused matrix are executed in each source. It is mentioned only where it matters.
     """
+    scopes = {None: "", True: " (each source separately)", False: " (all columns together)"}
     texts = [
-        describe_step(step) + (" (each source separately)" if getattr(step, "per_source", False) else "")
-        for step in steps
+        describe_step(step) + ("" if same_in_each_source(step) else scopes[per_source]) for step in steps
     ]
     if origins is not None:
         texts = [f"{text} [{origin}]" for text, origin in zip(texts, origins, strict=True)]
@@ -128,6 +133,7 @@ def find_notes(
     finish: Callable[[np.ndarray], np.ndarray] | None = None,
     own: slice = slice(None),
     explained: Iterable[int] = (),
+    arrange: Callable[[list[Any]], list[Any]] = list,
 ) -> list[str]:
     """Describe the steps that have no effect, are undone by others or are repeated.
 
@@ -145,13 +151,15 @@ def find_notes(
         Columns of the result of ``finish`` that come from ``X``.
     explained : iterable of int, optional
         Positions of the steps that a warning has already explained.
+    arrange : callable, optional
+        How some of the steps are prepared for the execution, such as in each source separately.
     """
     steps = list(steps)
     if len(steps) + autoscales(model) + (finish is not None) < 2:
         return []
     with quiet_calculation():
         try:
-            return _find_notes(steps, X, y, model, finish, own, set(explained))
+            return _find_notes(steps, X, y, model, finish, own, set(explained), arrange)
         except Exception:  # The training explains any mistake. The notes never prevent it.
             return []
 
@@ -164,12 +172,15 @@ def _find_notes(
     finish: Callable[[np.ndarray], np.ndarray] | None,
     own: slice,
     explained: set[int],
+    arrange: Callable[[list[Any]], list[Any]],
 ) -> list[str]:
     """Compare the final matrix with the one obtained without each step."""
 
     def partial(chosen: list[Any]) -> np.ndarray:
         """Apply some of the steps."""
-        return PreprocessingChain(chosen).fit_transform(X, y) if chosen else np.asarray(X, dtype=float)
+        if not chosen:
+            return np.asarray(X, dtype=float)
+        return PreprocessingChain(arrange(chosen)).fit_transform(X, y)
 
     def complete(chosen: list[Any]) -> np.ndarray:
         """Apply some of the steps and everything that follows them."""
@@ -284,6 +295,15 @@ def autoscales(model: Any) -> bool:
     """Tell whether a model divides the columns by their deviations by itself, as ``scale=True`` of PLS."""
     profile = getattr(model, "profile", None)
     return bool(profile is not None and profile.rescales and model.hyperparameters().get("scale"))
+
+
+def same_in_each_source(step: Any) -> bool:
+    """Tell whether a step gives the same result in each source and in all columns together.
+
+    This is certain for the steps of the package that use only the values of the column itself. Their
+    subclasses, and the transformers of other libraries, may do anything.
+    """
+    return type(step) in COLUMN_STEPS and type(step) is not FrobeniusScaler
 
 
 def treats_each_column(steps: Iterable[Any]) -> bool:

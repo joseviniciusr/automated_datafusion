@@ -45,6 +45,7 @@ Key                        Content
 ``preprocessing``          steps of a single source, with their arguments
 ``source_preprocessing``   steps of each source of a fusion
 ``fused_preprocessing``    steps of the fused matrix
+``fused_per_source``       whether these steps were executed in each source, or in all columns together
 ``n_variables``            variables before any preprocessing
 ``n_fused_variables``      columns that the final model of a fusion receives
 =========================  =========================================================================
@@ -113,6 +114,7 @@ _NOT_APPLICABLE = {
     "preprocessing": None,
     "source_preprocessing": None,
     "fused_preprocessing": None,
+    "fused_per_source": None,
     "n_variables": None,
     "n_fused_variables": None,
     "seconds": None,
@@ -238,7 +240,7 @@ class ModelResult(SavedResult):
                 lines.append(f"  {name}: " + " | ".join([*used, f"preprocessing: {chain_text(steps)}"]))
             lines += [
                 f"  Fused matrix: {data['n_fused_variables']} columns | preprocessing: "
-                f"{chain_text(data['fused_preprocessing'])}",
+                f"{fused_steps_text(data)}",
                 f"  Final model: {model}",
             ]
             size = f"{data['n_samples_cal']} samples"
@@ -291,6 +293,7 @@ class ModelResult(SavedResult):
             "source_models": _by_source(data["source_models"] or {}),
             "source_preprocessing": _by_source({k: chain_text(v) for k, v in steps.items()}),
             "fused_preprocessing": "" if single else chain_text(data["fused_preprocessing"]),
+            "fused_per_source": data.get("fused_per_source"),  # Absent from files of older versions.
             "oof": data["oof"],
             "n_variables": data["n_variables"],
             "n_fused_variables": data["n_fused_variables"],
@@ -321,6 +324,32 @@ def chain_text(steps: Sequence[str]) -> str:
     ('SNV() -> MeanCenter()', 'none')
     """
     return " -> ".join(steps) or "none"
+
+
+def fused_steps_text(metadata: Mapping[str, Any]) -> str:
+    """Write the steps of a fused matrix, stating when they were not executed in each source.
+
+    Parameters
+    ----------
+    metadata : mapping
+        Metadata of a fusion.
+
+    Returns
+    -------
+    str
+        Text such as ``"PCA(n_components=3) (all columns together)"``.
+
+    Examples
+    --------
+    >>> from auto_datafusion.results import fused_steps_text
+    >>> fused_steps_text({"fused_preprocessing": ["SNV()"], "fused_per_source": False})
+    'SNV() (all columns together)'
+    >>> fused_steps_text({"fused_preprocessing": ["SNV()"], "fused_per_source": True})
+    'SNV()'
+    """
+    steps = metadata["fused_preprocessing"]
+    together = bool(steps) and metadata.get("fused_per_source") is False
+    return chain_text(steps) + " (all columns together)" * together
 
 
 def _by_source(texts: Mapping[str, str]) -> str:

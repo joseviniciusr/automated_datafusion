@@ -124,6 +124,11 @@ class MidLevelFusion(BaseFusion):
         result.
     verbose : {0, 1, 2}, default=1
         0 is silent, 1 reports the progress, 2 also reports each candidate of the searches.
+    fused_per_source : bool, default=True
+        Whether the steps of ``fused_preprocessing`` are executed in **each source** separately, the same
+        steps for all, or in all columns together (``False``). ``AutoScaler()`` and the other steps that
+        use only the values of each column give the same result. It matters for those that combine
+        columns, such as ``FrobeniusScaler()`` or a PCA. It must be given by its name.
 
     Notes
     -----
@@ -223,7 +228,6 @@ class MidLevelFusion(BaseFusion):
     _model_arguments: ClassVar[tuple[str, ...]] = ("model", "extractor")
     _source_argument: ClassVar[str | None] = "extractor"
     _source_moment: ClassVar[str] = "before its extractor"
-    _simulated_columns: ClassVar[int] = 3
 
     def __init__(
         self,
@@ -237,6 +241,8 @@ class MidLevelFusion(BaseFusion):
         random_state: int | None = None,
         n_jobs: int | None = 1,
         verbose: int = 1,
+        *,
+        fused_per_source: bool = True,
     ):
         self._store(
             model=model,
@@ -249,6 +255,7 @@ class MidLevelFusion(BaseFusion):
             random_state=random_state,
             n_jobs=n_jobs,
             verbose=verbose,
+            fused_per_source=fused_per_source,
         )
 
     def _converted(self, argument: str) -> Any:
@@ -326,7 +333,7 @@ class MidLevelFusion(BaseFusion):
         def rehearse(sizes: Sequence[int]) -> int:
             """Verify the final model with these numbers of scores."""
             simulated = np.random.RandomState(0).normal(size=(run.target.size, sum(sizes)))
-            steps = apply_per_source(run.fused_steps, combination, sizes)
+            steps = apply_per_source(run.fused_steps, combination, sizes, run.per_source)
             return self._rehearse_surrogate(simulated - simulated.mean(axis=0), steps, run)
 
         smallest, largest = zip(*(self._possible_widths(name, run) for name in combination), strict=True)
@@ -344,6 +351,10 @@ class MidLevelFusion(BaseFusion):
         if name in run.trainings:
             return (self._width(name, run),) * 2
         return run.shared.possible_sizes(run.candidates[name][0], run.settings, run.layout.widths[name])
+
+    def _simulated_width(self, name: str, run: Run) -> int:
+        """Return the largest number of scores of a source."""
+        return self._possible_widths(name, run)[1]
 
     def _fit(self, combination: tuple[str, ...], run: Run) -> tuple[Training, FusedModel]:
         """Fit the final model to the scores, which are computed again within each fold."""

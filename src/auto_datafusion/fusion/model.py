@@ -45,7 +45,7 @@ from ..models.base import name_of
 from ..preprocessing import PreprocessingChain
 from ..tasks import get_task_profile
 from ._checks import SourceLayout, check_new_data, label_of
-from ._stages import SourceStage
+from ._stages import PerSource, SourceStage
 
 __all__ = ["FusedModel"]
 
@@ -139,7 +139,9 @@ class FusedModel:
 
         The rows follow the order of the columns that reach ``estimator_``, hence of its loadings,
         coefficients or importances. ``variable`` is the original label of the channel at low
-        level, ``LV1``, ``LV2``, ... at mid level and ``prediction`` at high level.
+        level, ``LV1``, ``LV2``, ... at mid level and ``prediction`` at high level. If a step of the
+        fused matrix creates other columns, they are numbered: ``xrf:1``, ``xrf:2``, ``nir:1``, ... when it
+        acts on each source, and ``fused:1``, ``fused:2``, ... when it acts on all columns together.
         """
         widths = self._stage.widths_
         rows = [
@@ -147,9 +149,9 @@ class FusedModel:
             for name, width in zip(self.combination, widths, strict=True)
             for variable in self._variables(name, width)
         ]
-        delivered = self.final_model_.preprocessing_.n_features_out_
-        if delivered != len(rows):  # A step of the fused matrix created other columns.
-            rows = [("fused", position + 1) for position in range(delivered)]
+        created = self._created_columns()
+        if [count for _, count in created] not in ([len(rows)], list(widths)):
+            rows = [(name, number + 1) for name, count in created for number in range(count)]
         return pd.DataFrame(
             {
                 "column": [f"{name}:{variable}" for name, variable in rows],
@@ -271,6 +273,13 @@ class FusedModel:
         with located("X"):
             predictions = self._stage.transform(joined.to_numpy(dtype=np.float64))
         return pd.DataFrame(predictions, columns=list(self.combination), index=joined.index)
+
+    def _created_columns(self) -> list[tuple[str, int]]:
+        """Return the number of columns after the steps of the fused matrix, by source if it is known."""
+        last = self.fused_preprocessing_.steps_[-1] if self.fused_preprocessing_ is not None else None
+        if isinstance(last, PerSource):
+            return [(name, getattr(c, "n_features_out_", c.n_features_in_)) for name, c in last.steps_.items()]
+        return [("fused", self.final_model_.preprocessing_.n_features_out_)]
 
     def _variables(self, name: str, width: int) -> list[Any]:
         """Name the columns delivered by one source."""

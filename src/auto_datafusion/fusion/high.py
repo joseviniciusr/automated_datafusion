@@ -136,6 +136,12 @@ class HighLevelFusion(BaseFusion):
         result.
     verbose : {0, 1, 2}, default=1
         0 is silent, 1 reports the progress, 2 also reports each candidate of the searches.
+    fused_per_source : bool, default=True
+        Whether the steps of ``fused_preprocessing`` are executed in **each source** separately, the same
+        steps for all, or in all columns together (``False``). ``AutoScaler()`` and the other steps that
+        use only the values of each column give the same result. It matters for those that combine
+        columns, such as ``SNV()`` or a PCA. They require ``False`` at this level, in which each source has a
+        single column. It must be given by its name.
 
     Notes
     -----
@@ -254,6 +260,8 @@ class HighLevelFusion(BaseFusion):
         random_state: int | None = None,
         n_jobs: int | None = 1,
         verbose: int = 1,
+        *,
+        fused_per_source: bool = True,
     ):
         self._store(
             model=model,
@@ -267,6 +275,7 @@ class HighLevelFusion(BaseFusion):
             random_state=random_state,
             n_jobs=n_jobs,
             verbose=verbose,
+            fused_per_source=fused_per_source,
         )
 
     # ---------------------------------------------------------------------------- verification
@@ -337,7 +346,7 @@ class HighLevelFusion(BaseFusion):
         """Verify the final model with columns similar to predictions of the target."""
         noise = np.random.RandomState(0).normal(size=(run.target.size, len(combination)))
         simulated = run.target[:, None] + 0.3 * run.target.std() * noise
-        steps = apply_per_source(run.fused_steps, combination, [1] * len(combination))
+        steps = apply_per_source(run.fused_steps, combination, [1] * len(combination), run.per_source)
         return self._rehearse_surrogate(simulated, steps, run)
 
     # -------------------------------------------------------------------------------- training
@@ -349,7 +358,7 @@ class HighLevelFusion(BaseFusion):
             return self._fit_staged(combination, encoders, "predict", run, len(combination))
 
         held_out = pd.DataFrame({name: training.held_out for name, training in trainings.items()})
-        steps = apply_per_source(run.fused_steps, combination, [1] * len(combination))
+        steps = apply_per_source(run.fused_steps, combination, [1] * len(combination), run.per_source)
         model = clone(run.final).set_params(preprocessing=steps or None)
         estimator = run.shared.assign(model, run.settings, len(combination))
         training = self._train(estimator, held_out, run)

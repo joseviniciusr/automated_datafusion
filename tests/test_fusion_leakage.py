@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.model_selection import KFold, PredefinedSplit
 
 from auto_datafusion import (
@@ -13,6 +14,7 @@ from factories import mlr_model, pls_model, rf_model, svr_model
 
 QUIET = {"random_state": 0, "verbose": 0, "tuner": None}
 FIXED_SVM = svr_model(C=10, epsilon=0.1)
+SELECTION = {"fused_preprocessing": [AutoScaler(), SelectKBest(f_regression, k=1)]}  # It learns from the target.
 CASES = {
     "low-pls": LowLevelFusion(**QUIET),
     "low-svm": LowLevelFusion(FIXED_SVM, {"a": PoissonScaler(), "b": MSC()}, FrobeniusScaler(), **QUIET),
@@ -24,6 +26,11 @@ CASES = {
     "high-refit-svm": HighLevelFusion(
         FIXED_SVM, svr_model(C=5, preprocessing=AutoScaler()), oof=False, **QUIET
     ),
+    "low-selection": LowLevelFusion(mlr_model(), **SELECTION, **QUIET),
+    "low-selection-whole": LowLevelFusion(mlr_model(), **SELECTION, fused_per_source=False, **QUIET),
+    "mid-selection": MidLevelFusion(**SELECTION, **QUIET),
+    "mid-selection-whole": MidLevelFusion(**SELECTION, fused_per_source=False, **QUIET),
+    "high-refit-selection-whole": HighLevelFusion(**SELECTION, fused_per_source=False, oof=False, **QUIET),
     "high-oof": HighLevelFusion(**QUIET),
     "high-oof-svm": HighLevelFusion(FIXED_SVM, preprocessing=AutoScaler(), **QUIET),
 }

@@ -175,6 +175,7 @@ Its errors are only reported, so that the performance with new samples can be ju
 | `source_models` | | | `PLSRegression(scale=False)` | error | error |
 | `preprocessing` | `None` | `None` | `None` | no steps | no steps |
 | `fused_preprocessing` | `AutoScaler()` | `AutoScaler()` | `AutoScaler()` | no steps | no steps |
+| `fused_per_source` | `True` | `True` | `True` | error | the steps are applied to all columns together |
 | `oof` | | | `True` | error | predictions of samples already seen |
 | `tuner` | `Tuner()` | `Tuner()` | `Tuner()` | no optimization | no optimization |
 | `combinations` | `'all'` | `'all'` | `'all'` | error | error |

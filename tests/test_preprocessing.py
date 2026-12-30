@@ -6,6 +6,8 @@ import numpy as np
 import pandas as pd
 import pytest
 from scipy.signal import savgol_filter
+from sklearn.feature_selection import RFE
+from sklearn.linear_model import LinearRegression
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler as SklearnMinMaxScaler, StandardScaler
 
 from auto_datafusion.preprocessing import (
@@ -380,6 +382,7 @@ def halve(X):
         ),
         (MSC(reference=np.linspace(1, 3, 60)), "MSC(reference=<60 values from 1 to 3>)"),
         (MSC(reference=[1.0, 2.5]), "MSC(reference=[1.0, 2.5])"),
+        (RFE(LinearRegression(), step=2), "RFE(estimator=LinearRegression(), step=2)"),
     ],
     ids=lambda value: value if isinstance(value, str) else type(value).__name__,
 )

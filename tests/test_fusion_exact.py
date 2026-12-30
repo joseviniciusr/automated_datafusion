@@ -260,12 +260,22 @@ def test_frobenius_acts_on_each_source(sources, fusion):
     assert result.best.metadata["fused_preprocessing"] == ["FrobeniusScaler()"]
 
 
-def test_frobenius_after_a_step_that_changes_the_columns_is_refused(sources):
+def test_frobenius_after_a_step_that_changes_the_columns(sources):
+    """Each source goes through all steps, so that it is still known which columns belong to it."""
     from sklearn.decomposition import PCA
 
     X, y, *_ = sources
-    with pytest.raises(ValueError, match="number of columns from 14 to 3.*Place it first"):
-        LowLevelFusion(fused_preprocessing=[PCA(3), FrobeniusScaler()], **QUIET).run(X, y)
+    result = LowLevelFusion(fused_preprocessing=[PCA(3), FrobeniusScaler()], **QUIET).run(X, y)
+    for names in result.fusions:
+        matrix = result[names].model.fused_matrix(X)
+        for position, name in enumerate(names):
+            block = matrix.iloc[:, 3 * position : 3 * position + 3]
+            assert block.columns.tolist() == [f"{name}:{number}" for number in (1, 2, 3)]
+            assert block.var(ddof=1).sum() == pytest.approx(1)
+            scores = PCA(3).fit_transform(X[name])
+            expected = scores / np.sqrt(scores.var(axis=0, ddof=1).sum())
+            np.testing.assert_allclose(np.abs(block), np.abs(expected), atol=1e-9)
+        assert matrix.shape[1] == 3 * len(names)
 
 
 # ------------------------------------------------------------------------------------ invariances

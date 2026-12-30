@@ -251,7 +251,10 @@ def gather_results(*results: Any) -> GatheredResults:
                 "failed": failed,
             }
         )
-    ranking = _in_order(pd.concat(rankings, ignore_index=True))
+    # A file of an older version may have fewer columns, which must not decide the order of the others.
+    complete = max(rankings, key=lambda table: table.shape[1]).columns
+    ranking = pd.concat(rankings, ignore_index=True)
+    ranking = _in_order(ranking[[*complete, *ranking.columns.difference(complete, sort=False)]])
     gathered = GatheredResults(ranking, pd.concat(predictions, ignore_index=True))
     object.__setattr__(gathered, "_summary", pd.DataFrame(summary))
     return gathered

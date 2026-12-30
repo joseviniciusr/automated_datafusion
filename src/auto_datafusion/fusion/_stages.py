@@ -6,7 +6,7 @@ Purpose
 
 1. the preprocessing of each source;
 2. what each source delivers: its own variables, its scores or its predictions;
-3. ``fused_preprocessing``, applied to the fused matrix.
+3. ``fused_preprocessing``, applied to each source or to the fused matrix as a whole.
 
 Position in the architecture
 ----------------------------
@@ -35,6 +35,7 @@ import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin, clone
 from sklearn.utils.validation import check_is_fitted
 
+from .._steps import quiet_calculation, same_in_each_source
 from .._validation import located
 from ..preprocessing import PreprocessingChain, as_steps
 
@@ -95,12 +96,24 @@ def content_key(model: Any) -> Any:
 
 
 class PerSource(TransformerMixin, BaseEstimator):
-    """Apply a step to the columns of each source separately.
+    """Execute the steps of ``fused_preprocessing`` in each source separately.
+
+    Every source goes through the whole list before the results are placed side by side. A step may
+    therefore change the number of columns without affecting those that follow it.
+
+    Parameters
+    ----------
+    step : transformer or list of transformers
+        Steps given by the user, the same for all sources.
+    sources : sequence of str
+        Sources, in the order of their columns.
+    widths : sequence of int
+        Number of columns of each source.
 
     Attributes
     ----------
-    steps_ : dict of str to transformer
-        Copy of the step fitted to each source.
+    steps_ : dict of str to PreprocessingChain
+        Steps fitted to each source.
     """
 
     def __init__(self, step: Any, sources: Sequence[str], widths: Sequence[int]):
@@ -108,37 +121,60 @@ class PerSource(TransformerMixin, BaseEstimator):
         self.sources = sources
         self.widths = widths
 
+    @property
+    def written_steps(self) -> list[Any]:
+        """Steps as the user wrote them, used by the descriptions of a chain."""
+        return as_steps(self.step)
+
     def fit(self, X: Any, y: Any = None) -> "PerSource":
-        """Fit one copy of the step to each source."""
+        """Fit all steps to each source."""
         X = np.asarray(X)
-        if X.shape[1] != sum(self.widths):
-            raise ValueError(
-                f"{type(self.step).__name__} treats each source separately, but the preceding "
-                f"steps changed the number of columns from {sum(self.widths)} to {X.shape[1]}, so "
-                "that it is no longer known which source each column belongs to. Place it first."
-            )
-        blocks = _split(X, self.widths)
-        self.steps_ = {
-            name: clone(self.step).fit(block, y)
-            for name, block in zip(self.sources, blocks, strict=True)
-        }
+        self.steps_ = {}
+        for name, block in zip(self.sources, _split(X, self.widths), strict=True):
+            try:
+                self.steps_[name] = PreprocessingChain(self.step).fit(block, y)
+            except (ValueError, TypeError) as error:
+                kind = ValueError if isinstance(error, ValueError) else TypeError
+                text = f"source {name!r}, with {block.shape[1]} of the {X.shape[1]} columns: {error}"
+                if self._works_on_all_columns(X, y):  # Otherwise, it would only lead to another error.
+                    text = text.rstrip(". ") + ". To apply the steps to all columns together, use "
+                    text += "fused_per_source=False."
+                raise kind(text) from error
         return self
 
     def transform(self, X: Any) -> np.ndarray:
-        """Transform each source with its own copy of the step."""
+        """Transform each source with its own steps."""
         check_is_fitted(self, "steps_")
-        blocks = _split(np.asarray(X), self.widths)
-        return np.hstack(
-            [step.transform(block) for step, block in zip(self.steps_.values(), blocks, strict=True)]
-        )
+        outputs = []
+        for (name, chain), block in zip(
+            self.steps_.items(), _split(np.asarray(X), self.widths), strict=True
+        ):
+            with located(f"source {name!r}"):
+                outputs.append(chain.transform(block))
+        return np.hstack(outputs)
+
+    def _works_on_all_columns(self, X: np.ndarray, y: Any) -> bool:
+        """Tell whether the steps can be executed in all columns together."""
+        try:
+            with quiet_calculation():
+                PreprocessingChain(self.step).fit(X, y)
+        except Exception:  # Steps of other libraries may raise any type of error.
+            return False
+        return True
 
 
-def apply_per_source(steps: Any, sources: Sequence[str], widths: Sequence[int]) -> list[Any]:
-    """Prepare ``fused_preprocessing``: some steps act on each source, others on all columns."""
-    return [
-        PerSource(step, tuple(sources), tuple(widths)) if getattr(step, "per_source", False) else step
-        for step in as_steps(steps)
-    ]
+def apply_per_source(
+    steps: Any, sources: Sequence[str], widths: Sequence[int], per_source: bool
+) -> list[Any]:
+    """Prepare ``fused_preprocessing``, which is executed in each source or in all columns together.
+
+    Steps that use only the values of each column, such as ``AutoScaler``, give the same result in both
+    cases and are executed in a single operation.
+    """
+    steps = as_steps(steps)
+    if not per_source or all(map(same_in_each_source, steps)):
+        return steps
+    return [PerSource(steps, tuple(sources), tuple(widths))]
 
 
 class SourceStage(TransformerMixin, BaseEstimator):
@@ -158,6 +194,8 @@ class SourceStage(TransformerMixin, BaseEstimator):
         Steps applied to the fused matrix.
     memory : FitMemory or None
         Store of repeated calculations.
+    per_source : bool
+        Whether ``fused_steps`` are executed in each source or in all columns together.
 
     Attributes
     ----------
@@ -169,6 +207,9 @@ class SourceStage(TransformerMixin, BaseEstimator):
         Fitted steps of the fused matrix.
     """
 
+    # Value of the stages saved by versions in which the argument did not exist.
+    per_source = True
+
     def __init__(
         self,
         layout: Any,
@@ -177,6 +218,7 @@ class SourceStage(TransformerMixin, BaseEstimator):
         method: str = "transform",
         fused_steps: Any = None,
         memory: FitMemory | None = None,
+        per_source: bool = True,
     ):
         self.layout = layout
         self.combination = combination
@@ -184,6 +226,7 @@ class SourceStage(TransformerMixin, BaseEstimator):
         self.method = method
         self.fused_steps = fused_steps
         self.memory = memory
+        self.per_source = per_source
 
     def fit(self, X: Any, y: Any = None) -> "SourceStage":
         """Fit the encoders of all sources and the steps of the fused matrix."""
@@ -232,7 +275,7 @@ class SourceStage(TransformerMixin, BaseEstimator):
         self.encoders_, self._keys = encoders, keys
         outputs = self.encode(X)
         self.widths_ = tuple(output.shape[1] for output in outputs)
-        steps = apply_per_source(self.fused_steps, self.combination, self.widths_)
+        steps = apply_per_source(self.fused_steps, self.combination, self.widths_, self.per_source)
         with located("fused_preprocessing"):
             self.fused_chain_ = PreprocessingChain(steps).fit(np.hstack(outputs), y)
         return self
