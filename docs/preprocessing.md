@@ -430,8 +430,43 @@ model = Regressor(PLSRegression(3, scale=False), [slope, MeanCenter()]).fit(X, y
 print(model.preprocessing_steps_)
 ```
 
-Use functions that treat each sample by itself. `FunctionTransformer` learns nothing from calibration, so that a function that uses the mean of the
-samples, for example, would give different values to new data.
+### They must be consistent
+
+Prefer the [steps of the package](#available-steps) whenever one of them serves the purpose: the tests of the project verify them. Steps from other
+libraries, and those that you write, are accepted, but **the library does not verify whether they are consistent**. This is up to you.
+
+**The rule: the result of a sample must not depend on the other samples that are given with it.** `FunctionTransformer` learns nothing from
+calibration. A function that uses the mean of the samples received calculates another mean for each set of samples. Then:
+
+- the same new sample receives a prediction when it is alone and another one when it is in a group;
+- the RMSECV may be much smaller than the actual error, without any message, because held-out samples are also transformed in groups.
+
+| Do not use | Reason | Use |
+|---|---|---|
+| `scale` of scikit-learn | calculates the mean and the deviation of the samples received | `AutoScaler()` |
+| `medfilt` of SciPy with `kernel_size=5` | the window contains 5 channels **and 5 samples** | `kernel_size=(1, 5)` |
+| `gaussian_filter` of SciPy | acts along the channels and along the samples | `gaussian_filter1d` |
+| a function with `X.mean(axis=0)` or `X.max()` | values of the samples received | a class that learns them in `fit` |
+
+The classes of scikit-learn, such as `StandardScaler` and `PCA`, follow the rule: they learn in `fit` and only apply in `transform`.
+
+**Verify a function before using it.** Transform a group of samples, then one of them by itself, and compare:
+
+```python
+from scipy.ndimage import gaussian_filter1d
+from sklearn.preprocessing import scale
+
+for function, arguments in ((scale, {}), (gaussian_filter1d, {"sigma": 2})):
+    step = FunctionTransformer(function, kw_args=arguments).fit(X[:90])
+    together = step.transform(X[90:])                               # a group of samples
+    alone = step.transform(X[90:91])                                # the first one of them, by itself
+    print(function.__name__, np.allclose(alone, together[:1]))      # scale False, gaussian_filter1d True
+```
+
+**If you intend to save the results,** use functions that can be imported from a module. A result with a `lambda` cannot be saved, and one with a
+function written in a notebook is saved, but cannot be loaded in another session ([saving and loading](results.md#saving-and-loading)).
+
+### How they appear in the results
 
 In the results, the steps are written with the arguments that differ from the default ones, such as
 `detrend(type='linear') -> MeanCenter()` or `SavitzkyGolay(window_length=11, polyorder=2, deriv=1)`, so that two windows are never confused.

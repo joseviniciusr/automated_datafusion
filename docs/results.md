@@ -152,3 +152,7 @@ print(restored)
 `load_result` opens the files of both `ModelResult` and `FusionResult`. A warning is issued if the versions of the
 libraries differ from those used to save the file. For long-term storage, keep the original data and the settings in
 `metadata`, from which the model can be fitted again.
+
+**Functions of your own.** If a step or a model contains a function, the file stores its name, and not its code. Functions of SciPy or of a module
+that can be imported pose no difficulty. A `lambda` has no name, and saving the result raises an error. A function written in a notebook is saved, but
+the file cannot be loaded in another session, in which the function does not exist.
