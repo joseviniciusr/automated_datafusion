@@ -112,7 +112,7 @@ The best that the fusion can do here is to ignore `noise`, which has nothing to 
 ### Step 4: complete individual models
 
 The model of each source is trained once more, now with **all** 10 samples. These are the models that are kept, since they
-have learned from as much data as possible.
+have learned from as much data as possible. The same is done with [every preprocessing step](preprocessing.md#in-cross-validation-and-in-the-final-model).
 
 ### Step 5: a new sample
 

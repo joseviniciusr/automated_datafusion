@@ -375,7 +375,60 @@ relation to the data. A correct validation has to find an R2 close to zero or ne
 
 <!-- end of table -->
 
-The number of latent variables itself was chosen with all calibration samples. As in any cross-validation that is not
+### What happens to the samples left out
+
+**They do not take part in the calculation of the latent variables or principal components, but they are projected on them.** Without their
+scores, the final model could not predict them. With 100 calibration samples and 5 folds, this is what happens in each fold:
+
+| Step | 80 training samples | 20 held-out samples |
+|---|---|---|
+| calculate the latent variables or principal components of each source | take part | **do not take part** |
+| obtain the scores (`transform`) | yes | **yes, on the latent variables of the 80 samples** |
+| calculate the means and deviations of `AutoScaler`, in the matrix of scores | take part | do not take part; those of the 80 samples are applied |
+| fit the final model | take part | do not take part |
+| receive the prediction used in the RMSECV | no | yes |
+
+The next fold starts from the beginning: other 80 samples, other latent variables and other means.
+
+**Example of a projection.** A source has two channels. In the 80 training samples, their means are 2 and 4, and the weights of LV1 are 0.6 and
+0.8. A held-out sample with the values 3 and 6 receives the score (3 − 2) × 0.6 + (6 − 4) × 0.8 = **2.2**. The means and the weights do not
+change because of it.
+
+The complete routine may be written with scikit-learn. With the data of the first example of this page, it gives the same RMSECV as the library:
+
+```python
+import numpy as np
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.linear_model import LinearRegression
+from sklearn.model_selection import KFold
+from sklearn.preprocessing import StandardScaler
+
+folds = KFold(5, shuffle=True, random_state=0)
+fusion = MidLevelFusion(cv=folds, **settings).run(X_cal, y_cal)
+
+y, held_out = y_cal.to_numpy(), np.empty(len(y_cal))
+for train, left_out in folds.split(y):
+    training_scores, projected_scores = [], []
+    for name, n_scores in fusion.n_scores.items():
+        table = X_cal[name].to_numpy()
+        pls = PLSRegression(n_scores, scale=False).fit(table[train], y[train])   # only the 80 samples
+        training_scores.append(pls.transform(table[train]))
+        projected_scores.append(pls.transform(table[left_out]))                  # the 20 samples are projected
+    scaler = StandardScaler().fit(np.hstack(training_scores))
+    final = LinearRegression().fit(scaler.transform(np.hstack(training_scores)), y[train])
+    held_out[left_out] = final.predict(scaler.transform(np.hstack(projected_scores)))
+
+print(np.sqrt(np.mean((held_out - y) ** 2)))                      # 0.954
+print(fusion["xrf", "nir"].metrics.at["cv", "RMSE"])              # 0.954
+```
+
+**After the cross-validation,** the extractors are fitted once more, with all 100 calibration samples, and the final model is fitted to their scores.
+The test set and new samples are projected on these latent variables. The preprocessing
+[follows the same routine](preprocessing.md#in-cross-validation-and-in-the-final-model).
+
+### Number of scores
+
+The number of latent variables itself was chosen with all calibration samples, and is the same in all folds. As in any cross-validation that is not
 nested, the RMSECV of the selected number is slightly optimistic. The unbiased estimate is that of the
 [test set](concepts.md#not-nested).
 

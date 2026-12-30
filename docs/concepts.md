@@ -47,7 +47,13 @@ for each fold:
     learn the preprocessing from the training samples
     fit the model to the preprocessed training samples
     apply the same preprocessing to the held-out samples and predict them
+
+after the choice of the hyperparameters:
+    learn the preprocessing and fit the model again, with all calibration samples
 ```
+
+The held-out samples are thus transformed, but nothing is learned from them. An example with numbers shows
+[what is learned in each fold and in the final model](preprocessing.md#in-cross-validation-and-in-the-final-model).
 
 For this reason, **always provide the original data**. Steps applied by you beforehand are harmless only if
 they treat each sample independently, as `SNV` and `SavitzkyGolay` do.
@@ -101,7 +107,9 @@ Fusion joins several sources that describe the same samples. The [three levels](
 source delivers: its variables (low), a few scores (mid) or a prediction of `y` (high).
 
 Fusion creates additional opportunities for leakage, because models and scales are learned before the final model. In this
-library, all of them belong to the fused model and are learned again within each fold.
+library, all of them belong to the fused model and are learned again within each fold. The held-out samples only pass through what was
+learned from the others: they are scaled (low), [projected on the latent variables](mid_level_fusion.md#what-happens-to-the-samples-left-out)
+(mid) or predicted by the model of each source (high).
 
 ### Held-out predictions
 

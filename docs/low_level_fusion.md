@@ -235,7 +235,8 @@ their effect is preserved.
 
 ## Cross-validation and new data
 
-Means, deviations and norms are learned from data. For this reason:
+Means, deviations and norms are learned from data, [as in any preprocessing](preprocessing.md#in-cross-validation-and-in-the-final-model). For
+this reason:
 
 | Moment | What is learned | Where it is applied |
 |---|---|---|

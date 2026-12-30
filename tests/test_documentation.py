@@ -438,6 +438,7 @@ QUICK_TABLES = [
     "mistakes",
     "steps",
     "repeated_steps",
+    "fold_values",
     "filter_window",
     "filter_ends",
     "oof_table",

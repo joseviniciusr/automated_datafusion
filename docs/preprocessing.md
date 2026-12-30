@@ -56,7 +56,7 @@ model = Regressor(SVR(), [SNV(), MeanCenter()])     # first SNV, then MeanCenter
 
 - In `fit`, step 1 learns from the original data, and step 2 learns from the **output of step 1**.
 - In `predict`, the same steps are applied in the same order, with the values learned in `fit`.
-- In cross-validation, the whole sequence is learned again in each fold.
+- In cross-validation, the whole sequence is [learned again in each fold](#in-cross-validation-and-in-the-final-model).
 - The same class may appear more than once; each occurrence is independent.
 
 The order is recorded in `model.preprocessing_steps_`, in the metadata of the results and in the
@@ -104,6 +104,52 @@ except ValueError as error:
 
 The problem is recognized from the data that reach the step. Data that you centered beforehand are thus
 detected as well.
+
+## In cross-validation and in the final model
+
+Many steps learn something from the samples: `AutoScaler` learns means and deviations, and `MSC` learns a reference spectrum. **The samples
+that are going to be predicted never take part in this.** They are only transformed, with what was learned from the others.
+
+Consider 100 calibration samples, 5 folds and 30 test samples:
+
+| Moment | Learned from | Applied to |
+|---|---|---|
+| Fold 1 | the 80 training samples | these 80 samples and the 20 held-out ones |
+| Folds 2 to 5 | the 80 training samples of each fold, from the beginning | these 80 samples and the 20 held-out ones |
+| Final model | **all 100 calibration samples** | these 100 samples |
+| Test and new samples | **nothing** | the values of the final model are used |
+
+```text
+each fold:     80 samples --learn--> mean, deviation --apply--> 80 samples --> fit the model
+                                          |
+                                          +-----------apply---> 20 samples --> predict them (RMSECV)
+
+final model:  100 samples --learn--> mean, deviation --apply--> 100 samples --> fit the model
+                                          |
+                                          +-----------apply---> test and new samples --> predict them
+```
+
+The next table shows one channel of a synthetic source, with `[SNV(), AutoScaler()]`. The values change a little from fold to fold, because
+the training samples are different:
+
+<!-- table: fold_values -->
+
+| After `SNV()` | Fold 1 | Fold 2 | Fold 3 | Fold 4 | Fold 5 | Final model |
+| --- | --- | --- | --- | --- | --- | --- |
+| mean | 0.2547 | 0.2478 | 0.2566 | 0.2609 | 0.2579 | 0.2556 |
+| standard deviation | 0.0961 | 0.0959 | 0.1005 | 0.0997 | 0.0939 | 0.0972 |
+
+<!-- end of table -->
+
+- **The final model uses all calibration samples, and never the test set.** It is fitted after the cross-validation, with the hyperparameters
+  that were chosen, and is the one that predicts new samples. The models of the folds serve only to measure the error.
+- **With a tuner, the routine of the folds is repeated for each candidate.** The final model is fitted once, with the best one.
+- **`SNV` and `SavitzkyGolay` learn nothing.** Each spectrum is treated by itself, so that their result is the same in all moments.
+- **In data fusion, the same applies** to the steps of each source, to those of the fused matrix and to the
+  [scores of the mid level](mid_level_fusion.md#what-happens-to-the-samples-left-out).
+
+For this reason, give the original data to the library. If all samples are scaled together beforehand, the held-out ones have already
+influenced the means and deviations ([data leakage](concepts.md#data-leakage)).
 
 ## Several sources
 

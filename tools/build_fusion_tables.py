@@ -55,7 +55,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import LinearRegression
-from sklearn.model_selection import PredefinedSplit
+from sklearn.model_selection import KFold, PredefinedSplit
 from sklearn.svm import SVR
 
 import auto_datafusion
@@ -212,6 +212,20 @@ def repeated_steps() -> str:
         effect = "none" if np.isclose(once, twice, rtol=1e-6) else "changes the model"
         rows.append([name, f"{once:.4f}", f"{twice:.4f}", effect])
     return markdown(["Step", "RMSECV, once", "RMSECV, twice", "Effect of the second time"], rows)
+
+
+def fold_values() -> str:
+    """Mean and deviation of one channel, learned in each fold and in the final model."""
+    X = load_recipe("reference_linear").X["source_1"].to_numpy()[:100]
+    folds = KFold(5, shuffle=True, random_state=0).split(X)
+    learned = [
+        AutoScaler().fit(SNV().fit_transform(X[rows])) for rows in (*(train for train, _ in folds), np.arange(100))
+    ]
+    rows = [
+        ["mean", *(f"{step.center_[10] * step.scale_[10]:.4f}" for step in learned)],
+        ["standard deviation", *(f"{step.scale_[10]:.4f}" for step in learned)],
+    ]
+    return markdown(["After `SNV()`", *(f"Fold {k}" for k in range(1, 6)), "Final model"], rows)
 
 
 def filter_window() -> str:
@@ -876,6 +890,7 @@ TABLES: dict[str, Callable[[], str]] = {
     "mistakes": mistakes,
     "steps": steps,
     "repeated_steps": repeated_steps,
+    "fold_values": fold_values,
     "filter_window": filter_window,
     "filter_ends": filter_ends,
     "oof_table": oof_table,
