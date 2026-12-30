@@ -13,7 +13,7 @@ Modules
 Module                 Content
 =====================  =====================================================================
 ``preprocessing``      MeanCenter, AutoScaler, ParetoScaler, PoissonScaler, MinMaxScaler,
-                       FrobeniusScaler, MSC and SNV
+                       FrobeniusScaler, MSC, SNV and SavitzkyGolay
 ``models``             Regressor, which joins a model to its preprocessing steps, and the profiles
                        of PLS, SVM, RF and MLR
 ``interpretation``     vip_scores and explained_variance, for PLS
@@ -80,6 +80,7 @@ from .preprocessing import (
     MinMaxScaler,
     ParetoScaler,
     PoissonScaler,
+    SavitzkyGolay,
 )
 from .results import ModelResult, fit_report, load_result
 from .search import GeneticSearch, GridSearch, RandomSearch
@@ -99,6 +100,7 @@ __all__ = [
     "FrobeniusScaler",
     "MSC",
     "SNV",
+    "SavitzkyGolay",
     "Regressor",
     "Profile",
     "PROFILES",

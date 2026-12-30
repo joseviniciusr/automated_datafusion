@@ -10,7 +10,7 @@ from sklearn.preprocessing import FunctionTransformer, MinMaxScaler as SklearnMi
 
 from auto_datafusion.preprocessing import (
     MSC, SNV, AutoScaler, FrobeniusScaler, MeanCenter, MinMaxScaler, ParetoScaler, PoissonScaler,
-    PreprocessingChain, as_steps, describe_step, describe_value,
+    PreprocessingChain, SavitzkyGolay, as_steps, describe_step, describe_value,
 )
 
 ALL = [
@@ -26,6 +26,8 @@ ALL = [
     MSC(),
     SNV(),
     SNV(ddof=0),
+    SavitzkyGolay(7, 2),
+    SavitzkyGolay(5, 3, deriv=1),
 ]
 
 

@@ -2,8 +2,8 @@
 
 Purpose
 -------
-This module provides the scaling, centering and scatter-correction methods most used in
-chemometrics, implemented as scikit-learn transformers. They are applied to ``X`` only;
+This module provides the scaling, centering, scatter-correction and smoothing methods most used
+in chemometrics, implemented as scikit-learn transformers. They are applied to ``X`` only;
 the target is never transformed by the package.
 
 Position in the architecture
@@ -29,6 +29,7 @@ Transformer               Learned during ``fit``                           Depen
 :class:`FrobeniusScaler`  one scale; mean of each scaled variable          yes
 :class:`MSC`              reference spectrum                               yes
 :class:`SNV`              nothing, each spectrum is handled by itself      no
+:class:`SavitzkyGolay`    nothing, each spectrum is handled by itself      no
 ========================  ===============================================  ==================
 
 The pattern is therefore always the same::
@@ -36,10 +37,6 @@ The pattern is therefore always the same::
     scaler = PoissonScaler()
     X_cal_pre = scaler.fit_transform(X_cal)   # learns and applies
     X_new_pre = scaler.transform(X_new)       # only applies
-
-Savitzky-Golay filtering is likewise independent of the set and is not reimplemented
-here. Use :func:`scipy.signal.savgol_filter` through
-:class:`sklearn.preprocessing.FunctionTransformer`.
 
 Scaling methods
 ---------------
@@ -96,11 +93,14 @@ from __future__ import annotations
 
 import functools
 import inspect
+import math
 import re
+from numbers import Integral
 from typing import Any, ClassVar
 
 import numpy as np
 from scipy import sparse
+from scipy.ndimage import correlate1d
 from sklearn.base import BaseEstimator, OneToOneFeatureMixin, TransformerMixin, clone
 from sklearn.utils.validation import check_is_fitted
 
@@ -115,6 +115,7 @@ __all__ = [
     "FrobeniusScaler",
     "MSC",
     "SNV",
+    "SavitzkyGolay",
     "PreprocessingChain",
     "changed_arguments",
     "describe_step",
@@ -615,6 +616,125 @@ class SNV(_XTransformer):
             )
         centered = X - X.mean(axis=1, keepdims=True)
         return centered / X.std(axis=1, ddof=self.ddof, keepdims=True)
+
+
+class SavitzkyGolay(_XTransformer):
+    """Smooth each spectrum, or calculate its derivative, with a moving polynomial.
+
+    A polynomial is fitted by least squares to the channels of a window. Its value, or that of its
+    derivative, at the central channel is the result, and the window moves on to the next channel.
+
+    The window and the order have no default values, because the best ones depend on the width of the
+    bands and on the noise of the technique.
+
+    Parameters
+    ----------
+    window_length : int
+        Number of channels of the window: an odd number, not larger than the number of variables.
+        Longer windows remove more noise and flatten narrow bands.
+    polyorder : int
+        Order of the polynomial, smaller than ``window_length``. Higher orders preserve narrow bands
+        and remove less noise.
+    deriv : int, default=0
+        Order of the derivative, at most ``polyorder``; 0 only smooths.
+
+    Attributes
+    ----------
+    weights_ : numpy.ndarray of shape (window_length, window_length)
+        Weights of the channels of the window. Row *i* gives the result at the channel *i* of the
+        window. The central row is used along the whole spectrum, and the others only at its ends.
+
+    Raises
+    ------
+    ValueError
+        During ``fit``, if the arguments are not compatible with one another or with the data.
+
+    Notes
+    -----
+    .. math:: x'_{ij} = \\sum_{k=-h}^{h} w_k \\, x_{i,\\,j+k}
+
+    where ``h`` is ``window_length // 2`` and the weights ``w`` are the same for all spectra and
+    channels. Nothing is learned from the samples: ``fit`` only calculates the weights.
+
+    The first and the last ``h`` channels have no complete window around them. They are obtained from
+    the polynomial of the first and of the last window, so that no channel is lost and no value is
+    invented beyond the ends. The result equals that of :func:`scipy.signal.savgol_filter`.
+
+    Channels must be in order and equally spaced. Derivatives are expressed per channel. For another
+    unit, divide the first derivative by the distance between the channels, the second derivative by
+    its square, and so on.
+
+    Examples
+    --------
+    With 5 channels and order 2, the weights are (-3, 12, 17, 12, -3) / 35:
+
+    >>> import numpy as np
+    >>> from auto_datafusion.preprocessing import SavitzkyGolay
+    >>> spectra = np.array([[10.0, 12.0, 20.0, 14.0, 11.0, 10.0, 9.0]])
+    >>> SavitzkyGolay(5, 2).fit_transform(spectra).round(2).tolist()
+    [[9.17, 14.71, 16.83, 15.54, 11.09, 9.34, 9.31]]
+
+    The derivative of ``x ** 2`` is ``2 * x``, also at the ends:
+
+    >>> squares = np.arange(7.0) ** 2
+    >>> SavitzkyGolay(5, 2, deriv=1).fit_transform([squares]).round(6).tolist()
+    [[0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0]]
+    """
+
+    def __init__(self, window_length: int, polyorder: int, deriv: int = 0):
+        self.window_length = window_length
+        self.polyorder = polyorder
+        self.deriv = deriv
+
+    def _learn(self, X: np.ndarray) -> None:
+        """Check the configuration and store the weights."""
+        self._check(X.shape[1])
+        half = self.window_length // 2
+        # Positions between -1 and 1 avoid the loss of precision caused by large powers.
+        position = np.arange(-half, half + 1)[:, None] / half
+        powers = np.arange(self.polyorder + 1)
+        coefficients = np.linalg.pinv(position**powers)
+        # The derivative of x ** p is p * (p - 1) * ... * x ** (p - deriv), and zero if p < deriv.
+        factors = np.array([math.perm(power, self.deriv) for power in powers.tolist()], dtype=float)
+        derivatives = factors * position ** np.maximum(powers - self.deriv, 0)
+        self.weights_ = derivatives @ coefficients / half**self.deriv
+
+    def _apply(self, X: np.ndarray) -> np.ndarray:
+        """Move the window along each spectrum."""
+        window = self.weights_.shape[0]
+        half = window // 2
+        result = correlate1d(X, self.weights_[half], axis=1)
+        result[:, :half] = X[:, :window] @ self.weights_[:half].T
+        result[:, -half:] = X[:, -window:] @ self.weights_[half + 1 :].T
+        return result
+
+    def _check(self, n_features: int) -> None:
+        """Refuse what would give a misleading result, or an error that does not explain the cause."""
+        for name, least in (("window_length", 3), ("polyorder", 0), ("deriv", 0)):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, Integral) or value < least:
+                raise ValueError(f"{name} must be an integer of at least {least}, got {value!r}.")
+        window, order, deriv = self.window_length, self.polyorder, self.deriv
+        if window % 2 == 0:
+            raise ValueError(
+                f"window_length must be odd, got {window}. An even window has no central channel, and "
+                f"the spectra would be shifted by half a channel. Use {window - 1} or {window + 1}."
+            )
+        if order >= window - (deriv == 0):
+            raise ValueError(
+                f"polyorder={order} is too large for window_length={window}: the polynomial would pass "
+                "through all points, without any smoothing. Reduce polyorder or increase window_length."
+            )
+        if deriv > order:
+            raise ValueError(
+                f"deriv={deriv} requires a polyorder of at least {deriv}, got {order}. Otherwise, the "
+                "derivative of the polynomial is zero in all channels."
+            )
+        if window > n_features:
+            raise ValueError(
+                f"window_length={window} is larger than the number of variables, {n_features}. The "
+                "filter requires spectra, i.e. several channels in order."
+            )
 
 
 class PreprocessingChain(TransformerMixin, BaseEstimator):
