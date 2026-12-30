@@ -16,8 +16,8 @@ multivariate measurements, focusing on automating their **data fusion**.
 - **Models:** any regressor with the conventions of scikit-learn. Partial least squares (PLS), support vector machine (SVM) and
   random forest (RF) have default intervals of optimization and are the most tested ones. Multiple linear regression (MLR)
   combines the sources by default.
-- **Preprocessing:** mean centering, autoscaling, Pareto, Poisson, min-max and Frobenius scaling, MSC and SNV, learned from
-  calibration samples only and propagated to new data.
+- **Preprocessing:** mean centering, autoscaling, Pareto, Poisson, min-max and Frobenius scaling, MSC, SNV and Savitzky-Golay smoothing
+  and derivatives, learned from calibration samples only and propagated to new data. In a fusion, each source has its own steps.
 - **Hyperparameter optimization:** random, exhaustive and genetic search, all based on the cross-validation error (RMSECV or
   MAECV).
 - **Explicit pipelines:** the preprocessing steps are listed in the order of execution before the training, with notes about those

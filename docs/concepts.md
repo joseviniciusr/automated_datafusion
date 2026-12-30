@@ -50,7 +50,7 @@ for each fold:
 ```
 
 For this reason, **always provide the original data**. Steps applied by you beforehand are harmless only if
-they treat each sample independently, as SNV and Savitzky-Golay filtering do.
+they treat each sample independently, as `SNV` and `SavitzkyGolay` do.
 
 ### Replicates
 

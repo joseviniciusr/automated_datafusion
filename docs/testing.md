@@ -16,6 +16,7 @@ Tests use synthetic data only.
 | `test_metrics.py` | values computed by hand and by independent libraries |
 | `test_models.py` | every parameter of the main models gives the predictions of scikit-learn; interpretation tools, official checks of scikit-learn |
 | `test_any_model.py` | all suitable regressors of scikit-learn, and minimal ones, in the individual pipeline and in the fusions; models without a default space, names in `space`, profiles |
+| `test_savitzky_golay.py` | the filter against published tables, SciPy, exact fractions and polynomials; its use in models and fusions; arguments refused |
 | `test_steps.py` | the list of preprocessing steps equals what is executed; notes and warnings; the list never changes a result |
 | `test_spaces.py` | notation, types, numbers and fractions, default intervals, what is optimized and what is fixed |
 | `test_search.py` | agreement with scikit-learn, criterion, reproducibility, genetic algorithm |

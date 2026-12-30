@@ -56,7 +56,6 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import PredefinedSplit
-from sklearn.preprocessing import FunctionTransformer
 from sklearn.svm import SVR
 
 import auto_datafusion
@@ -78,6 +77,7 @@ from auto_datafusion import (
     PoissonScaler,
     RandomSearch,
     Regressor,
+    SavitzkyGolay,
     SourceSpec,
     Tuner,
     compare_levels,
@@ -190,7 +190,6 @@ def repeated_steps() -> str:
     """RMSECV of a PLS when each step is executed once and twice."""
     data = load_recipe("redundant_sources")
     X, y = data.X["source_3"], data.y
-    smoothing = FunctionTransformer(savgol_filter, kw_args={"window_length": 11, "polyorder": 2})
     rows = []
     for name, step in {
         "`SNV()`": SNV(),
@@ -199,7 +198,7 @@ def repeated_steps() -> str:
         "`MinMaxScaler()`": MinMaxScaler(),
         "`FrobeniusScaler()`": FrobeniusScaler(),
         "`MSC()`": MSC(),
-        "smoothing (Savitzky-Golay)": smoothing,
+        "`SavitzkyGolay(11, 2)`": SavitzkyGolay(11, 2),
         "`ParetoScaler()`": ParetoScaler(),
         "`PoissonScaler()`": PoissonScaler(),
     }.items():
@@ -213,6 +212,32 @@ def repeated_steps() -> str:
         effect = "none" if np.isclose(once, twice, rtol=1e-6) else "changes the model"
         rows.append([name, f"{once:.4f}", f"{twice:.4f}", effect])
     return markdown(["Step", "RMSECV, once", "RMSECV, twice", "Effect of the second time"], rows)
+
+
+def filter_window() -> str:
+    """Noise that remains and height of two bands after smoothing, for several windows and orders."""
+    channels = np.arange(-150, 151)
+    bands = [np.exp(-4 * np.log(2) * (channels / width) ** 2) for width in (7, 35)]
+    rows = []
+    for window, order in ((5, 2), (11, 2), (21, 2), (41, 2), (21, 4)):
+        step = SavitzkyGolay(window, order).fit([bands[0]])
+        noise = np.sqrt(np.sum(step.weights_[window // 2] ** 2))
+        heights = [f"{smoothed[150]:.2f}" for smoothed in step.transform(bands)]
+        rows.append([window, order, f"{100 * noise:.0f} %", *heights])
+    return markdown(["Window", "Order", "Noise that remains", "Height, narrow band", "Height, broad band"], rows)
+
+
+def filter_ends() -> str:
+    """Ends of a straight line after smoothing, with three ways of treating the channels without a complete window."""
+    line = np.arange(10.0, 22.0)[None]
+    options = {
+        "polynomial of the end window (`SavitzkyGolay`)": SavitzkyGolay(5, 2).fit_transform(line),
+        "zeros beyond the ends": savgol_filter(line, 5, 2, mode="constant"),
+        "last value repeated": savgol_filter(line, 5, 2, mode="nearest"),
+        "correct values": line,
+    }
+    rows = [[name, *(f"{values[0, i]:.2f}" for i in (0, 1, -2, -1))] for name, values in options.items()]
+    return markdown(["Ends", "Channel 1", "Channel 2", "Channel 11", "Channel 12"], rows)
 
 
 # --------------------------------------------------------------------------- held-out predictions
@@ -851,6 +876,8 @@ TABLES: dict[str, Callable[[], str]] = {
     "mistakes": mistakes,
     "steps": steps,
     "repeated_steps": repeated_steps,
+    "filter_window": filter_window,
+    "filter_ends": filter_ends,
     "oof_table": oof_table,
     "oof_weights": oof_weights,
     "oof_new_sample": oof_new_sample,

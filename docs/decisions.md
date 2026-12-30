@@ -57,8 +57,22 @@ is `mean(x) / d`; the difference from the `StandardScaler` of scikit-learn is on
 **The target is not standardized.** Errors and hyperparameters remain in the original unit. The advantage of
 standardization for SVM is obtained by adapting the search intervals.
 
-**SNV and MSC were written for this package; Savitzky-Golay and Kennard-Stone were not.** Established
-implementations of the latter exist in SciPy and in `kennard-stone`.
+**SNV, MSC and Savitzky-Golay were written for this package; Kennard-Stone was not.** An established implementation of the latter exists in
+`kennard-stone`. The filter of SciPy needs `FunctionTransformer(savgol_filter, kw_args={...})`, which is long, and accepts arguments with a
+misleading result: an even window shifts the spectra by half a channel, and a derivative of a higher order than the polynomial is zero
+everywhere. `SavitzkyGolay` explains these mistakes. SciPy is the reference of its tests, together with published tables and exact fractions.
+
+**The window and the order of the filter are mandatory.** The best ones depend on the width of the bands and on the noise. In the data of the
+notebook about individual models, a first derivative with 5 channels gave the smallest calibration error and the largest RMSECV.
+
+**The ends of the spectrum come from the polynomial of the end windows.** Zeros or repeated values distort a simple straight line, and removing
+channels would separate the names of the columns from the spectrum.
+
+**The filter has no argument for the distance between channels.** It only changes the unit of the derivative. In a low-level fusion without
+scaling, it would act as a hidden weight of the source: the RMSECV changed from 1.48 to 2.33 with distances from 0.01 to 10.
+
+**The filter is accepted in any argument.** Smoothing scores or predictions is unusual, but this decision belongs to the user. A filter
+is refused only if its arguments are misleading or its window does not fit in the data.
 
 ## Cross-validation
 
