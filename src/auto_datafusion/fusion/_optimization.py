@@ -19,11 +19,12 @@ absent                                  the default intervals
 ``{"C": 10}`` or ``{}``                 nothing: the other values are those of the constructor
 ======================================  =======================================================
 
-With ``tuner=None``, nothing is optimized. PLS differs only in the strategy: all numbers of latent
-variables are tried, whatever the ``search`` of the tuner.
+With ``tuner=None``, nothing is optimized. PLS and PCR differ only in the strategy: all numbers of latent
+variables, or of principal components, are tried, whatever the ``search`` of the tuner.
 
 The **extractor** of the mid level may declare settings of its own
-(:class:`~auto_datafusion.fusion.extractors.PLSExtractor`). Each one prevails over the corresponding setting
+(:class:`~auto_datafusion.fusion.extractors.PLSExtractor` and
+:class:`~auto_datafusion.fusion.extractors.PCRExtractor`). Each one prevails over the corresponding setting
 of the tuner, and what is not declared follows the rule above. An interval declared there is searched even with
 ``tuner=None``.
 
@@ -71,7 +72,7 @@ from ..spaces import Choice, ResolvedSpace, describe_use, resolve_space
 from ..tasks import REGRESSION, Folds
 from ..tuning import Tuner
 from ._checks import Problems, is_off
-from .extractors import Extractor, PLSExtractor, declared_in, has_own_selection, label_of_model, plain
+from .extractors import Extractor, PCRExtractor, PLSExtractor, declared_in, has_own_selection, label_of_model, plain
 
 __all__ = ["FixedFolds", "Settings", "SharedTuner"]
 
@@ -87,7 +88,11 @@ _ABBREVIATIONS = {
 }
 
 # Names with which a user may try to give instructions to the extractor in the space of the tuner.
-_EXTRACTOR_NAMES = ("extractor", "plsextractor")
+_EXTRACTOR_NAMES = {
+    "extractor": PLSExtractor.__name__,
+    "plsextractor": PLSExtractor.__name__,
+    "pcrextractor": PCRExtractor.__name__,
+}
 
 # A name with at least this similarity to that of a model of the fusion is a mistake. Of the 2,970 pairs of
 # regressors of scikit-learn, 33 are more similar than this, such as Ridge and RidgeCV.
@@ -228,7 +233,7 @@ class SharedTuner:
                 problems.add(
                     f"The space of the tuner mentions {name!r}, but it is separated by model class. Give the "
                     "settings of the extractor in its own argument: "
-                    f"MidLevelFusion(extractor={PLSExtractor.__name__}((1, 15)), ...)."
+                    f"MidLevelFusion(extractor={_EXTRACTOR_NAMES[str(name).lower()]}((1, 15)), ...)."
                 )
                 continue
             meant = None if name in known else intended_model(name, present)
@@ -272,19 +277,21 @@ class SharedTuner:
             messages.append(f"Not optimized{reason}: {'; '.join(listed)}")
 
         searched = _class_names(model for model in tuned if not model.exhaustive_search_only)
-        exhaustive = _class_names(model for model in tuned if model.exhaustive_search_only)
+        complete = [model for model in tuned if model.exhaustive_search_only]
+        exhaustive, counted = _class_names(complete), _counted_by(complete)
         search = self.tuner.search
         if exhaustive and isinstance(search, (RandomSearch, GeneticSearch)):
             requested, names = type(search).__name__, ", ".join(exhaustive)
             if searched:
                 messages.append(
-                    f"{names}: all numbers of latent variables are tried; {requested} applies to "
+                    f"{names}: all numbers of {counted} are tried; {requested} applies to "
                     f"{', '.join(searched)}"
                 )
             else:
                 warnings.append(
-                    f"{requested} has no effect in this fusion, since {names} always tries all "
-                    "numbers of latent variables and no other model is optimized."
+                    f"{requested} has no effect in this fusion, since {names} always "
+                    f"{'tries' if len(exhaustive) == 1 else 'try'} all "
+                    f"numbers of {counted} and no other model is optimized."
                 )
         if self.active and search is not None and not tuned:
             warnings.append(
@@ -314,7 +321,8 @@ class SharedTuner:
             found = explain_fixed_model(model, shared=True, rewrite=rewrite)
         useless = [name for name in ("criterion", "cv") if name in declared_in(model)]
         if useless and not self.is_searched(model):
-            found.append(explain_selection_without_effect(label_of_model(model), useless))
+            components = model.profile.components
+            found.append(explain_selection_without_effect(label_of_model(model), useless, components))
         return found
 
     def _unused_entries(self, models: Sequence[Regressor]) -> list[str]:
@@ -348,7 +356,7 @@ class SharedTuner:
         if self._one_standard_error and not applicable:
             problems.add(
                 "GridSearch(one_standard_error=True) applies only to the number of latent variables of "
-                "PLSRegression, which is not optimized in this fusion."
+                "PLSRegression, or of principal components of PCR, which is not optimized in this fusion."
             )
 
     # ------------------------------------------------------------------------------ application
@@ -356,7 +364,7 @@ class SharedTuner:
         """Return the model ready to be trained: within its own tuner, or as it is.
 
         ``n_columns`` is the number of columns that the model receives. It limits the number of
-        latent variables of PLS.
+        latent variables of PLS and of principal components of PCR.
         """
         if not (self._decides(model) and self._concerned(model)):
             return plain(model)
@@ -396,7 +404,7 @@ class SharedTuner:
     def limits(self, entries: Iterable[Entry], settings: Settings) -> tuple[list[str], list[str]]:
         """Explain which matrices are too small for what is searched.
 
-        There are two cases: intervals of latent variables that exceed the size of the data, and values
+        There are two cases: intervals of components that exceed the size of the data, and values
         that are all equivalent when there are few columns. The first list contains the messages, about
         the default intervals; the second one, the warnings, about those written by the user.
         """
@@ -428,10 +436,10 @@ class SharedTuner:
         return messages, warnings
 
     def possible_sizes(self, model: Regressor, settings: Settings, n_columns: int) -> tuple[int, int]:
-        """Return the smallest and the largest number of latent variables that a model may have.
+        """Return the smallest and the largest number of components that a model may have.
 
         Impossible numbers are replaced, since the verification of the source reports them. The number of
-        scores of a model that is not PLS is unknown until it is trained.
+        scores of a model that is neither PLS nor PCR is unknown until it is trained.
         """
         if not model.exhaustive_search_only:
             return 1, n_columns
@@ -477,11 +485,15 @@ class SharedTuner:
         for name, limit in limits.items():
             number = fixed.get(name)
             if isinstance(number, (int, np.integer)) and number > limit:
-                if name in declared_in(model):
+                if isinstance(model, Extractor):
+                    interval = f"(1, {number})"
+                    if name in declared_in(model):
+                        interval = f"{model.settings_name}({interval})"
                     raise ValueError(
-                        f"{name}={fixed[name]!r} is too large: this source has {n_columns} columns and accepts "
-                        f"at most {limit} latent variables. To use different numbers, give one extractor per "
-                        f"source, e.g. extractor={{'xrf': {PLSExtractor.__name__}({limit}), ...}}."
+                        f"{name}={number!r} is too large: this source has {n_columns} columns and accepts at most "
+                        f"{limit} {model.profile.components}. The extractor is the same for all sources: use a "
+                        f"number up to {limit}, or an interval, e.g. {interval}, in which each source tries only "
+                        "the numbers that it accepts."
                     )
                 raise ValueError(
                     f"space[{owner!r}][{name!r}] = {fixed[name]!r} is used by every {owner} of the "
@@ -513,7 +525,7 @@ class SharedTuner:
                 place = f"{name}=" if name in declared else f"space[{owner!r}][{name!r}] = "
                 raise ValueError(
                     f"{place}{given[name]!r}: the model receives {n_columns} "
-                    f"columns here and accepts at most {limit} latent variables. Start the interval "
+                    f"columns here and accepts at most {limit} {model.profile.components}. Start the interval "
                     f"at 1, e.g. (1, {max(options)})."
                 )
             if len(allowed) < len(options):
@@ -589,6 +601,11 @@ def _with_places(texts: Mapping[str, Iterable[str]]) -> list[str]:
     return [
         text.replace(WHERE, f" ({', '.join(dict.fromkeys(arguments))})") for text, arguments in texts.items()
     ]
+
+
+def _counted_by(models: Iterable[Regressor]) -> str:
+    """Return what the numbers tried in some models count, such as latent variables."""
+    return " or ".join(dict.fromkeys(model.profile.components for model in models))
 
 
 def _class_names(models: Iterable[Regressor]) -> list[str]:

@@ -67,8 +67,8 @@ __all__ = [
 # Mark placed after the name of the model, replaced by the arguments of a fusion that contain it.
 WHERE = "<where>"
 
-# Function that writes the same values in PLSExtractor, for a model in the argument ``extractor``. It returns
-# ``None`` if that class cannot represent the model.
+# Function that writes the same values in the class of the settings (PLSExtractor or PCRExtractor), for a model in
+# the argument ``extractor``. It returns ``None`` if that class cannot represent the model.
 Rewrite = Callable[[Mapping[str, Any]], str | None]
 
 _DELIBERATE = "If this choice is deliberate, disregard this warning."
@@ -147,12 +147,15 @@ def explain_unknown_model(model: Any) -> str:
     )
 
 
-def explain_selection_without_effect(owner: str, names: Iterable[str]) -> str:
-    """Explain that the criterion or the folds of an extractor are not used, because nothing is searched."""
+def explain_selection_without_effect(owner: str, names: Iterable[str], components: str) -> str:
+    """Explain that the criterion or the folds of an extractor are not used, because nothing is searched.
+
+    ``components`` is what the extractor counts, such as latent variables.
+    """
     names = list(names)
     return (
-        f"{_listed(names)} declared in {owner}{WHERE} {_has(names)} no effect, because its number of latent "
-        f"variables is not searched. Declare the numbers to be tried, e.g. {owner}((1, 10), ...), or remove "
+        f"{_listed(names)} declared in {owner}{WHERE} {_has(names)} no effect, because its number of "
+        f"{components} is not searched. Declare the numbers to be tried, e.g. {owner}((1, 10), ...), or remove "
         f"{_listed(names)}."
     )
 
@@ -268,7 +271,7 @@ def _only_fixed_values(model: Any, given: Mapping[str, Any]) -> list[str]:
 def _number_by_default(
     model: Any, reason: str, shared: bool, rewrite: Rewrite | None = None
 ) -> list[str]:
-    """Explain the use of a number of latent variables that nobody chose."""
+    """Explain the use of a number of latent variables, or of principal components, that nobody chose."""
     number = {name: model.hyperparameters()[name] for name in model.default_space()}
     if not model.exhaustive_search_only or number.keys() & model._changed_parameters().keys():
         return []

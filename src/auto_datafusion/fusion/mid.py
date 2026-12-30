@@ -2,10 +2,10 @@
 
 Purpose
 -------
-:class:`MidLevelFusion` summarizes each source by the scores of a PLS model with the best number of
-latent variables, and fits a final model to the scores of all sources. The model that provides the scores is
-the **extractor**, which may have settings of its own
-(:class:`~auto_datafusion.fusion.extractors.PLSExtractor`).
+:class:`MidLevelFusion` summarizes each source by a few scores and fits a final model to the scores of all
+sources. The model that provides the scores is the **extractor**, which may have settings of its own: latent
+variables of PLS, by default (:class:`~auto_datafusion.fusion.extractors.PLSExtractor`), or principal components
+(:class:`~auto_datafusion.fusion.extractors.PCRExtractor`).
 
 Position in the architecture
 ----------------------------
@@ -18,9 +18,12 @@ the output of ``transform`` of its model::
 
 Validation
 ----------
-The scores depend on the target, because PLS uses it to find the latent variables. Hence the PLS of
-each source is **fitted again within each fold**, only with the training samples. The number of
-latent variables, chosen once for each source, is kept.
+The scores are learned from the data, and those of PLS also from the target. Hence the extractor of each source is
+**fitted again within each fold**, only with the training samples. The number of scores, chosen once for each
+source, is kept.
+
+The extractor also represents its source on its own: the fusions are compared with the predictions of the PLS, or of
+the principal component regression, that provides the scores. No other model is trained for this purpose.
 
 There is no option ``oof`` at this level. The scores of different folds lie on different axes: the
 second latent variable of one fold is not the second one of another, so that held-out scores cannot
@@ -53,12 +56,12 @@ from ..preprocessing import AutoScaler, as_steps
 from ..results import ModelResult, Training
 from ..tasks import REGRESSION, make_folds
 from ..tuning import Tuner
-from ._checks import Problems, check_model, distribute, is_valid_model
-from ._optimization import FixedFolds, SharedTuner
+from ._checks import Problems, check_model, is_valid_model
+from ._optimization import FixedFolds
 from ._run import Run
 from ._stages import apply_per_source
 from .base import BaseFusion
-from .extractors import Extractor, PLSExtractor, as_extractors, declared_in, has_own_selection
+from .extractors import Extractor, PLSExtractor, as_extractor, declared_in
 from .model import FusedModel
 
 __all__ = ["MidLevelFusion"]
@@ -76,17 +79,16 @@ class MidLevelFusion(BaseFusion):
         respected. Those that the tuner optimizes, such as ``C``, are ignored with a warning; ``space``
         states what is optimized. It cannot have ``preprocessing`` of its own, since that is the role
         of ``fused_preprocessing``. ``None`` is an error.
-    extractor : PLSExtractor, regressor or dict, default=PLSExtractor()
-        What provides the **scores of each source**. By default, the number of latent variables of a PLS is
-        selected from **1 to 10**, by **RMSECV**, with **5 folds**, separately for each source.
-        :class:`~auto_datafusion.fusion.extractors.PLSExtractor` changes this **only for the extractor**: an
-        interval, ``PLSExtractor((1, 15))``, or a fixed number, ``PLSExtractor(4)``. What it declares prevails
-        over ``tuner``, and what it does not declare follows ``tuner`` and ``cv``. A dictionary gives one
-        extractor per source, and all sources must be present:
-        ``{"xrf": PLSExtractor((1, 15)), "nir": PLSExtractor(3, preprocessing=AutoScaler())}``.
-        The steps of the extractor are executed after those of ``preprocessing``. A list is refused, and
-        ``None`` is an error. Any regressor with the method ``transform`` is accepted as well, and follows
-        ``tuner``.
+    extractor : PLSExtractor, PCRExtractor or regressor, default=PLSExtractor()
+        What provides the **scores of each source**: latent variables of PLS, or principal components
+        (:class:`~auto_datafusion.fusion.extractors.PCRExtractor`). In both cases, the number of scores is
+        selected from **1 to 10**, by **RMSECV**, with **5 folds**. The extractor changes this without affecting
+        the other models: an interval, ``PLSExtractor((1, 15))``, or a fixed number, ``PCRExtractor(4)``. What it
+        declares prevails over ``tuner``, and what it does not declare follows ``tuner`` and ``cv``.
+        **One extractor serves all sources, and each source selects its own number of scores.** A list or a
+        dictionary is refused, and ``None`` is an error. The steps of the extractor are executed after those of
+        ``preprocessing``, which may differ between the sources. Any regressor with the method ``transform`` is
+        accepted as well, and follows ``tuner``.
     preprocessing : None, transformer, list of transformers or dict, default=None
         Steps applied to **each source**, before anything else. **The order of the list is the order
         of execution.** The same steps are used for all sources, unless a dictionary is given, e.g.
@@ -133,7 +135,7 @@ class MidLevelFusion(BaseFusion):
     *how* it is optimized:
 
     ==================================  =================  ========================  =====================
-    ``tuner``                           SVM and RF         PLS                       MLR and others
+    ``tuner``                           SVM and RF         PLS and PCR               MLR and others
     ==================================  =================  ========================  =====================
     ``Tuner()`` (default)               random search      all numbers from 1 to 10  only if in ``space``
     ``Tuner(search=GeneticSearch())``   genetic algorithm  all numbers from 1 to 10  only if in ``space``
@@ -150,7 +152,7 @@ class MidLevelFusion(BaseFusion):
         })
 
     If the final model is also a PLS, the entry ``"PLSRegression"`` applies to both. Give the extractor its own
-    settings to separate them: ``extractor=PLSExtractor((1, 15))``.
+    settings to separate them: ``extractor=PLSExtractor((1, 15))``. The entry of ``PCRExtractor()`` is ``"PCR"``.
 
     **What the space decides.** A model that is absent from ``space`` uses its default intervals. For a
     model that is present, **only** what is written is optimized or fixed, and everything else keeps the
@@ -159,16 +161,16 @@ class MidLevelFusion(BaseFusion):
     ``{**Regressor(SVR()).default_space(), "kernel": "rbf"}``.
     ``Tuner(space={})``, without any entry, is an error, because it does not state what to optimize.
 
-    **Number of optimizations** with 4 sources and 11 combinations: 4 for the PLS models of the
-    sources and, if the final model has hyperparameters, 11 for the combinations. The number of
-    latent variables is not searched again in the combinations. An extractor with settings of its own adds one
-    optimization per source, explained below.
+    **Number of optimizations** with 4 sources and 11 combinations: 4 for the extractors of the
+    sources, unless their number of scores is fixed, and, if the final model has hyperparameters, 11 for the
+    combinations. The number of scores is not searched again in the combinations.
 
-    **Extractor and source on its own.** ``result.extractors`` contains the PLS models whose scores are fused,
-    and ``result.sources`` those with which the fusions are compared. They are the same models, unless the
-    extractor declares its latent variables, criterion or folds. In this case, the source on its own is another
-    PLS, optimized by ``tuner``. Otherwise, an extractor such as ``PLSExtractor(8)`` could make the source look
-    worse than it is, and the fusion better. If the tuner does not optimize PLS, the extractor is the reference.
+    **The source on its own is the extractor.** The PLS or the PCR that provides the scores also predicts ``y``, and
+    its RMSECV is the one with which the fusions are compared (``improvement_pct``), whatever the final model is.
+    The improvement hence answers how much is gained by joining the sources **with this extractor**. It does not
+    compare extractors, because each one has its own reference: for this purpose, compare the RMSECV of the
+    fusions. If the extractor declares ``cv``, its number of scores is selected in those folds, and the error of the
+    same model is measured again in the folds of the fusion.
 
     **Limit of the verifications.** ``LinearRegression`` requires fewer columns than samples, and the
     number of scores is known only after the optimization of the sources. If the limit is exceeded,
@@ -252,35 +254,34 @@ class MidLevelFusion(BaseFusion):
     def _converted(self, argument: str) -> Any:
         """Convert the models, and what is declared about the extractors."""
         value = getattr(self, argument)
-        return as_extractors(value) if argument == "extractor" else super()._converted(argument)
+        return as_extractor(value) if argument == "extractor" else super()._converted(argument)
 
     def _check_arguments(self, problems: Problems) -> None:
-        """Verify the models that provide the scores."""
-        if isinstance(self.extractor, (list, tuple)):
-            problems.add(
-                TypeError(
-                    "extractor accepts one model for all sources, or a dictionary with one model "
-                    f"per source, got {type(self.extractor).__name__}."
+        """Verify the model that provides the scores."""
+        model = self.extractor
+        with problems.record():
+            if isinstance(model, (list, tuple, Mapping)):
+                raise TypeError(
+                    f"extractor accepts a single extractor, used for all sources, got {type(model).__name__}. Each "
+                    "source still selects its own number of scores, e.g. extractor=PLSExtractor((1, 15)). Only "
+                    "the preprocessing may differ between the sources: preprocessing={'xrf': ..., 'nir': ...}."
                 )
-            )
-            return
-        for name, model in _named(self.extractor, "extractor").items():
-            with problems.record():
-                if isinstance(model, Tuner):
-                    raise ValueError(
-                        f"{name} received a Tuner. Give the settings of the extractor in PLSExtractor, e.g. "
-                        "PLSExtractor((1, 15), cv=10), and those of the other models in the argument 'tuner'."
-                    )
-                check_model(model, name, PLSExtractor())
-                if not hasattr(model, "transform"):
-                    raise ValueError(
-                        f"{name}={name_of(model)}() does not provide scores. Use PLSExtractor(), or "
-                        "HighLevelFusion to fuse the predictions of this model."
-                    )
-                if isinstance(model, Extractor):
-                    with located(name):
-                        model.verify()
-                        self._check_replicates(model)
+            if isinstance(model, Tuner):
+                raise ValueError(
+                    "extractor received a Tuner. Give the settings of the extractor in PLSExtractor or in "
+                    "PCRExtractor, e.g. PLSExtractor((1, 15), cv=10), and those of the other models in the "
+                    "argument 'tuner'."
+                )
+            check_model(model, "extractor", PLSExtractor())
+            if not hasattr(model, "transform"):
+                raise ValueError(
+                    f"extractor={name_of(model)}() does not provide scores. Use PLSExtractor() or PCRExtractor(), "
+                    "or HighLevelFusion to fuse the predictions of this model."
+                )
+            if isinstance(model, Extractor):
+                with located("extractor"):
+                    model.verify()
+                    self._check_replicates(model)
 
     def _check_replicates(self, model: Extractor) -> None:
         """Refuse shuffled folds in the extractor of a fusion whose folds were given by the user."""
@@ -294,42 +295,24 @@ class MidLevelFusion(BaseFusion):
             )
 
     def _prepare_folds(self, target: np.ndarray, seed: int, problems: Problems) -> None:
-        """Create the folds declared in the extractors, once for all sources that share one."""
-        for name, model in _named(self.extractor, "extractor").items():
-            if "cv" in declared_in(model):
-                with problems.record(), located(name):
-                    folds = make_folds(model.declared["cv"], target[:, None], target, REGRESSION, seed)
-                    model.declared["cv"] = FixedFolds(folds)
+        """Create the folds declared in the extractor, which are the same for all sources."""
+        if "cv" in declared_in(self.extractor):
+            declared = self.extractor.declared
+            with problems.record(), located("extractor"):
+                folds = make_folds(declared["cv"], target[:, None], target, REGRESSION, seed)
+                declared["cv"] = FixedFolds(folds)
 
     def _source_candidates(
         self, names: Sequence[str], steps: dict[str, list[Any]], fused: list[Any], problems: Problems
     ) -> dict[str, list[Regressor]]:
         """Return the extractor of each source, with all its preprocessing steps."""
-        given = distribute(self.extractor, names, "extractor", True, problems)
-        return {
-            name: [with_steps(model, steps[name])]
-            for name, model in given.items()
-            if is_valid_model(model) and _is_valid_declaration(model)
-        }
-
-    def _references(
-        self, candidates: dict[str, list[Regressor]], shared: SharedTuner
-    ) -> dict[str, Regressor]:
-        """Return a separate PLS for the sources whose extractor has settings of its own.
-
-        The fusion is compared with the best PLS of each source. An extractor restricted by the user, such as
-        ``PLSExtractor(8)``, could be much worse than that, and the improvement would be overestimated. If
-        the tuner does not optimize PLS, there is nothing better to compare with than the extractor.
-        """
-        found = {}
-        for name, (model, *_) in candidates.items():
-            if has_own_selection(model) and shared.is_searched(reference := model.reference()):
-                found[name] = reference
-        return found
+        if not (is_valid_model(self.extractor) and _is_valid_declaration(self.extractor)):
+            return {}
+        return {name: [with_steps(self.extractor, steps[name])] for name in names}
 
     def _model_groups(self, candidates: dict[str, list[Regressor]]) -> dict[str, list[Regressor]]:
-        """Return the final model and those of the sources."""
-        return {"model": [self.model], **by_argument(self.extractor, "extractor", candidates)}
+        """Return the final model and that of the sources, which differs between them only in the steps."""
+        return {"model": [self.model], "extractor": next(iter(candidates.values()), [])}
 
     def _rehearse(self, combination: tuple[str, ...], run: Run) -> int:
         """Verify the final model with simulated scores.
@@ -406,42 +389,6 @@ def with_steps(model: Regressor, steps: list[Any]) -> Regressor:
     return clone(model).set_params(preprocessing=[*steps, *as_steps(model.preprocessing)] or None)
 
 
-def by_argument(
-    value: Any, argument: str, candidates: dict[str, list[Regressor]]
-) -> dict[str, list[Regressor]]:
-    """Associate the models of the sources with the text of the argument that contains them.
-
-    Parameters
-    ----------
-    value : Regressor, dict or list
-        Argument given by the user.
-    argument : str
-        Name of the argument.
-    candidates : dict of str to list of Regressor
-        Models of each source.
-
-    Returns
-    -------
-    dict of str to list of Regressor
-        One entry per item of a dictionary or of a list, or a single one.
-
-    Examples
-    --------
-    >>> from sklearn.cross_decomposition import PLSRegression
-    >>> from auto_datafusion import Regressor
-    >>> from auto_datafusion.fusion.mid import by_argument
-    >>> pls = Regressor(PLSRegression(scale=False))
-    >>> list(by_argument({"xrf": pls}, "extractor", {"xrf": [pls]}))
-    ["extractor['xrf']"]
-    """
-    if isinstance(value, Mapping):
-        return {f"{argument}[{name!r}]": models for name, models in candidates.items()}
-    models = next(iter(candidates.values()), [])
-    if isinstance(value, (list, tuple)):  # The same candidates are tried in all sources.
-        return {f"{argument}[{position}]": [model] for position, model in enumerate(models)}
-    return {argument: models}
-
-
 def _is_valid_declaration(model: Regressor) -> bool:
     """Tell whether what an extractor declares has already been accepted."""
     if isinstance(model, Extractor):
@@ -450,10 +397,3 @@ def _is_valid_declaration(model: Regressor) -> bool:
         except (ValueError, TypeError):
             return False
     return True
-
-
-def _named(value: Any, argument: str) -> dict[str, Any]:
-    """Associate each model with the text that identifies it in messages."""
-    if isinstance(value, Mapping):
-        return {f"{argument}[{name!r}]": model for name, model in value.items()}
-    return {argument: value}

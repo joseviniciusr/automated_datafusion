@@ -131,9 +131,9 @@ def test_direct_models_are_accepted_everywhere_and_not_modified(sources, small):
         fusion = HighLevelFusion(source_models=given, tuner=None, **QUIET)
         fusion.run(X, y)
         assert fusion.source_models is given and clone(fusion).source_models is not given
-    extractor = {"a": PLSRegression(2, scale=False), "b": Regressor(PLSRegression(1, scale=False), SNV())}
-    fusion = MidLevelFusion(Ridge(3), extractor, tuner=None, **QUIET)
-    assert fusion.run(X, y).n_scores == {"a": 2, "b": 1} and fusion.extractor is extractor
+    for extractor in (PLSRegression(3, scale=False), Regressor(PLSRegression(3, scale=False), SNV())):
+        fusion = MidLevelFusion(Ridge(3), extractor, tuner=None, **QUIET)
+        assert fusion.run(X, y).n_scores == {"a": 3, "b": 3} and fusion.extractor is extractor
     direct, wrapped = (
         Tuner(model, space={"alpha": (0.1, 9)}, search=RandomSearch(3), random_state=0, verbose=0).fit(*small)
         for model in (Ridge(), Regressor(Ridge()))

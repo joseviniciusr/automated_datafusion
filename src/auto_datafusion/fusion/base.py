@@ -114,8 +114,6 @@ __all__ = ["BaseFusion"]
 _MANY_COMBINATIONS = 100
 # Label of the matrix that the final model receives, in the messages about the steps.
 _FUSED_MATRIX = "fused matrix"
-# Label of the models that represent the sources on their own, when they do not take part in the fusions.
-_ALONE = "sources on their own"
 # Errors that describe a mistake of the user; any other type reveals a defect of the package.
 _MISTAKES = (ValueError, TypeError, NotImplementedError)
 
@@ -191,12 +189,6 @@ class BaseFusion(BaseEstimator):
     def _model_groups(self, candidates: dict[str, list[Regressor]]) -> dict[str, list[Regressor]]:
         """Return the models of the fusion by the text of the argument that contains them."""
         raise NotImplementedError
-
-    def _references(
-        self, candidates: dict[str, list[Regressor]], shared: SharedTuner
-    ) -> dict[str, Regressor]:
-        """Return the models that represent the sources on their own, where the candidates cannot do it."""
-        return {}
 
     def _check_groups(self, candidates: dict[str, list[Regressor]], shared: SharedTuner) -> None:
         """Verify rules that involve several models of the sources."""
@@ -364,8 +356,6 @@ class BaseFusion(BaseEstimator):
 
         groups = self._model_groups(candidates)
         shared.check_space(groups, problems)
-        if references := self._references(candidates, shared):
-            groups[_ALONE] = list(references.values())
         if not flawed:  # Rules that involve all models of the sources.
             shared.check_strategy(groups, problems)
         if problems.blocking:
@@ -399,7 +389,6 @@ class BaseFusion(BaseEstimator):
             level=self.level,
             target_name=target_name(y_cal),
             candidates=candidates,
-            references=references,
         )
         self._rehearse_all(run, problems)
         problems.stop()
@@ -447,8 +436,7 @@ class BaseFusion(BaseEstimator):
             warnings.simplefilter("ignore")
             for name, models in run.candidates.items():
                 data = run.layout.as_given(name, run.blocks[name])
-                alone = [run.references[name]] if name in run.references else []
-                for model in [*models, *alone]:
+                for model in models:
                     try:
                         estimator = run.shared.assign(model, run.settings, run.layout.widths[name])
                         chain = rehearse(estimator, data, run.target, folds, run.settings.random_state)
@@ -459,8 +447,6 @@ class BaseFusion(BaseEstimator):
                             run.entries.append((name, model, chain.n_features_out_))
                     except _MISTAKES as error:
                         key = (label_of_model(model), clean_message(error))
-                        if model in alone and any(text == key[1] for _, text in repeated):
-                            continue  # The extractor of the source has the same problem.
                         repeated.setdefault(key, []).append((name, error))
             for (owner, _), cases in repeated.items():
                 names = list(dict.fromkeys(name for name, _ in cases))
@@ -500,11 +486,6 @@ class BaseFusion(BaseEstimator):
         messages, notices = run.shared.notices(groups)
         for message in messages:
             run.reporter.info(message)
-        if run.references:
-            run.reporter.info(
-                f"Sources evaluated on their own with a separate model, optimized by the tuner, because their "
-                f"extractors have settings of their own: {', '.join(run.references)}"
-            )
         self._announce_limits(run.entries, run)
         if len(run.combinations) > _MANY_COMBINATIONS:
             notices.append(
@@ -622,7 +603,6 @@ class BaseFusion(BaseEstimator):
             return isinstance(run.shared.assign(model, run.settings), Tuner)
 
         sources = sum(is_tuned(model) for models in run.candidates.values() for model in models)
-        sources += sum(is_tuned(model) for model in run.references.values())
         return sources, len(run.combinations) * is_tuned(run.final)
 
     # ------------------------------------------------------------------------ individual models
@@ -630,14 +610,14 @@ class BaseFusion(BaseEstimator):
         """Optimize and train the model of each source, selecting among several candidates."""
         for position, (name, models) in enumerate(run.candidates.items(), start=1):
             place = f"{position}/{len(run.candidates)} {name}"
-            # The source on its own may require another model, or other folds, than its extractor.
-            separate = name in run.references or any(map(run.shared.uses_own_folds, models))
+            # The number of scores of an extractor may be selected in other folds than those of the fusion.
+            own_folds = any(map(run.shared.uses_own_folds, models))
             outcomes: list[tuple[float, Training, ModelResult, dict[str, Any]]] = []
             for number, model in enumerate(models, start=1):
                 try:
                     training, result = self._train_source(name, model, run)
                 except Exception as error:
-                    note = f"{name_of(model)}: " if len(models) > 1 else "extractor: " * separate
+                    note = f"{name_of(model)}: " if len(models) > 1 else ""
                     run.fail((name,), "source", model, error, note)
                     run.causes[name] = error
                     continue
@@ -654,7 +634,7 @@ class BaseFusion(BaseEstimator):
                 }
                 run.selection.append(row)
                 outcomes.append((self._score(result, run), training, result, row))
-                if separate:
+                if own_folds:
                     run.reporter.info(f"Extractor {place}: {self._summary_of_extractor(training, result, run)}")
                 else:
                     run.reporter.info(f"Source {place}: {self._summary(training, result, run)}")
@@ -663,8 +643,8 @@ class BaseFusion(BaseEstimator):
                 row["selected"] = True
                 if len(models) > 1:
                     run.reporter.info(f"Selected for {name}: {row['model']}")
-            if separate:
-                self._train_alone(name, place, run)
+            if outcomes and own_folds:
+                self._evaluate_again(name, place, run)
             elif outcomes:
                 run.sources[name] = run.chosen[name]
 
@@ -697,20 +677,17 @@ class BaseFusion(BaseEstimator):
             preprocessing=training.model.preprocessing_.descriptions,
         )
 
-    def _train_alone(self, name: str, place: str, run: Run) -> None:
-        """Evaluate a source on its own, when its extractor does not provide a fair comparison.
+    def _evaluate_again(self, name: str, place: str, run: Run) -> None:
+        """Measure the error of an extractor chosen in its own folds in those of the fusion.
 
-        A failure is registered, and does not prevent the fusions.
+        It is the same model. Without this, the source and the fusions would have been evaluated with different
+        samples. A failure is registered, and does not prevent the fusions.
         """
-        model, chosen = run.references.get(name), None
-        if model is None:
-            if name not in run.trainings:
-                return  # The failure of the extractor has already been registered.
-            model, chosen = run.candidates[name][0], run.trainings[name]
+        model, chosen = run.candidates[name][0], run.trainings[name]
         try:
             training, run.sources[name] = self._train_source(name, model, run, chosen)
         except Exception as error:
-            run.fail((name,), "source", model, error, f"{_ALONE}: ")
+            run.fail((name,), "source", model, error, "in the folds of the fusion: ")
             return
         run.reporter.info(f"Source {place}: {self._summary(training, run.sources[name], run)}")
 

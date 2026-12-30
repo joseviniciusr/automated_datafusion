@@ -64,7 +64,7 @@ from ._checks import Problems, check_model, distribute, is_valid_model, label_of
 from ._run import Run
 from ._stages import SourceStage, apply_per_source, content_key
 from .base import BaseFusion
-from .mid import _named, by_argument, with_steps
+from .mid import with_steps
 from .model import FusedModel
 from .results import flatten_metrics
 
@@ -284,8 +284,10 @@ class HighLevelFusion(BaseFusion):
             if not given:
                 problems.add("source_models received an empty list. Give at least one model.")
             models = {f"source_models[{k}]": model for k, model in enumerate(given)}
+        elif isinstance(given, Mapping):
+            models = {f"source_models[{name!r}]": model for name, model in given.items()}
         else:
-            models = _named(given, "source_models")
+            models = {"source_models": given}
         for name, model in models.items():
             if isinstance(model, (list, tuple)):
                 problems.add(
@@ -315,7 +317,7 @@ class HighLevelFusion(BaseFusion):
 
     def _model_groups(self, candidates: dict[str, list[Regressor]]) -> dict[str, list[Regressor]]:
         """Return the final model and those of the sources."""
-        return {"model": [self.model], **by_argument(self.source_models, "source_models", candidates)}
+        return {"model": [self.model], **_by_argument(self.source_models, candidates)}
 
     def _check_groups(self, candidates: dict[str, list[Regressor]], shared: Any) -> None:
         """Refuse candidates that would give the same model."""
@@ -401,3 +403,15 @@ def _weights(fusions: Mapping[tuple[str, ...], ModelResult], run: Run) -> pd.Dat
     table = pd.DataFrame.from_dict(rows, orient="index")
     table.index.name = "combination"
     return table.reindex(columns=["intercept", *run.layout.names])
+
+
+def _by_argument(
+    value: Any, candidates: dict[str, list[Regressor]]
+) -> dict[str, list[Regressor]]:
+    """Associate the models of the sources with the text of ``source_models`` that contains them."""
+    if isinstance(value, Mapping):
+        return {f"source_models[{name!r}]": models for name, models in candidates.items()}
+    models = next(iter(candidates.values()), [])
+    if isinstance(value, (list, tuple)):  # The same candidates are tried in all sources.
+        return {f"source_models[{position}]": [model] for position, model in enumerate(models)}
+    return {"source_models": models}

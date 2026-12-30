@@ -19,7 +19,9 @@ Model of scikit-learn       Method                               Searched by def
 ``LinearRegression``        multiple linear regression           nothing, unless requested
 ==========================  ===================================  =================================
 
-Any other regressor is used in the same way, except that the search space must be given.
+Any other regressor is used in the same way, except that the search space must be given. The principal component
+regression (:mod:`auto_datafusion.models.pcr`) also has a profile. It is the model of the extractor
+:class:`~auto_datafusion.fusion.extractors.PCRExtractor`.
 
 Position in the architecture
 ----------------------------

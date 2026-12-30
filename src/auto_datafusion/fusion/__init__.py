@@ -9,12 +9,13 @@ in different ways, evaluate all combinations of sources and compare them with ea
 Class                       What each source delivers      Default final model
 ==========================  =============================  ==============================
 :class:`LowLevelFusion`     its variables                  ``PLSRegression(scale=False)``
-:class:`MidLevelFusion`     the scores of a PLS model      ``LinearRegression()``
+:class:`MidLevelFusion`     its scores, of PLS or PCA      ``LinearRegression()``
 :class:`HighLevelFusion`    the predictions of a model     ``LinearRegression()``
 ==========================  =============================  ==============================
 
 All of them receive a dictionary with one matrix per source and return a :class:`FusionResult`.
-:class:`PLSExtractor` contains the settings that belong only to the extractor of the mid level.
+:class:`PLSExtractor` and :class:`PCRExtractor` contain the settings that belong only to the extractor of the
+mid level.
 :func:`compare_levels` compares several fusions, and
 :func:`~auto_datafusion.export.gather_results` joins their tables and writes them to files.
 
@@ -33,7 +34,7 @@ Examples
 3
 """
 
-from .extractors import PLSExtractor
+from .extractors import PCRExtractor, PLSExtractor
 from .high import HighLevelFusion
 from .low import LowLevelFusion
 from .mid import MidLevelFusion
@@ -45,6 +46,7 @@ __all__ = [
     "MidLevelFusion",
     "HighLevelFusion",
     "PLSExtractor",
+    "PCRExtractor",
     "FusionResult",
     "FusedModel",
     "compare_levels",

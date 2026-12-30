@@ -24,6 +24,10 @@ always tried, with one complete fit for each number and fold. ``scale`` may only
 a step of preprocessing. ``max_iter``, ``tol`` and ``copy`` do not change the predictions when there is a
 single target.
 
+**PCR.** The regression of the principal components, used only as the extractor of a mid-level fusion
+(:class:`~auto_datafusion.fusion.extractors.PCRExtractor`), follows the same rule: the number of components is
+the only hyperparameter, and all numbers from 1 to 10 are tried.
+
 **SVR.** ``C`` and ``epsilon`` have the unit of ``y``, and ``gamma`` is the inverse of the squared unit of
 ``X``. An ``epsilon`` of 0.1 is negligible for a target whose standard deviation is 47 and excessive for one
 whose standard deviation is 0.25. This is why the default limits are multiplied by factors computed from
@@ -74,6 +78,7 @@ from sklearn.svm import SVR
 from sklearn.utils._param_validation import Interval, make_constraint
 
 from ..spaces import Choice, Integer, Real
+from .pcr import PCR
 
 __all__ = [
     "NO_PROFILE",
@@ -117,8 +122,8 @@ def _unused_with_positive_coefficients(params: dict[str, Any]) -> tuple[str, ...
     return ("tol",) if params["positive"] else ()
 
 
-def _latent_variables(n_samples: int, n_features: int) -> dict[str, int]:
-    """Centered data with ``n`` samples have at most ``n - 1`` latent variables."""
+def _components(n_samples: int, n_features: int) -> dict[str, int]:
+    """Centered data with ``n`` samples have at most ``n - 1`` latent variables or principal components."""
     return {"n_components": max(1, min(n_samples - 1, n_features))}
 
 
@@ -154,6 +159,9 @@ class Profile:
         Whether ``space`` has a single integer, whose values are always all tried, whatever the search
         strategy. The order of its values is that of complexity, which allows the rule of one standard
         error.
+    components : str, default="latent variables"
+        What this integer counts, for the messages. The initials name the columns of the scores of a mid-level
+        fusion, such as ``LV1``.
     rescales : bool, default=False
         Whether the argument ``scale=True`` of the regressor autoscales the columns.
     needs_variation : bool, default=False
@@ -177,6 +185,7 @@ class Profile:
     inactive: Callable[[dict[str, Any]], tuple[str, ...]] | None = None
     limits: Callable[[int, int], dict[str, int]] | None = None
     exhaustive: bool = False
+    components: str = "latent variables"
     rescales: bool = False
     needs_variation: bool = False
     fewer_variables: bool = False
@@ -188,9 +197,17 @@ PROFILES: dict[type, Profile] = {
         space={"n_components": Integer(1, 10)},
         main=("n_components", "scale"),
         technical=("max_iter", "tol"),
-        limits=_latent_variables,
+        limits=_components,
         exhaustive=True,
         rescales=True,
+        needs_variation=True,
+    ),
+    PCR: Profile(
+        space={"n_components": Integer(1, 10)},
+        main=("n_components",),
+        limits=_components,
+        exhaustive=True,
+        components="principal components",
         needs_variation=True,
     ),
     SVR: Profile(

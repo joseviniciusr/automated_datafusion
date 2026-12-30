@@ -1,7 +1,8 @@
 # Mid-level fusion
 
-Each source is first summarized by a few scores, and a single model is fitted to the scores of all sources. The general
-aspects, such as arguments, optimization and results, are described in [Data fusion](fusion.md).
+Each source is first summarized by a few scores, and a single model is fitted to the scores of all sources. The scores are latent
+variables of PLS, by default, or [principal components](#pls-or-pcr). The general aspects, such as arguments, optimization and results, are
+described in [Data fusion](fusion.md).
 
 ```text
 xrf (100 x 700) --PLS, 5 latent variables--> 5 scores --+
@@ -31,7 +32,7 @@ print(result["xrf", "nir"].model.features)          # xrf:LV1, xrf:LV2, ..., nir
 
 Consider 100 samples, XRF with 700 channels and NIR with 300:
 
-1. **One extractor per source**, by default a PLS. The number of latent variables with the smallest RMSECV is selected for each
+1. **Extractor.** By default, a PLS is fitted to each source. The number of latent variables with the smallest RMSECV is selected for each
    source separately, from 1 to 10, with 5 folds. Suppose 5 for XRF and 3 for NIR.
 2. **Scores.** Each PLS converts its source into scores, the coordinates of the samples on the latent variables. XRF becomes
    a matrix of 100 × 5 and NIR one of 100 × 3.
@@ -44,76 +45,91 @@ are described in the next section, and step 5 in [Final model](#final-model).
 
 ## The extractor
 
-The extractor is an analysis of its own, whose only purpose is to summarize each source in a few columns that retain what is relevant
-to `y`. What suits this purpose may differ from what suits the final model, so that the extractor may have settings of its own, given
-with `PLSExtractor`.
+The extractor is an analysis of its own, whose only purpose is to summarize each source in a few columns that retain what is relevant.
+What suits this purpose may differ from what suits the final model, so that the extractor has settings of its own. There are two:
+
+- `PLSExtractor`, the default: the scores are the latent variables (LVs) of a PLS.
+- `PCRExtractor`: the scores are the principal components (PCs) of a principal component analysis (PCA).
+
+**One extractor serves all sources, and each source selects its own number of scores.** With `PLSExtractor((1, 15))`, XRF may end up with 5
+latent variables and NIR with 3. Only the preprocessing [may differ between the sources](#preprocessing).
 
 ### The defaults
 
-**Without any instruction, the extractor follows the same defaults as any other PLS of the package:**
+**Both extractors have the same defaults, which are those of any other PLS of the package:**
 
 | Setting | Default |
 |---|---|
-| Numbers of latent variables tried | **1 to 10**, all of them |
+| Numbers of LVs or PCs tried | **1 to 10**, all of them |
 | Criterion | **RMSECV**: the number with the smallest value is selected |
 | Folds | **5**, the same ones used by the sources and the combinations |
-| Scaling by the PLS | none (`scale=False`) |
+| Scaling of the variables | none; both center them |
 
 `MidLevelFusion()`, `MidLevelFusion(extractor=PLSExtractor())` and `MidLevelFusion(extractor=PLSRegression(scale=False))` are hence the
 same analysis.
 
-### Up to three PLS models
+### PLS or PCR
 
-A mid-level fusion may contain PLS models with three different roles. Most doubts about the settings are solved by knowing which one
-is meant:
+```python
+from auto_datafusion import PCRExtractor
 
-```text
-xrf --> extractor --> scores --+
-                               +--> final model --> result["xrf", "nir"]
-nir --> extractor --> scores --+
-
-xrf --> source on its own ------------------------> result["xrf"]     without fusion, for comparison
-nir --> source on its own ------------------------> result["nir"]
+components = MidLevelFusion(extractor=PCRExtractor(), **settings).run(X_cal, y_cal, X_test, y_test)
+print(components.n_scores)                                 # number of PCs of each source
+print(components.extractors["xrf"].search_history)         # RMSECV of each number, from 1 to 10
 ```
 
-| Role | Purpose | Settings | Where to see it |
-|---|---|---|---|
-| **Extractor**, one per source | provides the scores | `PLSExtractor`; what it does not declare follows the fusion | `result.extractors["xrf"]`, `result.n_scores` |
-| **Source on its own**, one per source | states the error without fusion, with which the fusions are compared | the `tuner` of the fusion | `result["xrf"]`, rows `source` of the ranking |
-| **Final model**, one per combination, only if `model` is a PLS | predicts `y` from the scores | the `tuner` of the fusion | `result["xrf", "nir"]` |
+| | `PLSExtractor` | `PCRExtractor` |
+|---|---|---|
+| What the scores describe | the variation of the source that is related to `y` | the largest variation of the source, whether or not it is related to `y` |
+| How the number is selected | RMSECV of the PLS | RMSECV of a linear regression between the scores and `y` |
+| Scores needed | usually fewer | usually more, because some components are not related to `y` |
+| Main risk | many LVs adapt to the noise of `y` | a relevant variation that is small may be left out |
+| Name in the results | `PLSRegression`, columns `xrf:LV1` | `PCR`, columns `xrf:PC1` |
 
-By default, the extractor and the source on its own are **the same model**, trained once.
-[They become two](#the-source-on-its-own) when the extractor has settings of its own.
+A PCA does not use `y`, so that it cannot tell by itself how many components matter. `PCRExtractor` therefore uses a **principal component
+regression** (PCR). For each source:
+
+1. The PCA of the spectra is computed.
+2. A linear regression is fitted between the scores and `y`, with 1 component, with 2, and so on up to 10.
+3. The RMSECV of each regression is calculated. In each fold, the PCA and the regression are computed again without the samples left out.
+4. The number with the smallest RMSECV is selected.
+5. The scores of these components, from the PCA of all calibration samples, are placed in the fused matrix.
+
+**The regression is not part of the fused matrix.** It selects the number of components and provides the error of the source on its own. A
+proportion of explained variance, such as 95 %, is not offered as a criterion: it says nothing about `y`, and the number of components that it
+gives depends mainly on the noise and on the preprocessing.
+
+Which one is better depends on the data. [A comparison with synthetic data](#which-extractor-and-how-many-scores) shows how to decide.
 
 ### How to give settings to the extractor
 
-Everything is optional in `PLSExtractor(n_components, criterion, cv, preprocessing, scale)`. In most cases, only the first argument is
-necessary, and the others keep the defaults above:
+Everything is optional in `PLSExtractor(n_components, criterion, cv, preprocessing, scale)` and in
+`PCRExtractor(n_components, criterion, cv, preprocessing)`. In most cases, only the first argument is necessary, and the others keep the
+defaults above. It is written in the same way in both:
 
-| You write | Latent variables of the extractor |
+| You write | Number of scores of each source |
 |---|---|
-| `PLSExtractor((1, 15))` | interval: the best number from 1 to 15 |
-| `PLSExtractor([2, 4, 6])` | options: the best of these three |
-| `PLSExtractor(6)` | always 6, without a search |
-| `{"xrf": PLSExtractor((1, 15)), "nir": PLSExtractor(3)}` | one instruction per source; all sources must be present |
+| `PCRExtractor((1, 15))` | interval: the best number from 1 to 15 |
+| `PCRExtractor([2, 4, 6])` | options: the best of these three |
+| `PCRExtractor(6)` | always 6, without a search |
 
 ```python
 from auto_datafusion import PLSExtractor
 from sklearn.cross_decomposition import PLSRegression
 
 fusion = MidLevelFusion(
-    model=PLSRegression(scale=False),                                      # final model: 1 to 10
-    extractor={"xrf": PLSExtractor((1, 15)), "nir": PLSExtractor(3)},
+    model=PLSRegression(scale=False),              # final model: 1 to 10 latent variables
+    extractor=PLSExtractor((1, 15)),               # each source: 1 to 15 latent variables
     **settings,
 )
 separate = fusion.run(X_cal, y_cal, X_test, y_test)
 
-print(separate.n_scores)                                       # NIR: 3
+print(separate.n_scores)                                       # the number selected for each source
 print(separate.extractors["xrf"].search_history)               # 15 numbers, from 1 to 15
 print(separate["xrf", "nir"].best_params)                      # latent variables of the final model
 ```
 
-The messages show the extractors separately, and the ranking states the number of scores of each source in the column `source_models`.
+The ranking states the number of scores of each source in the column `source_models`.
 
 ### Where each setting comes from
 
@@ -121,43 +137,46 @@ Each setting is decided **separately**, by the first of these places that states
 
 | Setting | 1. Extractor | 2. Fusion | 3. Default |
 |---|---|---|---|
-| Latent variables | `PLSExtractor((1, 15))` | entry `"PLSRegression"` in the `space` of the tuner | 1 to 10 |
+| Number of scores | `PLSExtractor((1, 15))` or `PCRExtractor((1, 15))` | entry `"PLSRegression"` or `"PCR"` in the `space` of the tuner | 1 to 10 |
 | Criterion | `criterion="maecv"` | `Tuner(criterion=...)` | RMSECV |
-| Folds that select the latent variables | `cv=10` | `cv` of `MidLevelFusion` | 5 |
-| Scaling by the PLS | `scale=True` | entry `"PLSRegression"` in the `space` of the tuner | `False` |
+| Folds that select the number | `cv=10` | `cv` of `MidLevelFusion` | 5 |
+| Scaling by the PLS | `scale=True`, only in `PLSExtractor` | entry `"PLSRegression"` in the `space` of the tuner | `False` |
 
 If only the interval is declared, the criterion and the folds are thus still those of the fusion. The strategy of the tuner, such as
-`GeneticSearch()`, does not matter to the extractor: all numbers of latent variables are always tried.
+`GeneticSearch()`, does not matter to the extractor: all numbers are always tried.
 
-The next table shows the outcome when **the final model is also a PLS**, the case in which the settings are most easily confused.
-"Same" means that the source on its own is the extractor itself.
+The next table shows the outcome when **the final model is a PLS**, the case in which the settings are most easily confused:
 
 <!-- cases of the extractor -->
 
-| `extractor` | `tuner` | Extractor | Source on its own | Final model |
-|---|---|---|---|---|
-| omitted | omitted | 1 to 10 | same | 1 to 10 |
-| `PLSExtractor((1, 15))` | omitted | 1 to 15 | 1 to 10 | 1 to 10 |
-| `PLSExtractor([2, 4, 6])` | omitted | 2, 4 or 6 | 1 to 10 | 1 to 10 |
-| `PLSExtractor(6)` | omitted | 6 | 1 to 10 | 1 to 10 |
-| omitted | `Tuner(space={"PLSRegression": {"n_components": (1, 3)}})` | 1 to 3 | same | 1 to 3 |
-| `PLSExtractor((1, 15))` | `Tuner(space={"PLSRegression": {"n_components": (1, 3)}})` | 1 to 15 | 1 to 3 | 1 to 3 |
-| `PLSExtractor(6)` | `Tuner(space={"PLSRegression": {"n_components": (1, 3)}})` | 6 | 1 to 3 | 1 to 3 |
-| omitted | `Tuner(space={"PLSRegression": {}})` | 2, with a warning | same | number of `model` |
-| `PLSExtractor((1, 15))` | `Tuner(space={"PLSRegression": {}})` | 1 to 15 | same | number of `model` |
-| `PLSExtractor(6)` | `Tuner(space={"PLSRegression": {}})` | 6 | same | number of `model` |
-| omitted | `None` | 2, with a warning | same | number of `model` |
-| `PLSExtractor((1, 15))` | `None` | 1 to 15 | same | number of `model` |
-| `PLSExtractor(6)` | `None` | 6 | same | number of `model` |
+| `extractor` | `tuner` | Extractor | Final model |
+|---|---|---|---|
+| omitted | omitted | 1 to 10 LVs | 1 to 10 |
+| `PLSExtractor((1, 15))` | omitted | 1 to 15 LVs | 1 to 10 |
+| `PLSExtractor([2, 4, 6])` | omitted | 2, 4 or 6 LVs | 1 to 10 |
+| `PLSExtractor(6)` | omitted | 6 LVs | 1 to 10 |
+| omitted | `Tuner(space={"PLSRegression": {"n_components": (1, 3)}})` | 1 to 3 LVs | 1 to 3 |
+| `PLSExtractor((1, 15))` | `Tuner(space={"PLSRegression": {"n_components": (1, 3)}})` | 1 to 15 LVs | 1 to 3 |
+| `PLSExtractor(6)` | `Tuner(space={"PLSRegression": {"n_components": (1, 3)}})` | 6 LVs | 1 to 3 |
+| omitted | `Tuner(space={"PLSRegression": {}})` | 2 LVs, with a warning | number of `model` |
+| `PLSExtractor((1, 15))` | `Tuner(space={"PLSRegression": {}})` | 1 to 15 LVs | number of `model` |
+| `PLSExtractor(6)` | `Tuner(space={"PLSRegression": {}})` | 6 LVs | number of `model` |
+| omitted | `None` | 2 LVs, with a warning | number of `model` |
+| `PLSExtractor((1, 15))` | `None` | 1 to 15 LVs | number of `model` |
+| `PLSExtractor(6)` | `None` | 6 LVs | number of `model` |
+| `PCRExtractor()` | omitted | 1 to 10 PCs | 1 to 10 |
+| `PCRExtractor((1, 15))` | omitted | 1 to 15 PCs | 1 to 10 |
+| `PCRExtractor(6)` | omitted | 6 PCs | 1 to 10 |
+| `PCRExtractor()` | `Tuner(space={"PLSRegression": {"n_components": (1, 3)}})` | 1 to 10 PCs | 1 to 3 |
+| `PCRExtractor()` | `Tuner(space={"PCR": {"n_components": (1, 5)}})` | 1 to 5 PCs | 1 to 10 |
+| `PCRExtractor((1, 15))` | `None` | 1 to 15 PCs | number of `model` |
+| `PCRExtractor()` | `None` | 2 PCs, with a warning | number of `model` |
 
 - "Number of `model`" is what you write in the final model, such as 3 in `MidLevelFusion(model=PLSRegression(3, scale=False))`.
 - The final model never tries more latent variables than the scores that it receives. If the interval is larger, it is reduced.
-- With `tuner=None`, only what is declared in the extractor is optimized. If nothing is declared either, the extractor uses 2 latent variables,
-  the default of scikit-learn, with a warning.
-- With another final model, such as `LinearRegression()` or `SVR()`, the first two columns of results are the same.
-
-> **The source on its own follows the tuner.** An interval written for the final model, such as `(1, 3)` in the table, hence also limits
-> the PLS with which the fusions are compared.
+- With `tuner=None`, only what is declared in the extractor is optimized. If nothing is declared either, the extractor uses 2 components, with
+  a warning.
+- The entry `"PLSRegression"` applies to the extractor **and** to a final PLS. To separate them, declare the numbers in the extractor.
 
 ### Criterion and folds of the extractor
 
@@ -172,8 +191,8 @@ print(special.extractors["xrf"].search_history.columns.tolist())      # n_compon
 print(special.ranking[["combination", "n_folds", "RMSE_cv"]])         # still 5 folds and RMSECV
 ```
 
-- They act **only on the choice of the number of latent variables**. The errors of the ranking always come from the folds of the fusion.
-  Otherwise, the models of the ranking would have been evaluated with different samples.
+- They act **only on the choice of the number of scores**. The errors of the ranking always come from the folds of the fusion. Otherwise, the
+  models of the ranking would have been evaluated with different samples.
 - They need something to choose. With a fixed number, such as `PLSExtractor(6, cv=10)`, they have no effect, and a warning says so.
 - They are seldom necessary. In 600 synthetic datasets, selecting the latent variables by MAECV with 10 folds changed the numbers, but the
   error with new samples remained about the same (from -0.4 % to +2.4 % on average, according to the type of data).
@@ -197,81 +216,130 @@ measurements of a sample. To use other folds in the extractor, give another spli
 
 ### The source on its own
 
-The ranking compares each fusion with the best source on its own (`improvement_pct`). The comparison is fair only if the source is
-represented by a good individual model.
+The PLS or the PCR that provides the scores also predicts `y` by itself, without fusion. **The source on its own is always this model**, whatever
+the settings and whatever the final model. No other model is trained for the comparison.
 
-If the extractor declares its latent variables, criterion or folds, it is no longer necessarily such a model. An extractor fixed at 8
-latent variables may provide useful scores and, at the same time, be a poor regression model of its source. For this reason, **a
-separate PLS is then optimized by the tuner** for each source, with the preprocessing and the scaling of the extractor. It takes no
-part in the fusions.
+```text
+xrf --> extractor --+--> scores --------------------------+
+                    |                                     +--> final model --> result["xrf", "nir"]
+                    +--> prediction of y: result["xrf"]   |
+                                                          |
+nir --> extractor --+--> scores --------------------------+
+                    |
+                    +--> prediction of y: result["nir"]
+```
 
-The table shows the average gain in relation to the best source, in 20 synthetic datasets of each type, if the reference were the
-extractor itself and with the separate reference:
+`improvement_pct` compares each fusion with the best source on its own. It answers one question: **with this extraction, how much is gained by
+joining the sources?** The comparison is fair, because both errors come from the same extraction and the same folds.
 
-<!-- table: extractor_reference -->
+It does **not** tell which extractor is better, because each extractor has its own reference. The next table contains the average of 20
+synthetic datasets with much noise. The errors are divided by the standard deviation of `y`:
 
-| Sources | Extractor | Gain over the extractor itself | Gain over the separate reference (this library) |
-| --- | --- | --- | --- |
-| little noise | `PLSExtractor((5, 15))` | +59.5 % | +57.9 % |
-| little noise | `PLSExtractor(8)` | +62.7 % | +54.5 % |
-| much noise | `PLSExtractor((5, 15))` | +14.0 % | +0.4 % |
-| much noise | `PLSExtractor(8)` | +17.4 % | -8.8 % |
+<!-- table: extractor_gain -->
+
+| Extractor | Best source: RMSECV | Fusion: RMSECV | `improvement_pct` | Fusion: RMSEP |
+| --- | --- | --- | --- | --- |
+| `PLSExtractor()`, 1 to 10 | 0.832 | 0.721 | +13.3 % | 0.735 |
+| `PLSExtractor(6)` | 1.011 | 0.854 | +15.7 % | 0.834 |
+| `PLSExtractor(8)` | 1.093 | 0.905 | +17.4 % | 0.871 |
 
 <!-- end of table -->
 
-With little noise, both references lead to the same conclusion. With much noise, they do not: an extractor fixed at 8 latent variables would
-seem to improve the best source by 17 %, although the fusion is 9 % **worse** than a good PLS of that source. The separate reference shows it.
+With 8 latent variables, the gain is the largest, and the fusion is the worst. The additional latent variables harmed the source on its own even
+more than they harmed the fusion. This is not a methodological problem, and the gain is correct in the three rows. It is only the answer to
+another question:
 
-- `result["xrf"]` is always the source on its own, and `result.extractors["xrf"]` is always the extractor. If the extractor has no
-  settings of its own, both are the same model.
-- With `tuner=None`, or with an empty entry for PLS, nothing optimizes a separate reference. The extractor is then the reference as well.
-- The separate reference adds one optimization per source, that is, 5 fits of PLS, one per fold.
+| Question | What to compare |
+|---|---|
+| Is it worth joining the sources, with this extractor? | `improvement_pct` |
+| Which extractor, or which number of scores, is better? | the RMSECV of the fusions, `RMSE_cv` in the ranking |
+| Is the fusion better than a good individual model? | the RMSECV of the fusion and that of the sources with their best settings, e.g. those of `MidLevelFusion()` |
 
-### Which interval to use
+The third question matters when the number of scores is fixed. In the last row of the table, the fusion (0.905) is better than the sources with 8
+latent variables (1.093), but not than the best source of the first row (0.832).
 
-Start with the default. The next table contains the average of 20 synthetic datasets of each type, with three sources, 100 calibration
-samples and `LinearRegression()` as the final model. The errors are divided by the standard deviation of `y`:
+If the extractor has its own `cv`, the number of scores is selected in those folds, and the error of the same model is then measured in the folds
+of the fusion. `result.extractors["xrf"]` contains the first evaluation, with the numbers tried, and `result["xrf"]` contains the second one.
+Without its own `cv`, both are the same.
 
-<!-- table: extractor_interval -->
+### Which extractor and how many scores
 
-| Extractor | Little noise: LVs per source | Little noise: RMSECV | Little noise: RMSEP | Much noise: LVs per source | Much noise: RMSECV | Much noise: RMSEP |
+Start with the default. The next tables contain the average of 20 synthetic datasets of each type, with three sources, 100 calibration
+samples and `LinearRegression()` as the final model. The errors are those of the fusion, divided by the standard deviation of `y`.
+
+Sources with little noise:
+
+<!-- table: extractor_little_noise -->
+
+| Numbers tried | PLS: LVs per source | PLS: RMSECV | PLS: RMSEP | PCR: PCs per source | PCR: RMSECV | PCR: RMSEP |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 to 3 | 2.4 | 0.481 | 0.455 | 1.4 | 0.721 | 0.735 |
-| **1 to 10**, the default | 3.0 | 0.424 | 0.413 | 1.4 | 0.721 | 0.735 |
-| 1 to 15 | 3.0 | 0.424 | 0.413 | 1.4 | 0.721 | 0.735 |
-| 5 to 15 | 5.2 | 0.320 | 0.327 | 5.0 | 0.829 | 0.799 |
-| 8, fixed | 8.0 | 0.346 | 0.308 | 8.0 | 0.905 | 0.871 |
+| **1 to 10**, the default | 3.0 | 0.424 | 0.413 | 6.2 | 0.284 | 0.272 |
+| 1 to 15 | 3.0 | 0.424 | 0.413 | 7.0 | 0.288 | 0.275 |
+| 5 to 15 | 5.2 | 0.320 | 0.327 | 7.3 | 0.266 | 0.254 |
+| 3, fixed | 3.0 | 0.439 | 0.413 | 3.0 | 0.679 | 0.649 |
+| 6, fixed | 6.0 | 0.328 | 0.320 | 6.0 | 0.260 | 0.249 |
+| 10, fixed | 10.0 | 0.441 | 0.364 | 10.0 | 0.275 | 0.260 |
 
 <!-- end of table -->
 
-- **Raising only the upper limit changed nothing.** The extractor selects the number with the smallest RMSECV of the source on its own, which did
-  not exceed 10 here. An interval such as `(1, 15)` is useful only if the numbers selected with the default are close to 10.
-- **With little noise, more scores helped.** Requiring at least 5 reduced the RMSEP from 0.413 to 0.327. Part of what a source knows is only
-  useful together with the other sources, and is lost if the source is optimized on its own.
-- **With much noise, more scores harmed.** The same interval increased the RMSEP from 0.735 to 0.799, and 8 fixed latent variables to 0.871,
-  because the additional scores contain mainly noise.
-- In both types of data, the RMSECV of the fusion indicated correctly whether the default or the interval from 5 to 15 was better.
+Sources with much noise:
 
-To decide with your own data, compare the **RMSECV of the fusions**, and never the error of the test set:
+<!-- table: extractor_much_noise -->
+
+| Numbers tried | PLS: LVs per source | PLS: RMSECV | PLS: RMSEP | PCR: PCs per source | PCR: RMSECV | PCR: RMSEP |
+| --- | --- | --- | --- | --- | --- | --- |
+| **1 to 10**, the default | 1.4 | 0.721 | 0.735 | 7.0 | 0.672 | 0.666 |
+| 1 to 15 | 1.4 | 0.721 | 0.735 | 8.3 | 0.672 | 0.667 |
+| 5 to 15 | 5.0 | 0.829 | 0.799 | 9.1 | 0.675 | 0.659 |
+| 3, fixed | 3.0 | 0.768 | 0.742 | 3.0 | 0.792 | 0.781 |
+| 6, fixed | 6.0 | 0.854 | 0.834 | 6.0 | 0.717 | 0.701 |
+| 10, fixed | 10.0 | 0.962 | 0.908 | 10.0 | 0.670 | 0.644 |
+
+<!-- end of table -->
+
+- **PCR needs more scores.** By default, it selected 6 to 7 components per source, against 1 to 3 latent variables of PLS. A limit that is
+  sufficient for PLS may hence be too small for PCR: with little noise, 3 fixed components gave the largest error of the table.
+- **PCR was better here, but this is not a general rule.** These sources are mixtures of a few components with large variance, some of which
+  define `y`, and this structure favors a PCA. If what matters to `y` is a small variation of the spectra, PLS tends to find it earlier.
+- **Raising only the upper limit changed little.** An interval such as `(1, 15)` is useful only if the numbers selected with the default are
+  close to 10.
+- **A fixed number may help.** The search selects the best number for the source on its own, whereas a fusion may use more scores: part of what
+  a source knows is only useful together with the others. With little noise, 6 fixed latent variables reduced the RMSEP of PLS from 0.413 to
+  0.320. Six is the true number of components of these sources, which is not known in real data.
+- **A fixed number may also harm.** With much noise, the same 6 latent variables increased the RMSEP from 0.735 to 0.834. The number is the same
+  for all sources, and no search corrects it.
+- **The RMSECV of the fusion indicated the best option.** In both tables, the row and extractor with the smallest RMSECV also had the smallest
+  RMSEP.
+
+To decide with your own data, compare a few options by the **RMSECV of the fusions**, and never by the error of the test set or by
+`improvement_pct`:
 
 ```python
-options = {"1 to 10": PLSExtractor(), "1 to 15": PLSExtractor((1, 15)), "5 to 15": PLSExtractor((5, 15))}
+options = {
+    "PLS, 1 to 10": PLSExtractor(),
+    "PLS, 6": PLSExtractor(6),
+    "PCR, 1 to 10": PCRExtractor(),
+    "PCR, 6": PCRExtractor(6),
+}
 for label, extractor in options.items():
     tried = MidLevelFusion(extractor=extractor, **settings).run(X_cal, y_cal)
     print(label, tried.n_scores, round(tried.best.metrics.at["cv", "RMSE"], 3))
 ```
 
-These data have little noise, and the third option has the smallest RMSECV.
+Compare few options: the smallest RMSECV of many attempts is [optimistic](concepts.md#not-nested).
 
 ### Common mistakes
 
 | You write | What happens | What to write |
 |---|---|---|
+| `extractor={"xrf": PLSExtractor((1, 15)), "nir": PLSExtractor(3)}`, or a list | error: a single extractor serves all sources | `PLSExtractor((1, 15))`; each source selects its own number |
+| `PCRExtractor(0.95)` | error: a proportion of explained variance is not accepted | `PCRExtractor((1, 10))`, or a fixed number |
+| `PLSExtractor(15)` with a source of 12 variables | error: this source accepts at most 12 | a number up to 12, or `PLSExtractor((1, 15))`, which is reduced in that source |
 | `extractor=PLSRegression(6, scale=False)` | the 6 is ignored, with a warning, because the tuner optimizes PLS | `PLSExtractor(6)` |
 | `extractor=PLSRegression(2, scale=False)` | the 2 is ignored **without a warning**, because it is the default of scikit-learn and cannot be told apart | `PLSExtractor(2)` |
-| `extractor=PLSRegression(scale=False)` with `space={"PLSRegression": {"n_components": (1, 15)}}` | the interval applies to the extractor, to the source on its own **and** to a final PLS | `PLSExtractor((1, 15))` |
-| `extractor=Tuner(...)`, or a list | error | one `PLSExtractor`, or a dictionary with one per source |
-| `space={"PLSExtractor": ...}` | error: `space` refers to models | the interval in the extractor itself |
+| `extractor=PLSRegression(scale=False)` with `space={"PLSRegression": {"n_components": (1, 15)}}` | the interval applies to the extractor **and** to a final PLS | `PLSExtractor((1, 15))` |
+| `extractor=Tuner(...)` | error | `PLSExtractor` or `PCRExtractor` |
+| `space={"PCRExtractor": ...}` | error: `space` refers to models | the interval in the extractor itself |
 | `model=PLSExtractor()`, `Tuner(PLSExtractor())` | error: it contains settings and is not a model | `PLSRegression(scale=False)` |
 
 ## Final model
@@ -283,7 +351,7 @@ These data have little noise, and the third option has the smallest RMSECV.
 | `SVR()` | allows curved relations between scores and `y` |
 | `RandomForestRegressor()` | creates rules such as "if LV1 of XRF > 2"; does not predict values outside the range of calibration |
 
-`LinearRegression` needs fewer scores than samples. The number of scores is known only after the PLS models are optimized. If the
+`LinearRegression` needs fewer scores than samples. The number of scores is known only after the extractors are optimized. If the
 limit is exceeded, a warning is issued, the combination is registered in `result.failures` and the others continue. The same occurs if a final
 PLS with a fixed number of latent variables, such as `PLSRegression(5, scale=False)` with `tuner=None`, receives fewer scores than this number.
 
@@ -292,8 +360,9 @@ PLS with a fixed number of latent variables, such as `PLSRegression(5, scale=Fal
 PLS uses `y` to find the latent variables. Scores computed once, with all samples, hence already contain information about
 the samples that are going to be left out. The cross-validation would then be optimistic.
 
-This library fits the PLS of each source **again within each fold**, only with the training samples of that fold, keeping
-the number of latent variables. The next table shows the difference. The target consists of **random numbers**, without any
+This library fits the extractor of each source **again within each fold**, only with the training samples of that fold, keeping
+the number of scores. The same applies to a PCA, whose components depend on the samples, although not on `y`. After the validation, the final
+model uses the extractors fitted to all calibration samples. The next table shows the difference. The target consists of **random numbers**, without any
 relation to the data. A correct validation has to find an R2 close to zero or negative. The sources have 300 variables and
 80 samples, and the experiment was repeated with eight datasets.
 
@@ -346,22 +415,23 @@ within each fold when the error is measured.
 | `fused_preprocessing` | on the scores |
 
 The default extractor centers the data by itself, but does not scale them. Unlike what occurs at the low level, a scaling step such as
-`PoissonScaler` is preserved, because it acts within the PLS of its source. With `PLSExtractor(scale=True)`, which
+`PoissonScaler` is preserved, because it acts before the scores are computed. This also applies to `PCRExtractor`, in which the variables with
+the largest variance determine the components: use `AutoScaler()` if the variables have different units. With `PLSExtractor(scale=True)`, which
 [autoscales the variables](models.md#plsregression-autoscales-the-variables), it would be canceled, with a warning.
 
 ```python
 from auto_datafusion import AutoScaler, PoissonScaler, SNV
 
 fusion = MidLevelFusion(
-    extractor={"xrf": PLSExtractor(), "nir": PLSExtractor(preprocessing=AutoScaler())},
-    preprocessing={"xrf": PoissonScaler(), "nir": SNV()},     # NIR: first SNV, then AutoScaler
+    extractor=PCRExtractor(),
+    preprocessing={"xrf": PoissonScaler(), "nir": [SNV(), AutoScaler()]},     # different steps in each source
     **settings,
 )
 print(fusion.run(X_cal, y_cal).n_scores)
 ```
 
-A step common to all sources, or that you consider part of the data, belongs to `preprocessing`. A step that exists only for the
-extractor belongs to it. The separate reference, if there is one, receives both.
+The steps of the extractor, as in `PLSExtractor(preprocessing=AutoScaler())`, are the same for all sources and are executed after those of
+the fusion. What differs between the sources belongs to `preprocessing`.
 
 ## Interpretation
 
@@ -377,29 +447,41 @@ loadings = model.source_models_["xrf"].estimator_.x_loadings_     # 60 channels 
 vip = vip_scores(model.source_models_["xrf"])                     # relevant channels of XRF
 ```
 
+`vip_scores` applies only to PLS. With `PCRExtractor`, the PCA of each source contains the loadings and the variance of each component:
+
+```python
+pca = components["xrf"].model.estimator_.pca_
+
+print(pca.explained_variance_ratio_)        # proportion of the variance of XRF in each component
+print(pca.components_.shape)                # loadings: components x 60 channels
+```
+
+A component with a small proportion of the variance is not necessarily irrelevant: its importance to `y` is given by the coefficients of the
+final model.
+
 With `RandomForestRegressor` as the final model, use `model.estimator_.feature_importances_` instead of the coefficients. To
 obtain the contribution of each original channel to the final prediction, use [SHAP with `join`](fusion.md#join-and-shap).
 
 ## Other extractors
 
-Any regressor with the method `transform` may be given in `extractor`. PLS is the recommended one, and the only one of scikit-learn that gives
-several scores for a single target. Others need a small class, such as this principal component regression. They follow the tuner, through
-the entry of their class in `space`:
+Any regressor with the method `transform` may be given in `extractor`, and is also used for all sources. It follows the tuner, through the entry of
+its class in `space`. This example retains curved relations between the variables, with a kernel PCA:
 
 ```python
+from auto_datafusion import Regressor, Tuner
 from sklearn.base import BaseEstimator, RegressorMixin
-from sklearn.decomposition import PCA
+from sklearn.decomposition import KernelPCA
 from sklearn.linear_model import LinearRegression
 
 
-class PCR(RegressorMixin, BaseEstimator):
-    """Principal component regression."""
+class KernelPCR(RegressorMixin, BaseEstimator):
+    """Regression between the scores of a kernel PCA and the target."""
 
     def __init__(self, n_components=2):
         self.n_components = n_components
 
     def fit(self, X, y):
-        self.pca_ = PCA(self.n_components).fit(X)
+        self.pca_ = KernelPCA(self.n_components, kernel="rbf").fit(X)
         self.regression_ = LinearRegression().fit(self.pca_.transform(X), y)
         return self
 
@@ -410,10 +492,9 @@ class PCR(RegressorMixin, BaseEstimator):
         return self.regression_.predict(self.transform(X))
 
 
-from auto_datafusion import Tuner
-
-tuner = Tuner(space={"PCR": {"n_components": (1, 10)}})
-print(MidLevelFusion(extractor=PCR(), tuner=tuner, **settings).run(X_cal, y_cal).n_scores)
+extractor = Regressor(KernelPCR(), AutoScaler())
+tuner = Tuner(space={"KernelPCR": {"n_components": [2, 4, 6, 8, 10]}})
+print(MidLevelFusion(extractor=extractor, tuner=tuner, **settings).run(X_cal, y_cal).n_scores)
 ```
 
 The [profile of a model](models.md#profile-of-a-model) makes the entry in `space` unnecessary.

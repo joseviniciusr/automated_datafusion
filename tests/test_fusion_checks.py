@@ -99,13 +99,12 @@ def test_wrong_arguments(sources, fits, readable, fusion, case):
 
 SPECIFIC = {
     "mid-none": (MID, {"extractor": None}, "extractor is indispensable"),
-    "mid-list": (MID, {"extractor": [pls_model()]}, "one model for all sources, or a dictionary"),
+    "mid-list": (MID, {"extractor": [pls_model()]}, "a single extractor, used for all sources, got list"),
     "mid-scores": (MID, {"extractor": svr_model()}, "does not provide scores.*HighLevelFusion"),
-    "mid-missing": (MID, {"extractor": {"a": pls_model()}}, "sources 'b', 'c'"),
-    "mid-unknown": (
+    "mid-by-source": (
         MID,
-        {"extractor": dict.fromkeys("abcd", pls_model())},
-        "extractor mentions the source 'd'",
+        {"extractor": dict.fromkeys("abc", pls_model())},
+        "a single extractor, used for all sources, got dict",
     ),
     "mid-poisson": (MID, {"fused_preprocessing": PoissonScaler()}, "PoissonScaler received data"),
     "high-none": (HIGH, {"source_models": None}, "source_models is indispensable"),
@@ -176,7 +175,7 @@ SPECIFIC = {
                 search=GridSearch(one_standard_error=True), space={"PLSRegression": {"n_components": 3}}
             )
         },
-        "PLSRegression, which is not optimized in this fusion",
+        "applies only to the number of latent variables of PLSRegression.*not optimized in this fusion",
     ),
     "high-fixed-for-all": (
         HIGH,

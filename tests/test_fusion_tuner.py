@@ -333,7 +333,7 @@ def test_explicit_decisions_do_not_generate_warnings(sources):
         {"model": svr_model(C=5, epsilon=1), "tuner": only(SVR={"gamma": (0.1, 1)})},
         {"model": svr_model(C=5, epsilon=1), "tuner": Tuner(space={"SVR": {}})},
         {"model": pls_model(3), "tuner": None},
-        {"fusion": MidLevelFusion, "extractor": {"a": pls_model(4), "b": pls_model(3)}, "tuner": None},
+        {"fusion": MidLevelFusion, "extractor": pls_model(4), "tuner": None},
         {"model": pls_model(3), "tuner": Tuner(space={"PLSRegression": {}})},
         {"tuner": Tuner(space={"PLSRegression": {"n_components": 2}})},
     ):

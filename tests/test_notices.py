@@ -389,7 +389,6 @@ PLACES = {
     "low": (LOW, lambda model: {"model": model}, "model"),
     "mid": (MID, lambda model: {"model": model}, "model"),
     "mid-extractor": (MID, lambda model: {"extractor": model}, "extractor"),
-    "mid-source": (MID, lambda model: {"extractor": {"a": P(), "b": model}}, r"extractor\['b'\]"),
     "high": (HIGH, lambda model: {"model": model}, "model"),
     "high-sources": (HIGH, lambda model: {"source_models": model}, "source_models"),
     "high-source": (HIGH, lambda model: {"source_models": {"a": M(), "b": model}}, r"source_models\['b'\]"),
@@ -481,8 +480,6 @@ def test_fusion_explains_the_values_nobody_chose(sources, observe, name, place):
         # The other models receive a number, so that only the one examined is left to the library.
         others = {"extractor": P(3)} if place == "mid" else {"source_models": P(3)} if place == "high" else {}
         given = {**others, **arguments(model)}
-        if place == "mid-source":
-            given["extractor"]["a"] = P(3)
         found = observe(lambda tuner=tuner, given=given: fuse(sources, fusion, tuner, **given))
         about = [text for text in found.warnings if text.startswith(owner)]
         start = rf"^{owner} \({where}\) is going to use"
@@ -493,8 +490,9 @@ def test_fusion_explains_the_values_nobody_chose(sources, observe, name, place):
 def test_one_warning_lists_all_places(sources, observe):
     """Identical explanations are joined, and different ones are not."""
     models = {"a": P(), "b": P(3), "c": P()}
-    found = observe(lambda: fuse(sources, MID, None, "abc", extractor=models)).warnings
-    matches(found, [r"^PLSRegression \(extractor\['a'\], extractor\['c'\]\) is going to use n_components=2"])
+    found = observe(lambda: fuse(sources, HIGH, None, "abc", source_models=models)).warnings
+    where = r"source_models\['a'\], source_models\['c'\]"
+    matches(found, [rf"^PLSRegression \({where}\) is going to use n_components=2"])
     models = {"a": S(C=10, epsilon=0.2), "b": S(C=50, epsilon=0.2), "c": S(C=10, epsilon=0.2)}
     tuner = Tuner(space={"SVR": {"C": 50, "gamma": (0.1, 1)}}, search=FEW)
     found = observe(lambda: fuse(sources, HIGH, tuner, "abc", source_models=models)).warnings
@@ -819,8 +817,7 @@ def test_explanations_do_not_change_the_numbers(small, observe, case):
 
 
 def test_explanations_do_not_change_a_fusion(sources, observe):
-    extractor = {"a": P(4), "b": P(4)}
-    given = observe(lambda: fuse(sources, MID, Tuner(), extractor=extractor))
+    given = observe(lambda: fuse(sources, MID, Tuner(), extractor=P(4)))
     clean = observe(lambda: fuse(sources, MID, Tuner(), extractor=P()))
     assert len(given.warnings) == 1 and clean.warnings == []
     pd.testing.assert_frame_equal(given.result.ranking, clean.result.ranking)

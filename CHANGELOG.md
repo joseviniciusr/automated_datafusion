@@ -8,8 +8,9 @@ First version of the package. It covers regression with individual models and wi
 
 - Data fusion at three levels: `LowLevelFusion`, `MidLevelFusion` and `HighLevelFusion`, with `FusionResult`, `FusedModel`
   and `compare_levels`.
-- `PLSExtractor`, which gives the extractor of the mid level its own latent variables, criterion, folds and preprocessing. They prevail over
-  the tuner of the fusion. `result.extractors` describes the models that provide the scores.
+- `PLSExtractor` and `PCRExtractor`, the extractors of the mid level: latent variables of PLS or principal components, selected by the
+  cross-validation error of a regression. Their numbers of scores, criterion, folds and preprocessing prevail over the tuner of the fusion.
+  `result.extractors` describes the models that provide the scores, which also represent the sources on their own.
 - `gather_results`, which joins results of several levels, targets and individual models, identifies each row and writes
   `ranking.csv` and `predictions.csv`.
 - `Regressor`, which joins any regressor with the conventions of scikit-learn to its preprocessing, with or without optimization and at

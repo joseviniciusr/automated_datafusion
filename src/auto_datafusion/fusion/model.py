@@ -78,7 +78,7 @@ class FusedModel:
     final_model_ : Regressor
         Final model of this package. PLS offers, for instance, ``vip_scores()``.
     source_models_ : dict of str to Regressor
-        Model of each source: the PLS that provides the scores (mid level) or the one that provides
+        Model of each source: the extractor that provides the scores (mid level) or the one that provides
         the predictions (high level). Empty at low level.
     source_preprocessing_ : dict of str to PreprocessingChain or None
         Fitted preprocessing of each source; ``None`` for sources without preprocessing.
@@ -277,6 +277,8 @@ class FusedModel:
         if self._stage.method == "predict":
             return ["prediction"]
         if self.level != "low":
-            return [f"LV{number}" for number in range(1, width + 1)]
+            words = self.source_models_[name].profile.components.split()
+            initials = "".join(word[0].upper() for word in words)  # LV or PC
+            return [f"{initials}{number}" for number in range(1, width + 1)]
         labels = self._layout.labels[name]
         return labels if len(labels) == width else list(range(1, width + 1))

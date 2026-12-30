@@ -138,11 +138,11 @@ def outcome(monkeypatch, caplog):
         messages = [record.getMessage() for record in caplog.records]
         places = {}
         if error is None and "Fusion" in row:
-            places = {**{name: [result[name]] for name in _data()[0]}, "fusion": [result.best]}
-            places["sources"] = [result[name] for name in _data()[0]]
+            # At the mid level, the extractor and the source on its own are the same model.
+            places = {name: [result[name]] for name in _data()[0]}
             for name, extractor in (result.extractors or {}).items():
-                places[f"extractor of {name}"] = [extractor]
-                places.setdefault("extractors", []).append(extractor)
+                places[name].append(extractor)
+            places |= {"sources": [each for group in places.values() for each in group], "fusion": [result.best]}
         elif error is None:
             places = {"": [result]}
         return SimpleNamespace(error=error, warnings=texts, messages=messages, result=result, places=places)

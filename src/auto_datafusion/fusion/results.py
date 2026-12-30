@@ -96,10 +96,10 @@ class FusionResult(SavedResult):
     n_scores : dict of str to int or None
         Mid level only. Number of scores that each source provides.
     extractors : dict of str to ModelResult or None
-        Mid level only. Extractor of each source: selected number of latent variables, candidates and trained
-        model, whose method ``transform`` computes the scores. If the extractor has settings of its own, the
-        source on its own (``sources``) is another model, and the figures of merit of the extractor come from
-        the folds in which it was chosen.
+        Mid level only. Extractor of each source: selected number of scores, candidates and trained model, whose
+        method ``transform`` computes the scores. It is also the model of the source on its own (``sources``). The
+        only difference is that, if the extractor has folds of its own, the figures of merit found here come from
+        them, and those of ``sources`` always come from the folds of the fusion.
 
     Attributes
     ----------

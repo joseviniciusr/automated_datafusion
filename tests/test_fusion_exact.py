@@ -91,13 +91,13 @@ FIXED = {"a": 4, "b": 3, "c": 2}
 @pytest.mark.parametrize("tuner", [Tuner(), None, Tuner(space={"PLSRegression": {}})], ids=["on", "off", "empty"])
 @pytest.mark.parametrize("scale", [False, True])
 def test_mid_level(sources, tuner, scale):
-    """Without optimization, each source uses the number of latent variables of its own model."""
+    """Without optimization, all sources use the number of latent variables of the extractor."""
     X, y, new, y_new = arrays(sources)
     searched = tuner is not None and tuner.space is None
-    given = {name: pls_model(k, scale=scale) for name, k in FIXED.items()}
-    given = {"extractor": pls_model(scale=scale) if searched else given}
-    result = MidLevelFusion(tuner=tuner, **given, **QUIET).run(X, y, new, y_new)
-    best = {name: best_pls(X[name], y, **limits(name, searched), scale=scale) for name in X}
+    extractor = pls_model(scale=scale) if searched else pls_model(4, scale=scale)
+    result = MidLevelFusion(extractor=extractor, tuner=tuner, **QUIET).run(X, y, new, y_new)
+    interval = {} if searched else {"smallest": 4, "largest": 4}
+    best = {name: best_pls(X[name], y, **interval, scale=scale) for name in X}
     chosen = {name: k for name, (k, _) in best.items()}
     assert result.n_scores == chosen
     for name in X:

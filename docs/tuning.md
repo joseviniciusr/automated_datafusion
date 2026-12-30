@@ -380,8 +380,8 @@ The first rule that applies defines the value of a hyperparameter:
 3. **With a tuner and with `space`**: only what is written in `space`. An interval or a list is optimized, a single value is fixed,
    and everything else comes from the constructor.
 
-There is one exception, which comes before these rules: what [`PLSExtractor`](mid_level_fusion.md#the-extractor) declares for the extractor of
-the mid level prevails over the tuner. The cases are in [Extractor of the mid level](#extractor-of-the-mid-level).
+There is one exception, which comes before these rules: what [`PLSExtractor` or `PCRExtractor`](mid_level_fusion.md#the-extractor) declares for
+the extractor of the mid level prevails over the tuner. The cases are in [Extractor of the mid level](#extractor-of-the-mid-level).
 
 | Model | Default space | Default search | Default of the library |
 |---|---|---|---|
@@ -390,15 +390,15 @@ the mid level prevails over the tuner. The cases are in [Extractor of the mid le
 | RF | `max_features`, `min_samples_leaf`, `max_depth` | random, 30 candidates | `n_estimators=100`, `max_features=1.0`, `min_samples_leaf=1`, `max_depth=None` |
 | MLR | – | – | – |
 
-[Other models](#models-without-a-default-space) have no default space.
+The principal component regression of `PCRExtractor`, whose entry in `space` is `PCR`, follows the row of PLS, with principal components
+instead of latent variables. [Other models](#models-without-a-default-space) have no default space.
 
 A data fusion contains up to four choices. The first and the third are independent searches: what was selected for a source is not
-searched again in the combinations. At the mid level, the first one refers to the extractor and, if it has settings of its own, also to
-[the source on its own](mid_level_fusion.md#the-source-on-its-own).
+searched again in the combinations. At the mid level, the model of each source is the extractor.
 
 | Order | What is chosen | With `tuner=None` |
 |---|---|---|
-| 1 | hyperparameters of the model of each source | does not occur, except for what is declared in `PLSExtractor` |
+| 1 | hyperparameters of the model of each source | does not occur, except for what is declared in `PLSExtractor` or `PCRExtractor` |
 | 2 | best candidate of each source, if `source_models` is a list | **occurs** |
 | 3 | hyperparameters of the final model, in each combination | does not occur |
 | 4 | best combination | **occurs** |
@@ -546,8 +546,8 @@ HighLevelFusion(source_models=models, tuner=None).run(sources, y)
 | 69 | `LowLevelFusion(SVR(), tuner=None)` | sources: `C=1`, `epsilon=0.1`; fusion: `C=1`, `epsilon=0.1` | **warning**: `SVR (model) is going to use C=1, epsilon=0.1, the default of the library` |
 | 70 | `LowLevelFusion(SVR(kernel="linear", C=10, epsilon=0.2, gamma=0.5), tuner=None)` | fusion: `C=10`, `epsilon=0.2` | **warning**: `gamma=0.5 set in SVR (model) has no effect with kernel=linear` |
 | 71 | `LowLevelFusion(RandomForestRegressor(), tuner=None)` | fusion: `n_estimators=100`, `max_features=1.0` | – |
-| 72 | `MidLevelFusion(extractor={"xrf": PLSRegression(4, scale=False), "nir": PLSRegression(3, scale=False)}, tuner=None)` | xrf: `n_components=4`; nir: `n_components=3` | – |
-| 73 | `MidLevelFusion(extractor={"xrf": PLSRegression(scale=False), "nir": PLSRegression(3, scale=False)}, tuner=None)` | xrf: `n_components=2`; nir: `n_components=3` | **warning**: `PLSRegression (extractor['xrf']) is going to use n_components=2, the default of the library` |
+| 72 | `MidLevelFusion(extractor=PLSRegression(4, scale=False), tuner=None)` | sources: `n_components=4` | – |
+| 73 | `MidLevelFusion(extractor=PCRExtractor(4), tuner=None)` | sources: `n_components=4` | – |
 | 74 | `HighLevelFusion(source_models={"xrf": SVR(C=10, epsilon=0.2), "nir": PLSRegression(3, scale=False)}, tuner=None)` | xrf: `C=10`, `epsilon=0.2`; nir: `n_components=3` | – |
 | 75 | `HighLevelFusion(source_models=[PLSRegression(3, scale=False), SVR(C=10, epsilon=0.2)], tuner=None)` | sources: 4 candidates compared, 2 per source | – |
 | 76 | `HighLevelFusion(source_models=[PLSRegression(3, scale=False), SVR(C=10)], tuner=None)` | sources: 4 candidates compared, 2 per source | **warning**: `SVR (source_models[1]) is going to use epsilon=0.1, the default of the library` |
@@ -589,7 +589,7 @@ HighLevelFusion(RandomForestRegressor(), {"xrf": SVR(), "nir": PLSRegression(sca
 
 `space` has one entry per model class, which applies to all models of that class, in the sources and in the combinations. To use
 different values in each source, write them in the constructors and leave the hyperparameter out of `space`, as in the third case of the
-table. For the extractor of the mid level, use [`PLSExtractor`](#extractor-of-the-mid-level).
+table. The extractor of the mid level is a single one for all sources, with [settings of its own](#extractor-of-the-mid-level).
 
 ```python
 LowLevelFusion(SVR(), tuner=Tuner(space={"SVR": {"C": (1, 100, "log"), "epsilon": (0.01, 1, "log")}}))
@@ -609,8 +609,8 @@ LowLevelFusion(SVR(), tuner=Tuner(space={"SVR": {"C": (1, 100, "log"), "epsilon"
 | 105 | `LowLevelFusion()` | `{"PLSRegression": {"n_components": (1, 20)}}` | xrf: `n_components`, 1 to 20; nir: `n_components`, 1 to 12; fusion: `n_components`, 1 to 20 | – | **warning**: `PLSRegression: n_components is limited by the size of the data to 12 for nir` |
 | 106 | `LowLevelFusion()` | `{"PLSRegression": {"n_components": 3}}` | sources: nothing; fusion: nothing | sources: `n_components=3`; fusion: `n_components=3` | – |
 | 107 | `HighLevelFusion(PLSRegression(scale=False))` | `{"PLSRegression": {"n_components": 3}}` | – | – | **error**: `accepts at most 2` |
-| 108 | `MidLevelFusion(extractor={"xrf": PLSRegression(4, scale=False), "nir": PLSRegression(3, scale=False)})` | `{"PLSRegression": {}}` | sources: nothing; fusion: nothing | xrf: `n_components=4`; nir: `n_components=3` | – |
-| 109 | `MidLevelFusion(extractor={"xrf": PLSRegression(scale=False), "nir": PLSRegression(3, scale=False)})` | `{"PLSRegression": {}}` | sources: nothing; fusion: nothing | xrf: `n_components=2`; nir: `n_components=3` | **warning**: `PLSRegression (extractor['xrf']) is going to use n_components=2, the default of the library` |
+| 108 | `MidLevelFusion(extractor=PLSRegression(4, scale=False))` | `{"PLSRegression": {}}` | sources: nothing; fusion: nothing | sources: `n_components=4` | – |
+| 109 | `MidLevelFusion()` | `{"PLSRegression": {}}` | sources: nothing; fusion: nothing | sources: `n_components=2` | **warning**: `PLSRegression (extractor) is going to use n_components=2, the default of the library` |
 | 110 | `HighLevelFusion(source_models=[PLSRegression(3, scale=False), PLSRegression(4, scale=False)])` | `{"PLSRegression": {}}` | sources: nothing; fusion: nothing | sources: 4 candidates compared, 2 per source | – |
 | 111 | `LowLevelFusion(RandomForestRegressor(min_samples_leaf=3))` | `{"RandomForestRegressor": {"min_samples_leaf": 5, "max_depth": [4, 8]}}` | sources: `max_depth`; fusion: `max_depth` | fusion: `min_samples_leaf=5` | **warning**: `min_samples_leaf=3 set in RandomForestRegressor (model) will be replaced by min_samples_leaf=5` |
 | 112 | `HighLevelFusion(SVR())` | `{"SVR": {"C": (1, 100, "log"), "epsilon": (0.01, 1, "log")}}` | sources: `n_components`, 1 to 10; fusion: `C`, `epsilon` | fusion: `kernel="rbf"` | message: `default space, because the space of the tuner has no entry for PLSRegression` |
@@ -749,48 +749,61 @@ What the messages and the warnings mean is explained in [Preprocessing](preproce
 
 ### Extractor of the mid level
 
-`PLSExtractor` states how the scores of each source are obtained. **What it declares prevails over the tuner; what it does not declare
-follows the fusion.** With nothing declared anywhere, the extractor tries 1 to 10 latent variables and selects them by RMSECV with 5 folds. The
-page about the mid level [explains each setting](mid_level_fusion.md#the-extractor).
+`PLSExtractor` and `PCRExtractor` state how the scores of the sources are obtained, and follow the same rules. **What the extractor declares
+prevails over the tuner; what it does not declare follows the fusion.** With nothing declared anywhere, it tries 1 to 10 components and selects
+them by RMSECV with 5 folds, separately for each source. The page about the mid level [explains each setting](mid_level_fusion.md#the-extractor).
 
 ```python
-from auto_datafusion import MidLevelFusion, PLSExtractor
+from auto_datafusion import MidLevelFusion, PCRExtractor
 
-MidLevelFusion(extractor={"xrf": PLSExtractor((1, 15)), "nir": PLSExtractor(3)})
+MidLevelFusion(extractor=PCRExtractor((1, 15), criterion="maecv"))
 ```
 
-In the table, "extractors" are the models that provide the scores (`result.extractors`), and "sources" are the PLS of the sources on their own,
-with which the fusions are compared (`result["xrf"]`).
+In the table, "sources" are the extractors, which are also the models of the sources on their own (`result["xrf"]`), with which the fusions
+are compared. In `space`, the entry of `PLSExtractor` is `PLSRegression`, and that of `PCRExtractor` is `PCR`.
 
 | # | Fusion | `space` | Optimized | Values used | Response |
 |---|---|---|---|---|---|
-| 175 | `MidLevelFusion(extractor=PLSExtractor())` | omitted | extractors: `n_components`, 1 to 10; sources: `n_components`, 1 to 10; fusion: nothing | extractors: `scale=False` | – |
-| 176 | `MidLevelFusion(extractor=PLSExtractor((1, 12)))` | omitted | extractors: `n_components`, 1 to 12; sources: `n_components`, 1 to 10; fusion: nothing | – | – |
-| 177 | `MidLevelFusion(extractor=PLSExtractor([2, 4, 6]))` | omitted | extractors: `n_components`, 2 to 6; sources: `n_components`, 1 to 10 | – | – |
-| 178 | `MidLevelFusion(extractor=PLSExtractor(4))` | omitted | extractors: nothing; sources: `n_components`, 1 to 10 | extractors: `n_components=4` | – |
-| 179 | `MidLevelFusion(extractor={"xrf": PLSExtractor((1, 15)), "nir": PLSExtractor(3)})` | omitted | extractor of xrf: `n_components`, 1 to 15; extractor of nir: nothing; sources: `n_components`, 1 to 10 | extractor of nir: `n_components=3` | – |
-| 180 | `MidLevelFusion(extractor={"xrf": PLSExtractor((1, 15)), "nir": PLSExtractor()})` | omitted | extractor of xrf: `n_components`, 1 to 15; extractor of nir: `n_components`, 1 to 10; sources: `n_components`, 1 to 10 | – | – |
-| 181 | `MidLevelFusion(extractor=PLSExtractor(criterion="maecv", cv=10))` | omitted | extractors: `n_components`, 1 to 10; sources: `n_components`, 1 to 10 | – | – |
-| 182 | `MidLevelFusion(PLSRegression(scale=False), PLSExtractor((1, 12)))` | `{"PLSRegression": {"n_components": (1, 3)}}` | extractors: `n_components`, 1 to 12; sources: `n_components`, 1 to 3; fusion: `n_components`, 1 to 3 | – | – |
-| 183 | `MidLevelFusion(PLSRegression(scale=False), PLSExtractor(4))` | `{"PLSRegression": {"n_components": (1, 3)}}` | extractors: nothing; sources: `n_components`, 1 to 3; fusion: `n_components`, 1 to 3 | extractors: `n_components=4` | – |
-| 184 | `MidLevelFusion(PLSRegression(3, scale=False), PLSExtractor((1, 12)))` | `{"PLSRegression": {}}` | extractors: `n_components`, 1 to 12; sources: `n_components`, 1 to 12; fusion: nothing | fusion: `n_components=3` | – |
-| 185 | `MidLevelFusion(SVR(), PLSExtractor((1, 12)))` | `{"SVR": {"C": (1, 100, "log"), "epsilon": 0.5}}` | extractors: `n_components`, 1 to 12; sources: `n_components`, 1 to 10; fusion: `C` | fusion: `epsilon=0.5` | message: `default space, because the space of the tuner has no entry for PLSRegression` |
-| 186 | `MidLevelFusion(extractor=PLSExtractor((1, 12)), tuner=None)` | omitted | extractors: `n_components`, 1 to 12; sources: `n_components`, 1 to 12; fusion: nothing | – | – |
-| 187 | `MidLevelFusion(PLSRegression(3, scale=False), PLSExtractor((1, 12)), tuner=None)` | omitted | extractors: `n_components`, 1 to 12; fusion: nothing | fusion: `n_components=3` | – |
-| 188 | `MidLevelFusion(extractor=PLSExtractor(2), tuner=None)` | omitted | extractors: nothing; sources: nothing | extractors: `n_components=2` | – |
-| 189 | `MidLevelFusion(extractor=PLSExtractor(), tuner=None)` | omitted | extractors: nothing; sources: nothing | extractors: `n_components=2` | **warning**: `PLSRegression (extractor) is going to use n_components=2, the default of the library` |
-| 190 | `MidLevelFusion(extractor=PLSExtractor(4, cv=10))` | omitted | extractors: nothing; sources: `n_components`, 1 to 10 | extractors: `n_components=4` | **warning**: `cv declared in PLSExtractor (extractor) has no effect, because its number of latent variables is not searched` |
-| 191 | `MidLevelFusion(extractor=PLSExtractor((1, 15)))` | omitted | extractor of xrf: `n_components`, 1 to 15; extractor of nir: `n_components`, 1 to 12; sources: `n_components`, 1 to 10 | – | **warning**: `PLSExtractor: n_components is limited by the size of the data to 12 for nir` |
-| 192 | `MidLevelFusion(extractor=PLSExtractor(4))` | `{"PLSRegression": {"n_components": 3}}` | extractors: nothing; sources: nothing; fusion: nothing | extractors: `n_components=4`; sources: `n_components=4` | **warning**: `The space of the tuner gives n_components to PLSRegression, but no model of this fusion uses it, because the extractor declares its own` |
-| 193 | `MidLevelFusion(extractor=PLSExtractor(scale=True))` | `{"PLSRegression": {"n_components": (1, 5), "scale": False}}` | extractors: `n_components`, 1 to 5; sources: `n_components`, 1 to 5 | extractors: `scale=True`; sources: `scale=True` | **warning**: `The space of the tuner gives scale to PLSRegression, but no model of this fusion uses it, because the extractor declares its own` |
-| 194 | `MidLevelFusion(extractor=PLSRegression(6, scale=False))` | omitted | extractors: `n_components`, 1 to 10; sources: `n_components`, 1 to 10 | – | **warning**: `n_components=6 set in PLSRegression (extractor) will be ignored, because the tuner optimizes ... PLSExtractor(6)` |
-| 195 | `MidLevelFusion(extractor=PLSRegression(2, scale=False))` | omitted | extractors: `n_components`, 1 to 10; sources: `n_components`, 1 to 10 | – | – |
-| 196 | `MidLevelFusion(extractor=PLSExtractor(15))` | omitted | – | – | **error**: `source 'nir', PLSExtractor: n_components=15 is too large: this source has 12 columns` |
-| 197 | `MidLevelFusion(extractor=PLSExtractor(cv=10), cv=KFold(5))` | omitted | – | – | **error**: `cv=10 divides the samples at random, but the fusion received folds of its own` |
-| 198 | `MidLevelFusion(extractor=PLSExtractor())` | `{"PLSExtractor": {"n_components": (1, 15)}}` | – | – | **error**: `The space of the tuner mentions 'PLSExtractor', but it is separated by model class. Give the settings of the extractor in its own argument` |
-| 199 | `MidLevelFusion(extractor=Tuner(space={"n_components": (1, 15)}))` | omitted | – | – | **error**: `extractor received a Tuner. Give the settings of the extractor in PLSExtractor` |
-| 200 | `LowLevelFusion(PLSExtractor())` | omitted | – | – | **error**: `model: PLSExtractor is not a model` |
-| 201 | `HighLevelFusion(source_models=PLSExtractor(4))` | omitted | – | – | **error**: `source_models: PLSExtractor is not a model` |
+| 175 | `MidLevelFusion(extractor=PLSExtractor())` | omitted | sources: `n_components`, 1 to 10; fusion: nothing | sources: `scale=False` | – |
+| 176 | `MidLevelFusion(extractor=PCRExtractor())` | omitted | sources: `n_components`, 1 to 10; fusion: nothing | – | – |
+| 177 | `MidLevelFusion(extractor=PLSExtractor((1, 12)))` | omitted | sources: `n_components`, 1 to 12; fusion: nothing | – | – |
+| 178 | `MidLevelFusion(extractor=PCRExtractor((1, 12)))` | omitted | sources: `n_components`, 1 to 12; fusion: nothing | – | – |
+| 179 | `MidLevelFusion(extractor=PLSExtractor([2, 4, 6]))` | omitted | sources: `n_components`, 2 to 6 | – | – |
+| 180 | `MidLevelFusion(extractor=PLSExtractor(4))` | omitted | sources: nothing | sources: `n_components=4` | – |
+| 181 | `MidLevelFusion(extractor=PCRExtractor(4))` | omitted | sources: nothing | sources: `n_components=4` | – |
+| 182 | `MidLevelFusion(extractor=PLSExtractor(criterion="maecv", cv=10))` | omitted | sources: `n_components`, 1 to 10 | – | – |
+| 183 | `MidLevelFusion(extractor=PCRExtractor(criterion="maecv", cv=10))` | omitted | sources: `n_components`, 1 to 10 | – | – |
+| 184 | `MidLevelFusion(PLSRegression(scale=False), PLSExtractor((1, 12)))` | `{"PLSRegression": {"n_components": (1, 3)}}` | sources: `n_components`, 1 to 12; fusion: `n_components`, 1 to 3 | – | – |
+| 185 | `MidLevelFusion(PLSRegression(scale=False), PLSExtractor(4))` | `{"PLSRegression": {"n_components": (1, 3)}}` | sources: nothing; fusion: `n_components`, 1 to 3 | sources: `n_components=4` | – |
+| 186 | `MidLevelFusion(PLSRegression(3, scale=False), PLSExtractor((1, 12)))` | `{"PLSRegression": {}}` | sources: `n_components`, 1 to 12; fusion: nothing | fusion: `n_components=3` | – |
+| 187 | `MidLevelFusion(extractor=PCRExtractor())` | `{"PCR": {"n_components": (1, 5)}}` | sources: `n_components`, 1 to 5 | – | – |
+| 188 | `MidLevelFusion(PLSRegression(scale=False), PCRExtractor())` | `{"PLSRegression": {"n_components": (1, 3)}}` | sources: `n_components`, 1 to 10; fusion: `n_components`, 1 to 3 | – | message: `default space, because the space of the tuner has no entry for PCR` |
+| 189 | `MidLevelFusion(SVR(), PLSExtractor((1, 12)))` | `{"SVR": {"C": (1, 100, "log"), "epsilon": 0.5}}` | sources: `n_components`, 1 to 12; fusion: `C` | fusion: `epsilon=0.5` | – |
+| 190 | `MidLevelFusion(extractor=PLSExtractor((1, 12)), tuner=None)` | omitted | sources: `n_components`, 1 to 12; fusion: nothing | – | – |
+| 191 | `MidLevelFusion(PLSRegression(3, scale=False), PCRExtractor((1, 12)), tuner=None)` | omitted | sources: `n_components`, 1 to 12; fusion: nothing | fusion: `n_components=3` | – |
+| 192 | `MidLevelFusion(extractor=PLSExtractor(2), tuner=None)` | omitted | sources: nothing | sources: `n_components=2` | – |
+| 193 | `MidLevelFusion(extractor=PLSExtractor(), tuner=None)` | omitted | sources: nothing | sources: `n_components=2` | **warning**: `PLSRegression (extractor) is going to use n_components=2, the default of the library` |
+| 194 | `MidLevelFusion(extractor=PCRExtractor(), tuner=None)` | omitted | sources: nothing | sources: `n_components=2` | **warning**: `PCR (extractor) is going to use n_components=2, the default of the library` |
+| 195 | `MidLevelFusion(extractor=PLSExtractor(4, cv=10))` | omitted | sources: nothing | sources: `n_components=4` | **warning**: `cv declared in PLSExtractor (extractor) has no effect, because its number of latent variables is not searched` |
+| 196 | `MidLevelFusion(extractor=PCRExtractor(4, criterion="maecv"))` | omitted | sources: nothing | sources: `n_components=4` | **warning**: `criterion declared in PCRExtractor (extractor) has no effect, because its number of principal components is not searched` |
+| 197 | `MidLevelFusion(extractor=PLSExtractor((1, 15)))` | omitted | xrf: `n_components`, 1 to 15; nir: `n_components`, 1 to 12 | – | **warning**: `PLSExtractor: n_components is limited by the size of the data to 12 for nir` |
+| 198 | `MidLevelFusion(extractor=PCRExtractor((1, 15)))` | omitted | xrf: `n_components`, 1 to 15; nir: `n_components`, 1 to 12 | – | **warning**: `PCRExtractor: n_components is limited by the size of the data to 12 for nir` |
+| 199 | `MidLevelFusion(extractor=PLSExtractor(4))` | `{"PLSRegression": {"n_components": 3}}` | sources: nothing; fusion: nothing | sources: `n_components=4` | **warning**: `The space of the tuner gives n_components to PLSRegression, but no model of this fusion uses it, because the extractor declares its own` |
+| 200 | `MidLevelFusion(extractor=PCRExtractor((1, 12)))` | `{"PCR": {"n_components": (1, 5)}}` | sources: `n_components`, 1 to 12; fusion: nothing | – | **warning**: `The space of the tuner gives n_components to PCR, but no model of this fusion uses it, because the extractor declares its own` |
+| 201 | `MidLevelFusion(extractor=PLSExtractor(scale=True))` | `{"PLSRegression": {"n_components": (1, 5), "scale": False}}` | sources: `n_components`, 1 to 5 | sources: `scale=True` | **warning**: `The space of the tuner gives scale to PLSRegression, but no model of this fusion uses it, because the extractor declares its own` |
+| 202 | `MidLevelFusion(extractor=PLSRegression(6, scale=False))` | omitted | sources: `n_components`, 1 to 10 | – | **warning**: `n_components=6 set in PLSRegression (extractor) will be ignored, because the tuner optimizes ... PLSExtractor(6)` |
+| 203 | `MidLevelFusion(extractor=PLSRegression(2, scale=False))` | omitted | sources: `n_components`, 1 to 10 | – | – |
+| 204 | `MidLevelFusion(SVR(), PCRExtractor(), tuner=Tuner(search=RandomSearch(20)))` | omitted | sources: `n_components`, 1 to 10; fusion: `kernel`, `C`, `epsilon`, `gamma` | – | message: `PCR: all numbers of principal components are tried; RandomSearch applies to SVR` |
+| 205 | `MidLevelFusion(extractor=PCRExtractor(), tuner=Tuner(search=GridSearch(one_standard_error=True)))` | omitted | sources: `n_components`, 1 to 10; fusion: nothing | – | – |
+| 206 | `MidLevelFusion(extractor=PLSExtractor(15))` | omitted | – | – | **error**: `source 'nir', PLSExtractor: n_components=15 is too large: this source has 12 columns and accepts at most 12 latent variables` |
+| 207 | `MidLevelFusion(extractor=PCRExtractor(15))` | omitted | – | – | **error**: `source 'nir', PCRExtractor: n_components=15 is too large: this source has 12 columns and accepts at most 12 principal components` |
+| 208 | `MidLevelFusion(extractor=PCRExtractor(0.95))` | omitted | – | – | **error**: `A proportion of explained variance is not accepted` |
+| 209 | `MidLevelFusion(extractor={"xrf": PLSExtractor((1, 15)), "nir": PLSExtractor(3)})` | omitted | – | – | **error**: `extractor accepts a single extractor, used for all sources` |
+| 210 | `MidLevelFusion(extractor=PLSExtractor(cv=10), cv=KFold(5))` | omitted | – | – | **error**: `cv=10 divides the samples at random, but the fusion received folds of its own` |
+| 211 | `MidLevelFusion(extractor=PCRExtractor())` | `{"PCRExtractor": {"n_components": (1, 15)}}` | – | – | **error**: `The space of the tuner mentions 'PCRExtractor', but it is separated by model class. Give the settings of the extractor in its own argument` |
+| 212 | `MidLevelFusion(extractor=Tuner(space={"n_components": (1, 15)}))` | omitted | – | – | **error**: `extractor received a Tuner. Give the settings of the extractor in PLSExtractor` |
+| 213 | `LowLevelFusion(PLSExtractor())` | omitted | – | – | **error**: `model: PLSExtractor is not a model` |
+| 214 | `HighLevelFusion(source_models=PCRExtractor(4))` | omitted | – | – | **error**: `source_models: PCRExtractor is not a model` |
 
 Without instructions for it, `PLSRegression(2, scale=False)` cannot be told apart from `PLSRegression(scale=False)`
 ([why](#limits-of-the-explanations)), so that the 2 is ignored without a warning. `PLSExtractor(2)` has no such limit.
@@ -802,15 +815,15 @@ the model is stated in parentheses, for example `SVR (source_models['nir'])`. Th
 
 | Warning | Why | How to avoid it | Cases |
 |---|---|---|---|
-| `... will be ignored, because the tuner optimizes` | the default space replaces a value of the constructor | write the value in `space`, start from `default_space()`, or do not optimize the model | 14, 16, 21, 90, 91, 92, 194 |
+| `... will be ignored, because the tuner optimizes` | the default space replaces a value of the constructor | write the value in `space`, start from `default_space()`, or do not optimize the model | 14, 16, 21, 90, 91, 92, 202 |
 | `... will be ignored, because space optimizes` | an interval or a list of `space` replaces a value of the constructor | remove the hyperparameter from `space` or from the constructor | 28, 42, 47, 100, 157 |
 | `... will be replaced by` | the constructor and `space` contain different values | write the value in only one place | 27, 46, 99, 111, 151 |
 | `... is going to use ... the default of the library ... depend on the unit of y` | `C` and `epsilon` of SVM have the unit of `y`, and nobody chose them | optimize them or give your own values | 5, 6, 25, 29, 69, 76, 103 |
-| `... is going to use n_components=... the default of the library` | nobody chose the number of latent variables of PLS | give the number or let the tuner choose it | 2, 66, 67, 68, 73, 109, 189 |
+| `... is going to use n_components=... the default of the library` | nobody chose the number of latent variables of PLS, or of principal components of PCR | give the number or let the tuner choose it | 2, 66, 67, 68, 109, 193, 194 |
 | `... set in ... no effect with` | another hyperparameter makes the value useless | remove it, or change the other one | 7, 8, 18, 70 |
 | `The space of the tuner contains ... no effect on` | the same, for an item of `space` | remove it from `space` | 33, 104 |
 | `n_components was limited to` | the folds or the variables are fewer than the interval that you wrote | reduce the interval | 40 |
-| `n_components is limited by the size of the data to` | the same in a fusion, for the sources and combinations listed | reduce the interval, or accept the limits | 105, 191 |
+| `n_components is limited by the size of the data to` | the same in a fusion, for the sources and combinations listed | reduce the interval, or accept the limits | 105, 197, 198 |
 | `all values of max_features in the space are equivalent` | with few variables, all fractions correspond to the same number of variables ([explanation](models.md#random-forest)) | write integers, such as `[1, 2]` | 50, 114 |
 | `RandomSearch(n_iter=...) is going to evaluate only` | the lists of `space` have fewer combinations than the candidates requested | give intervals or longer lists, or omit the number | 63, 122 |
 | `... was replaced by an exhaustive GridSearch` | PLS always tries all values | omit `search` | 53, 54 |
@@ -819,8 +832,8 @@ the model is stated in parentheses, for example `SVR (source_models['nir'])`. Th
 | `The space of the tuner optimizes ... not change the predictions of` | [technical parameters](models.md#all-parameters) change only how the calculation is made | give a single value, or remove them from `space` | 129, 147 |
 | `... candidates failed and were discarded` | scikit-learn refused some combinations, for the reason stated | remove the incompatible options | 130 |
 | `The space of the tuner mentions ... which is not used in this fusion` | the entry belongs to a model that is absent | remove it; it is harmless | 115 |
-| `The space of the tuner gives ... but no model of this fusion uses it` | the extractor declares the item, which prevails over the tuner, and there is no other PLS | remove it from `space`, or from the extractor | 192, 193 |
-| `... declared in ... has no effect, because its number of latent variables is not searched` | criterion and folds only select the number of latent variables | declare the numbers to be tried, or remove them | 190 |
+| `The space of the tuner gives ... but no model of this fusion uses it` | the extractor declares the item, which prevails over the tuner, and there is no other model of this class | remove it from `space`, or from the extractor | 199, 200, 201 |
+| `... declared in ... has no effect, because its number of ... is not searched` | criterion and folds only select the number of components | declare the numbers to be tried, or remove them | 195, 196 |
 | `... is not going to be optimized, because the package has no default space for it` | nobody chose its hyperparameters, and the package has no intervals to suggest | write its entry in `space`, or values in the constructor; an empty entry confirms the default values | 159, 163 |
 | `The scaling of ... has no effect` | a later step or the model gives all columns the same variance | choose another `fused_preprocessing`, or `PLSRegression(scale=False)` | 167, 173, 174 |
 | `... is executed twice in` | the same step was written in the fusion and in the model of the source | keep it in only one of them | 171 |
@@ -837,8 +850,8 @@ shown before every training.
 | `all values of max_features in the space are equivalent` | the **default** interval has no effect with few variables; the other hyperparameters are optimized normally | 22, 87 |
 | `without effect:` | an item of `space` does not apply to the kernel chosen; a warning is added if the item was not copied from `default_space()` | 32, 33 |
 | `all ... combinations of the space, fewer than n_iter` | the lists of `space` have fewer combinations than the candidates of the search, and all of them are evaluated | 29, 30, 51, 63, 64, 138 |
-| `default space, because the space of the tuner has no entry for` | a model absent from `space` is optimized with its default space | 112, 113, 115, 142, 143, 185 |
-| `all numbers of latent variables are tried; ... applies to` | the strategy is used by the other models, not by PLS | 121 |
+| `default space, because the space of the tuner has no entry for` | a model absent from `space` is optimized with its default space | 112, 113, 115, 142, 143, 188 |
+| `all numbers of ... are tried; ... applies to` | the strategy is used by the other models, not by PLS or PCR | 121, 204 |
 | `one_standard_error applies to` | the option is used by PLS, not by the other models | 124 |
 | `has no effect, because of` | the data that reach the model are the same without this step | 146, 168 |
 | `is partly undone by` | a later step removes what this one had done | 169 |
@@ -848,7 +861,8 @@ shown before every training.
 
 - **A value equal to the default of the library is treated as if it had not been written**, because Python does not tell whether an
   argument was given. `PLSRegression(2, scale=False)` without a tuner therefore causes the same warning as `PLSRegression(scale=False)`. If the choice is
-  deliberate, disregard it. In the extractor of the mid level, write `PLSExtractor(2)`, which states that the number was chosen.
+  deliberate, disregard it. In the extractor of the mid level, write `PLSExtractor(2)` or `PCRExtractor(2)`, which state that the number was
+  chosen.
 - The explanations never change a result. A request that causes a warning is executed exactly as the warning describes.
 - To silence a warning that you have read and accepted, use the standard `warnings` module of Python:
 
