@@ -37,7 +37,7 @@ Tests use synthetic data only.
 | `test_fusion_results.py` | tables, identification of the model of each row, new data, saving, interpretation, failures, comparison of levels |
 | `test_export.py` | identification of every joined row, comparable samples, files read back without differences |
 | `test_workflow.py` | complete workflows and recorded results |
-| `test_documentation.py` | complete docstrings; every example is executed, and the notebooks have no warnings; tables of defaults, of parameters, of versions and of the effects on the synthetic data are equal to the code; links lead to existing files and sections, and those of the README are absolute, as PyPI requires |
+| `test_documentation.py` | complete docstrings; every example is executed, and the notebooks have no warnings; tables of defaults, of parameters, of versions and of the effects on the synthetic data are equal to the code; the citations and the changelog have the current version; links lead to existing files and sections, and those of the README are absolute, as PyPI requires |
 
 ## Principles
 

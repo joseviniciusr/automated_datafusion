@@ -155,6 +155,17 @@ the messages do not mention the mode.
 combination is verified without training (`_rehearse`) and how it is trained (`_fit`). Combinations, folds, messages, failures and
 results are inherited.
 
+## Changing the version
+
+The version is defined only in `pyproject.toml`, and `auto_datafusion.__version__` is read from the installation.
+
+1. Change `version` in `pyproject.toml` and write its section at the top of `CHANGELOG.md`.
+2. Execute `python tools/update_version.py`, which writes the version in `CITATION.cff` and, with the current year, in the BibTeX entry of the
+   README.
+3. Execute `pip install --no-deps -e .`, so that the local installation has the new version.
+
+The tests fail if one of these files has another version.
+
 ## Conventions
 
 - Estimators follow the scikit-learn rules, which are verified by its official tests.

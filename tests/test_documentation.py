@@ -281,6 +281,69 @@ def test_addresses_of_the_project_file():
         assert address.startswith(FILES_OF_THE_REPOSITORY[0]) and _exists(_local(PAGES[0], address)[0]), address
 
 
+# ----------------------------------------------------------------- version, citation and license
+def _project():
+    return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+
+
+def test_current_version_is_in_the_citations_and_in_the_changelog():
+    version = _project()["version"]
+    citation, readme, changelog = (
+        (ROOT / name).read_text(encoding="utf-8") for name in ("CITATION.cff", "README.md", "CHANGELOG.md")
+    )
+    solution = "execute: python tools/update_version.py"
+    assert re.findall(r'^version: "(.*)"$', citation, flags=re.MULTILINE) == [version], solution
+    assert re.findall(r"Python package, version (.*?)\}", readme) == [version], solution
+    assert re.findall(r"^## (\S+)", changelog, flags=re.MULTILINE)[0] == version, "write its section in CHANGELOG.md"
+
+
+def _copy_with_version(folder, version):
+    """Copy the files that contain the version and change it only in the project file."""
+    for name in ("pyproject.toml", "CITATION.cff", "README.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        if name == "pyproject.toml":
+            text = text.replace(f'\nversion = "{_project()["version"]}"\n', f'\nversion = "{version}"\n')
+        (folder / name).write_text(text, encoding="utf-8", newline="\n")
+
+
+def test_a_new_version_changes_only_the_citations(tmp_path):
+    _copy_with_version(tmp_path, "12.34.5rc1")
+    tool = _tool("update_version")
+    assert tool.update(tmp_path, year=2099) == ["CITATION.cff", "README.md"]
+    changed = {}
+    for name in ("CITATION.cff", "README.md"):
+        before = (ROOT / name).read_text(encoding="utf-8").splitlines()
+        after = (tmp_path / name).read_text(encoding="utf-8").splitlines()
+        changed[name] = [new.strip() for old, new in zip(before, after, strict=True) if old != new]
+    assert changed == {
+        "CITATION.cff": ['version: "12.34.5rc1"'],
+        "README.md": ["year         = {2099},", "note         = {Python package, version 12.34.5rc1}"],
+    }
+    assert tool.update(tmp_path, year=2100) == []  # The year is that of the version, and not of the last execution.
+
+
+def test_nothing_is_written_if_a_citation_has_another_format(tmp_path):
+    _copy_with_version(tmp_path, "12.34.5")
+    readme = (tmp_path / "README.md").read_bytes()
+    (tmp_path / "CITATION.cff").write_text("cff-version: 1.2.0\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="CITATION.cff: expected exactly one line"):
+        _tool("update_version").update(tmp_path)
+    assert (tmp_path / "README.md").read_bytes() == readme
+
+
+def test_author_and_license_are_the_same_in_all_files():
+    project = _project()
+    (author,) = project["authors"]
+    citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
+    family, given = (re.search(rf'{part}-names: "(.+)"', citation)[1] for part in ("family", "given"))
+    text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+    assert author["name"] == f"{given} {family}"
+    assert text.startswith("MIT License\n")
+    assert re.search(r"^Copyright \(c\) \d{4} (.+)$", text, flags=re.MULTILINE)[1] == author["name"]
+    assert project["license"] == re.search(r"^license: (.+)$", citation, flags=re.MULTILINE)[1] == "MIT"
+
+
+# ------------------------------------------------------------------------------ lists of pages
 def test_all_pages_are_listed_in_the_index():
     index = (ROOT / "docs" / "index.md").read_text(encoding="utf-8")
     for page in PAGES[1:]:

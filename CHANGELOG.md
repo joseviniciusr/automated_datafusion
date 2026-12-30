@@ -36,7 +36,7 @@ First version of the package. It covers regression with individual models and wi
 - Four example notebooks: individual models, data fusion, refinement of a fusion and models without a default search space. They show the
   spectra before the models.
 - Matplotlib as a dependency.
-- MIT license.
+- MIT license, and instructions to cite the package, in `CITATION.cff` and in the README.
 - Tests, documentation and a tool that verifies whether the tests detect known defects.
 
 ### Changed

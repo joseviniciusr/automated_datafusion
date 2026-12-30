@@ -148,6 +148,20 @@ pip install -e ".[examples]"
 
 Every class and function also has detailed documentation, available through `help()`.
 
+## Citation
+
+If you use this package in your research, please cite it:
+
+```bibtex
+@misc{ribeiro_autodatafusion,
+  author       = {Ribeiro, Jos{\'e} Vin{\'i}cius},
+  title        = {{AutoDataFusion}: machine learning data fusion made easy},
+  year         = {2027},
+  howpublished = {\url{https://github.com/joseviniciusr/automated_datafusion}},
+  note         = {Python package, version 0.1.0}
+}
+```
+
 ## License
 
 The package is distributed under the [MIT license](https://github.com/joseviniciusr/automated_datafusion/blob/main/LICENSE).

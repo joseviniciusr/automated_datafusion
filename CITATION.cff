@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use this package in your research, please cite it."
+type: software
+title: "AutoDataFusion: machine learning data fusion made easy"
+version: "0.1.0"
+authors:
+  - family-names: "Ribeiro"
+    given-names: "José Vinícius"
+license: MIT
+repository-code: "https://github.com/joseviniciusr/automated_datafusion"
