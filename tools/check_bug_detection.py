@@ -70,6 +70,35 @@ DEFECTS = [
         PRE,
     ),
     Defect(
+        "the ends of the spectrum use the weights of the center",
+        "preprocessing.py",
+        "        result[:, :half] = X[:, :window] @ self.weights_[:half].T\n"
+        "        result[:, -half:] = X[:, -window:] @ self.weights_[half + 1 :].T\n",
+        "",
+        ("savitzky_golay",),
+    ),
+    Defect(
+        "derivatives have the opposite sign",
+        "preprocessing.py",
+        "return result\n\n    def _check(self, n_features: int)",
+        "return result * (-1) ** self.deriv\n\n    def _check(self, n_features: int)",
+        ("savitzky_golay",),
+    ),
+    Defect(
+        "an even window is accepted and shifts the spectrum",
+        "preprocessing.py",
+        "if window % 2 == 0:",
+        "if False:",
+        ("savitzky_golay::test_misleading_arguments_are_refused",),
+    ),
+    Defect(
+        "a derivative that is zero in all channels is accepted",
+        "preprocessing.py",
+        "if deriv > order:",
+        "if False:",
+        ("savitzky_golay::test_misleading_arguments_are_refused",),
+    ),
+    Defect(
         "poisson divides by zero",
         "preprocessing.py",
         "return _divide(X, self.scale_) - self.center_",
@@ -524,10 +553,62 @@ DEFECTS = [
     ),
     Defect(
         "frobenius treats the fused matrix as a single source",
-        "fusion/_stages.py",
-        'if getattr(step, "per_source", False) else step',
-        "if False else step",
+        "_steps.py",
+        "return type(step) in COLUMN_STEPS and type(step) is not FrobeniusScaler",
+        "return type(step) in COLUMN_STEPS",
         ("fusion_exact::test_frobenius_acts_on_each_source",),
+    ),
+    # Fusion: steps in each source, or in all columns together
+    Defect(
+        "fused_per_source has the opposite effect",
+        "fusion/_stages.py",
+        "if not per_source or all(map(same_in_each_source, steps)):",
+        "if per_source or all(map(same_in_each_source, steps)):",
+        ("fused_per_source::test_equals_the_manual_calculation",),
+    ),
+    Defect(
+        "fused_per_source is stated in the messages, but not used in the fusions",
+        "fusion/base.py",
+        "run.layout, combination, encoders, method, run.fused_steps, run.memory, run.per_source",
+        "run.layout, combination, encoders, method, run.fused_steps, run.memory",
+        ("fused_per_source::test_equals_the_manual_calculation",),
+    ),
+    Defect(
+        "fused_per_source is ignored in the held-out predictions of the high level",
+        "fusion/high.py",
+        "        steps = apply_per_source(run.fused_steps, combination, [1] * len(combination), run.per_source)\n"
+        "        model = clone(run.final)",
+        "        steps = apply_per_source(run.fused_steps, combination, [1] * len(combination), True)\n"
+        "        model = clone(run.final)",
+        ("fused_per_source::test_held_out_predictions_are_fused_in_the_same_way",),
+    ),
+    Defect(
+        "all sources receive the steps learned from the first one",
+        "fusion/_stages.py",
+        "outputs.append(chain.transform(block))",
+        "outputs.append(next(iter(self.steps_.values())).transform(block))",
+        ("fused_per_source::test_equals_the_manual_calculation",),
+    ),
+    Defect(
+        "the steps of each source are learned again from new data",
+        "fusion/_stages.py",
+        "outputs.append(chain.transform(block))",
+        "outputs.append(chain.fit(block).transform(block))",
+        ("fused_per_source::test_prediction_of_a_sample_does_not_depend_on_the_others",),
+    ),
+    Defect(
+        "a scale shared by all sources causes no warning",
+        "fusion/base.py",
+        "        warnings_ += _explain_shared_scale(run, final)\n",
+        "",
+        ("fused_per_source::test_a_scale_shared_by_all_sources_is_explained",),
+    ),
+    Defect(
+        "the results always state that the steps were executed in each source",
+        "fusion/base.py",
+        '"fused_per_source": bool(self.fused_per_source),',
+        '"fused_per_source": True,',
+        ("fused_per_source::test_results_register_the_mode",),
     ),
     Defect(
         "sources alone do not receive the fused preprocessing",
