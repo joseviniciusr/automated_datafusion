@@ -25,8 +25,9 @@ They can be read on GitHub or executed after `pip install -e ".[examples]"`, fro
 | Notebook | Question it answers |
 |---|---|
 | [Individual models](../examples/01_individual_models.ipynb) | How do I optimize a model, define its search space and choose the search strategy? |
-| [Data fusion](../examples/02_data_fusion.ipynb) | How do I execute and compare the three levels, with and without optimization? |
-| [Other models](../examples/03_other_models.ipynb) | How do I use a model without a default search space, such as Ridge or a neural network? |
+| [Data fusion](../examples/02_data_fusion.ipynb) | How do I execute the three levels, with and without optimization, and read their results? |
+| [Refining a fusion](../examples/03_fusion_refinement.ipynb) | Which sensors are worthwhile, and which settings improve their fusion? |
+| [Other models](../examples/04_other_models.ipynb) | How do I use a model without a default search space, such as Ridge or a neural network? |
 
 ## For developers
 

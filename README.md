@@ -119,14 +119,15 @@ print(report)
 
 ## Example notebooks
 
-The folder [examples](https://github.com/joseviniciusr/automated_datafusion/blob/main/examples) contains notebooks that can be read on GitHub or executed step by step, in less than
+The folder [examples](https://github.com/joseviniciusr/automated_datafusion/blob/main/examples) contains notebooks that can be read on GitHub or executed step by step, in about
 one minute each. All of them use synthetic data and explain how these are generated.
 
 | Notebook | Content |
 |---|---|
 | [Individual models](https://github.com/joseviniciusr/automated_datafusion/blob/main/examples/01_individual_models.ipynb) | models with and without optimization, the search space and the three search strategies |
-| [Data fusion](https://github.com/joseviniciusr/automated_datafusion/blob/main/examples/02_data_fusion.ipynb) | low, mid and high level, with and without optimization, and their comparison |
-| [Other models](https://github.com/joseviniciusr/automated_datafusion/blob/main/examples/03_other_models.ipynb) | Ridge and a neural network, whose search space is written by the user |
+| [Data fusion](https://github.com/joseviniciusr/automated_datafusion/blob/main/examples/02_data_fusion.ipynb) | low, mid and high level, with and without optimization, for one or several properties |
+| [Refining a fusion](https://github.com/joseviniciusr/automated_datafusion/blob/main/examples/03_fusion_refinement.ipynb) | choice of the combinations of sensors, balance of the sources, extractors and a search strategy at each level |
+| [Other models](https://github.com/joseviniciusr/automated_datafusion/blob/main/examples/04_other_models.ipynb) | Ridge and a neural network, whose search space is written by the user |
 
 To execute them, install what is needed for notebooks as well:
 

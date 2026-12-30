@@ -323,6 +323,32 @@ of the mid level declares. It is explained [below](#optimization).
 Each source is always evaluated on its own as well. Unknown names, repeated combinations, combinations with a single
 source and empty lists are errors.
 
+With many sources, the list may be written by `itertools`, of the standard library of Python. For five sources:
+
+| Question | `combinations` | Number |
+|---|---|---|
+| Which combination is the best? | `"all"` | 26 |
+| Which of those that interest me is the best? | `[("nir", "vis"), ("xrf", "nir", "vis")]` | 2 |
+| How much does each source add? | all sources, and all except one | 6 |
+| Which is the best with at most 3 sources, one of them `xrf`? | a list with a condition | 10 |
+
+```python
+import itertools
+
+names = ["xrf", "nir", "vis", "mir", "gamma"]
+
+all_except_one = [tuple(names), *itertools.combinations(names, 4)]
+up_to_3_with_xrf = [
+    chosen
+    for size in (2, 3)
+    for chosen in itertools.combinations(names, size)
+    if "xrf" in chosen
+]
+print(len(all_except_one), len(up_to_3_with_xrf))      # 6 10
+```
+
+The notebook about the [refinement of a fusion](../examples/03_fusion_refinement.ipynb) uses these lists to choose the sensors.
+
 ### `cv`, `random_state`, `n_jobs` and `verbose`
 
 - **`cv`:** number of folds, or a scikit-learn splitter that leaves each sample out exactly once. If the samples were

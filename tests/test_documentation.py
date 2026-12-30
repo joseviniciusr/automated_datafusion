@@ -286,9 +286,15 @@ def test_all_pages_are_listed_in_the_index():
     for page in PAGES[1:]:
         if page.stem != "index":
             assert f"({page.name})" in index
-    assert len(NOTEBOOKS) == 3
+    assert len(NOTEBOOKS) == 4
     for notebook in NOTEBOOKS:
         assert f"(../examples/{notebook.name})" in index
+
+
+def test_all_notebooks_are_listed_in_the_readme():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for notebook in NOTEBOOKS:
+        assert f"/examples/{notebook.name})" in readme
 
 
 # ------------------------------------------------------------------------ tables of the pages
