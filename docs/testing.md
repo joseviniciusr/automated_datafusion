@@ -28,6 +28,7 @@ Tests use synthetic data only.
 | `test_known_bugs.py` | errors that are common in this type of analysis do not occur |
 | `test_early_checks.py` | mistakes in individual models are reported before the first fit, with an explanation |
 | `test_fusion_exact.py` | the three levels are equal to calculations made directly with scikit-learn |
+| `test_fused_per_source.py` | steps in each source and in all columns against calculations made directly with NumPy; messages, warning, errors, tables and files of previous versions |
 | `test_fusion_leakage.py` | held-out samples and the test set never influence the models |
 | `test_fusion_checks.py` | mistakes in a fusion are reported together, before the first fit; valid settings are accepted |
 | `test_fusion_tuner.py` | reach of each setting, number of optimizations, treatment of PLS, defaults |

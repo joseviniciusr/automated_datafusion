@@ -209,8 +209,22 @@ original unit and about 1.0 after `y` was multiplied by 0.01 or 100, which is no
 **`AutoScaler` as the default for the fused matrix, whatever the final model.** Sources rarely have comparable scales. The step is
 harmless for forests and does not change the predictions of a linear regression, so that a single rule serves all cases.
 
-**`FrobeniusScaler` acts on each source and gives it a total variance of 1.** Dividing the whole matrix by a single number would
-only change its unit. A norm of 1 would leave very small values, with which a linear SVM with default hyperparameters hardly
+**The fusion decides where the steps of `fused_preprocessing` act, not the steps.** Only the fusion knows where each source ends. Previously,
+`FrobeniusScaler` was the only step executed in each source, and a filter mixed the last channels of one source with the first ones of the next.
+One argument, `fused_per_source`, now serves any step, including those of other libraries.
+
+**`fused_per_source=True` is the default.** It suits the steps for which the choice matters most, i.e. filters, scatter corrections and the
+balance between the sources, and does not change the scaling of columns. `False` remains necessary for the steps that need several columns at the
+high level, and may be better for the selection of variables.
+
+**The same steps for all sources.** What differs between the sources belongs to `preprocessing`, which accepts a dictionary. A second dictionary
+in `fused_preprocessing` would create two places for the same purpose.
+
+**`fused_per_source` is given only by its name.** It is the last argument, after a `*`. If it were placed after `fused_preprocessing`,
+`LowLevelFusion(model, None, None, False)`, which turns the tuner off, would keep the tuner on without any error.
+
+**`FrobeniusScaler` gives each source a total variance of 1.** Dividing the whole matrix by a single number, as with `fused_per_source=False`,
+only changes its unit, hence the warning. A norm of 1 would leave very small values, with which a linear SVM with default hyperparameters hardly
 learns: in one test, its error fell from 0.93 to 0.33 of the standard deviation of `y` when the total variance was 1.
 
 **Scaling undone by the default step causes a warning.** `AutoScaler` cancels, for example, a previous Poisson scaling. The result is

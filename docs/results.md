@@ -47,7 +47,7 @@ The test set and all settings are [verified before the first fit](tuning.md#veri
 | What did the search select? | `best_params` |
 | Which values does the model use, optimized or not? | `metadata["parameters"]` |
 | What was optimized, within which limits, and what was fixed? | `metadata["space"]`, with the keys `searched` and `fixed`; `None` without a search |
-| Which preprocessing, with which arguments? | `metadata["preprocessing"]`; in a fusion, `source_preprocessing` and `fused_preprocessing` |
+| Which preprocessing, with which arguments? | `metadata["preprocessing"]`; in a fusion, `source_preprocessing`, `fused_preprocessing` and `fused_per_source` |
 | What was predicted, from which source? | `metadata["target"]` and `metadata["combination"]` |
 | How many variables? | `metadata["n_variables"]`, and `n_fused_variables` in a fusion |
 

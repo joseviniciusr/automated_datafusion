@@ -433,6 +433,25 @@ print(fusion.run(X_cal, y_cal).n_scores)
 The steps of the extractor, as in `PLSExtractor(preprocessing=AutoScaler())`, are the same for all sources and are executed after those of
 the fusion. What differs between the sources belongs to `preprocessing`.
 
+**Steps of the scores.** The default `AutoScaler()` treats each score by itself. For steps that combine scores,
+[`fused_per_source`](fusion.md#fused_per_source-each-source-or-all-columns-together) states whether they are executed in the scores of each source,
+which is the default, or in all of them together:
+
+```python
+from sklearn.decomposition import PCA
+
+each_source = MidLevelFusion(extractor=PLSExtractor(4), fused_preprocessing=PCA(2), **settings)
+all_scores = MidLevelFusion(extractor=PLSExtractor(4), fused_preprocessing=PCA(2), fused_per_source=False, **settings)
+print(each_source.run(X_cal, y_cal).best.model.features["column"].tolist())      # xrf:1, xrf:2, nir:1, nir:2
+print(all_scores.run(X_cal, y_cal).best.model.features["column"].tolist())       # fused:1, fused:2
+```
+
+- `FrobeniusScaler()` gives all sources the same total variance, whatever their numbers of scores. The scores of a source keep their
+  proportions, so that the first ones weigh more. This matters for a final PLS or SVM, but not for `LinearRegression`, which compensates for any
+  change of scale. It is not better than `AutoScaler()` in general: compare both by the RMSECV.
+- A step that needs several columns, such as `PCA(3)` or a filter, fails if a source has fewer scores. The number of scores is known only after
+  the extractors are optimized. If it is too small, the combination is registered in `result.failures`. A fixed number, as above, avoids this.
+
 ## Interpretation
 
 ```python

@@ -68,7 +68,20 @@ channels. The errors are the average of six datasets, divided by the standard de
 
 Without scaling, the second source is ignored. Autoscaling gives it the weight of 20 channels among 420.
 `FrobeniusScaler` gives it half of the total. It is thus worth testing when the sources have **very different numbers of
-channels**. In other cases the difference is usually small, and either option may be the best.
+channels**. In other cases the difference is usually small, and either option may be the best. With
+[`fused_per_source=False`](fusion.md#fused_per_source-each-source-or-all-columns-together), a single divisor is used for all columns, and the
+result is the same as without scaling. The next table shows it with three sources of 300, 200 and 50 channels, average of six datasets:
+
+<!-- table: balancing -->
+
+| `fused_preprocessing` | `fused_per_source` | Variance of XRF / NIR / VIS | RMSEP |
+| --- | --- | --- | --- |
+| `AutoScaler()` (default) | `True` or `False` | 55 / 36 / 9 % | 0.368 |
+| `FrobeniusScaler()` | `True` | 33 / 33 / 33 % | 0.285 |
+| `FrobeniusScaler()` | `False` | 100 / 0 / 0 % | 0.838 |
+| `None` | `True` or `False` | 100 / 0 / 0 % | 0.838 |
+
+<!-- end of table -->
 
 ### How the Frobenius scaling works
 
@@ -115,9 +128,78 @@ print(scaler.transform(xrf).var(axis=0, ddof=1).sum())       # 1.0
 print(scaler.transform([[130, 200]]))                        # first channel: (130 - 120) / 40 = 0.25
 ```
 
-In a fusion, the scaling is applied to **each source separately**, without any additional setting. Dividing the whole
-fused matrix by a single number would only change the unit: the proportion between the sources would remain the same.
-Outside a fusion, the matrix received is treated as one source.
+In a fusion, `fused_per_source=True`, the default, applies the scaling to **each source separately**. With `False`, the whole
+fused matrix is divided by a single number, which only changes the unit: the proportion between the sources remains the same, and a warning
+says so. Outside a fusion, the matrix received is treated as one source.
+
+## Steps that combine columns
+
+Filters, scatter corrections, PCA and the selection of variables use several columns at the same time. By default, they are executed in each
+source ([`fused_per_source`](fusion.md#fused_per_source-each-source-or-all-columns-together)).
+
+**Filters.** No window contains channels of two sources:
+
+```python
+from auto_datafusion import AutoScaler, SavitzkyGolay
+
+derivative = [SavitzkyGolay(11, 2, deriv=1), AutoScaler()]
+smooth = LowLevelFusion(fused_preprocessing=derivative, **settings).run(X_cal, y_cal)
+```
+
+At this level, it is the same as writing the filter at the end of `preprocessing`. Use `preprocessing` if each technique needs its own window,
+e.g. `preprocessing={"nir": SavitzkyGolay(11, 2, deriv=1)}`. The values of a derivative are small, so that it needs a scaling step afterwards.
+
+**Selection of variables.** In this case, `False` may be the better choice. With `True`, the number `k` applies to each source; with `False`,
+to the whole matrix:
+
+```python
+from sklearn.feature_selection import SelectKBest, f_regression
+
+each_source = LowLevelFusion(fused_preprocessing=[AutoScaler(), SelectKBest(f_regression, k=20)], **settings)
+all_columns = LowLevelFusion(
+    fused_preprocessing=[AutoScaler(), SelectKBest(f_regression, k=40)], fused_per_source=False, **settings
+)
+print(all_columns.run(X_cal, y_cal).best.model.features["column"].tolist()[:2])         # fused:1, fused:2
+```
+
+The table compares 20 variables of each of three sources with 60 variables chosen among all of them. The errors are the average of 24
+synthetic datasets, divided by the standard deviation of `y`:
+
+<!-- table: selection -->
+
+| RMSEP | 20 of each source (`True`) | 60 among all (`False`) |
+| --- | --- | --- |
+| the three sources are useful | 0.481 | 0.551 |
+| one source has only noise | 0.504 | 0.406 |
+
+<!-- end of table -->
+
+If all sources are useful, a selection in all columns may exclude one of them. If one source has only noise, a selection in each source keeps 20
+useless variables. Compare both by the RMSECV.
+
+**Some steps in each source, others in all columns.** Write the former in `preprocessing`:
+
+```python
+from auto_datafusion import FrobeniusScaler
+from sklearn.decomposition import PCA
+from sklearn.linear_model import LinearRegression
+
+mixed = LowLevelFusion(
+    LinearRegression(), preprocessing=FrobeniusScaler(), fused_preprocessing=PCA(4), fused_per_source=False, **settings
+).run(X_cal, y_cal)
+print(mixed.best.metadata["n_fused_variables"])          # 4
+```
+
+The other way is a `Pipeline` as the final model, which always receives all columns. It serves the three levels, and gives here the same
+predictions:
+
+```python
+from sklearn.pipeline import make_pipeline
+
+final = make_pipeline(PCA(4), LinearRegression())
+piped = LowLevelFusion(final, fused_preprocessing=FrobeniusScaler(), **settings).run(X_cal, y_cal)
+print(abs(piped.predict(X_cal) - mixed.predict(X_cal)).max())          # practically zero
+```
 
 ## Scaling steps applied before the fusion
 
@@ -144,8 +226,6 @@ To preserve the scaling, choose another option for the fused matrix. The final m
 `PLSRegression()` does and `PLSRegression(scale=False)`, the default, does not:
 
 ```python
-from auto_datafusion import FrobeniusScaler
-
 fusion = LowLevelFusion(preprocessing=steps, fused_preprocessing=FrobeniusScaler(), **settings)
 print(fusion.run(X_cal, y_cal).best_combination)
 ```

@@ -83,7 +83,7 @@ The first three parts of a fusion are a transformer, `SourceStage`, which is giv
 final model
  |-- preprocessing: SourceStage
  |     |-- steps or model of each source        fitted again in each fold
- |     |-- fused_preprocessing                  fitted again in each fold
+ |     |-- fused_preprocessing                  fitted again in each fold, in each source or in all columns
  |-- estimator_
 ```
 
@@ -146,8 +146,10 @@ tuner, create a class beside `PCRExtractor`, in `fusion/extractors.py`, that con
 it in `_CLASSES`, and give the regressor a `Profile`. `as_extractor` converts it to an internal `Extractor`: a `Regressor` with the dictionary
 `declared`, which `SharedTuner` consults before the tuner.
 
-**Another scaling of the fused matrix.** Create a transformer with `fit` and `transform`. If it must act on each source separately,
-as `FrobeniusScaler` does, define the class attribute `per_source = True`.
+**Another step for the fused matrix.** Create a transformer with `fit` and `transform`. It does not need to know the sources: with
+`fused_per_source=True`, `apply_per_source` gives the whole list of steps to `PerSource`, which fits one `PreprocessingChain` for each source.
+Steps that treat each column by itself are the same in both modes. Those of the package are listed in `_steps.py`, are executed only once, and
+the messages do not mention the mode.
 
 **Another type of fusion.** Create a subclass of `BaseFusion` that states what each source delivers (`_source_candidates`), how a
 combination is verified without training (`_rehearse`) and how it is trained (`_fit`). Combinations, folds, messages, failures and

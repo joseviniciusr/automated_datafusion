@@ -53,6 +53,7 @@ import numpy as np
 from scipy.signal import savgol_filter
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
+from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import PredefinedSplit
 from sklearn.preprocessing import FunctionTransformer
@@ -552,6 +553,63 @@ def blocks() -> str:
     return markdown(["`fused_preprocessing`", "Variance of the source with 20 channels", "RMSEP"], rows)
 
 
+def balancing() -> str:
+    """Balance of three sources in a low-level fusion, with steps in each source and in all columns."""
+    sources = [
+        SourceSpec("xrf", n_features=300, kind="counts", intensity=1000),
+        SourceSpec("nir", n_features=200, noise=0.1, scatter=0.05),
+        SourceSpec("vis", n_features=50, noise=0.2),
+    ]
+    options = {
+        ("`AutoScaler()` (default)", "`True` or `False`"): (AutoScaler(), True),
+        ("`FrobeniusScaler()`", "`True`"): (FrobeniusScaler(), True),
+        ("`FrobeniusScaler()`", "`False`"): (FrobeniusScaler(), False),
+        ("`None`", "`True` or `False`"): (None, True),
+    }
+    rows = []
+    for (label, mode), (step, per_source) in options.items():
+        shares, errors = [], []
+        for seed in range(6):
+            data = make_multisource_regression(300, sources, n_shared=1, n_unique=2, random_state=seed)
+            cal, y, new, y_new = split(data, 100)
+            fusion = LowLevelFusion(
+                fused_preprocessing=step, fused_per_source=per_source, combinations=[tuple(cal)], **QUIET
+            )
+            model = (result := fusion.run(cal, y, new, y_new)).best.model
+            variances = np.asarray(model.fused_matrix(cal)).var(axis=0)
+            origin = model.features["source"].to_numpy()
+            shares.append([100 * variances[origin == name].sum() / variances.sum() for name in cal])
+            errors.append(error_of(result) / y_new.std())
+        weights = " / ".join(f"{share:.0f}" for share in np.mean(shares, axis=0))
+        rows.append([label, mode, f"{weights} %", float(np.mean(errors))])
+    header = ["`fused_preprocessing`", "`fused_per_source`", "Variance of XRF / NIR / VIS", "RMSEP"]
+    return markdown(header, rows)
+
+
+def _selection_error(useless: bool, per_source: bool, k: int) -> float:
+    """Average error of 24 low-level fusions in which some variables are selected."""
+    errors = []
+    for seed in range(24):
+        roles = ["complementary", "complementary", "noise" if useless else "complementary"]
+        data = make_multisource_regression(280, n_features=[150] * 3, roles=roles, noise=0.2, random_state=seed)
+        cal, y, new, y_new = split(data, 80)
+        steps = [AutoScaler(), SelectKBest(f_regression, k=k)]
+        fusion = LowLevelFusion(
+            fused_preprocessing=steps, fused_per_source=per_source, combinations=[tuple(cal)], **QUIET
+        )
+        errors.append(error_of(fusion.run(cal, y, new, y_new)) / np.asarray(data.y).std())
+    return float(np.mean(errors))
+
+
+def selection() -> str:
+    """Selection of variables in each source or among all columns, with the same total number."""
+    rows = [
+        [label, _selection_error(useless, True, 20), _selection_error(useless, False, 60)]
+        for label, useless in {"the three sources are useful": False, "one source has only noise": True}.items()
+    ]
+    return markdown(["RMSEP", "20 of each source (`True`)", "60 among all (`False`)"], rows)
+
+
 def replicates() -> str:
     """Errors when the replicates of a sample are in different folds and when they are together."""
     outcomes: dict[tuple[str, str], list[list[float]]] = {}
@@ -806,6 +864,8 @@ TABLES: dict[str, Callable[[], str]] = {
     "scaling": scaling,
     "unit": unit,
     "blocks": blocks,
+    "balancing": balancing,
+    "selection": selection,
     "replicates": replicates,
     "one_se_example": one_se_example,
     "one_se_comparison": one_se_comparison,

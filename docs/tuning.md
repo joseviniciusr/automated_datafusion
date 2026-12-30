@@ -808,6 +808,29 @@ are compared. In `space`, the entry of `PLSExtractor` is `PLSRegression`, and th
 Without instructions for it, `PLSRegression(2, scale=False)` cannot be told apart from `PLSRegression(scale=False)`
 ([why](#limits-of-the-explanations)), so that the 2 is ignored without a warning. `PLSExtractor(2)` has no such limit.
 
+### Steps in each source, or in all columns
+
+By default, each source goes through the steps of `fused_preprocessing` by itself. With `fused_per_source=False`, the steps receive all columns
+together. The page about fusion [explains the difference](fusion.md#fused_per_source-each-source-or-all-columns-together), and the messages state
+the choice wherever it matters.
+
+| # | Fusion | Response |
+|---|---|---|
+| 215 | `LowLevelFusion(fused_per_source=False)` | – |
+| 216 | `LowLevelFusion(fused_preprocessing=FrobeniusScaler())` | message: `FrobeniusScaler() (each source separately)` |
+| 217 | `LowLevelFusion(fused_preprocessing=FrobeniusScaler(), fused_per_source=False)` | **warning**: `FrobeniusScaler with fused_per_source=False divides all sources by the same number, so that they are not balanced` |
+| 218 | `LowLevelFusion(fused_preprocessing=[FrobeniusScaler(), AutoScaler()], fused_per_source=False)` | message: `FrobeniusScaler() has no effect, because of the steps that follow it` |
+| 219 | `LowLevelFusion(fused_preprocessing=[SavitzkyGolay(5, 2, deriv=1), AutoScaler()])` | message: `SavitzkyGolay(window_length=5, polyorder=2, deriv=1) (each source separately)` |
+| 220 | `LowLevelFusion(fused_preprocessing=SNV(), fused_per_source=False)` | message: `SNV() (all columns together)` |
+| 221 | `MidLevelFusion(extractor=PLSExtractor(4), fused_preprocessing=SavitzkyGolay(5, 2), fused_per_source=False)` | message: `SavitzkyGolay(window_length=5, polyorder=2) (all columns together)` |
+| 222 | `MidLevelFusion(extractor=PLSExtractor(4), fused_preprocessing=SavitzkyGolay(5, 2))` | **error**: `source 'xrf', with 4 of the 8 columns: ... window_length=5 is larger than the number of variables, 4 ... use fused_per_source=False` |
+| 223 | `HighLevelFusion(fused_preprocessing=SNV())` | **error**: `source 'xrf', with 1 of the 2 columns: ... SNV is computed along the variables of each spectrum ... use fused_per_source=False` |
+| 224 | `HighLevelFusion(fused_preprocessing=SavitzkyGolay(3, 1), fused_per_source=False)` | **error**: `window_length=3 is larger than the number of variables, 2` |
+| 225 | `LowLevelFusion(fused_preprocessing=SavitzkyGolay(10, 2))` | **error**: `window_length must be odd, got 10` |
+| 226 | `LowLevelFusion(preprocessing={"nir": SavitzkyGolay(15, 2)})` | **error**: `source 'nir', PLSRegression: ... window_length=15 is larger than the number of variables, 12` |
+| 227 | `LowLevelFusion(fused_preprocessing={"nir": SNV()})` | **error**: `Only the argument 'preprocessing' accepts one entry per source` |
+| 228 | `LowLevelFusion(fused_per_source=None)` | **error**: `fused_per_source must be True` |
+
 ### List of warnings
 
 The names of the models, the hyperparameters and the values are filled in according to your code. In a fusion, the argument that contains
@@ -837,6 +860,7 @@ the model is stated in parentheses, for example `SVR (source_models['nir'])`. Th
 | `... is not going to be optimized, because the package has no default space for it` | nobody chose its hyperparameters, and the package has no intervals to suggest | write its entry in `space`, or values in the constructor; an empty entry confirms the default values | 159, 163 |
 | `The scaling of ... has no effect` | a later step or the model gives all columns the same variance | choose another `fused_preprocessing`, or `PLSRegression(scale=False)` | 167, 173, 174 |
 | `... is executed twice in` | the same step was written in the fusion and in the model of the source | keep it in only one of them | 171 |
+| `FrobeniusScaler with fused_per_source=False` | a single divisor for all columns keeps the proportion between the sources | omit `fused_per_source`, or choose another step | 217 |
 
 ### List of messages
 
@@ -853,7 +877,7 @@ shown before every training.
 | `default space, because the space of the tuner has no entry for` | a model absent from `space` is optimized with its default space | 112, 113, 115, 142, 143, 188 |
 | `all numbers of ... are tried; ... applies to` | the strategy is used by the other models, not by PLS or PCR | 121, 204 |
 | `one_standard_error applies to` | the option is used by PLS, not by the other models | 124 |
-| `has no effect, because of` | the data that reach the model are the same without this step | 146, 168 |
+| `has no effect, because of` | the data that reach the model are the same without this step | 146, 168, 218 |
 | `is partly undone by` | a later step removes what this one had done | 169 |
 | `is executed twice, and` | the same step appears twice in a list | 172 |
 

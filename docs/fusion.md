@@ -41,7 +41,7 @@ Only the second of the following four parts changes from one level to another:
 ```text
 X (dictionary) -> [1] preprocessing of each source         preprocessing
                -> [2] what each source delivers            low: variables | mid: scores | high: predictions
-               -> [3] preprocessing of the fused matrix    fused_preprocessing
+               -> [3] preprocessing of the fused matrix    fused_preprocessing, fused_per_source
                -> [4] final model                          model
 ```
 
@@ -215,10 +215,60 @@ way, but SVM usually needs a scaling step (see [how each model reacts to scaling
 |---|---|
 | omitted | `AutoScaler()`: each column with mean 0 and standard deviation 1 |
 | `FrobeniusScaler()` | each **source** with total variance 1, preserving the differences between its channels |
-| `MinMaxScaler()`, any other transformer or a list | applied to the columns |
+| `MinMaxScaler()`, any other transformer or a list | the steps are executed in the order of the list |
 | `None` or `False` | the matrix is used as it is; nothing is stored or applied to new data |
+| a dictionary | error: only `preprocessing` accepts different steps for each source |
 
 The page about the [low level](low_level_fusion.md#scale-of-the-sources) compares these options.
+
+### `fused_per_source`: each source, or all columns together
+
+The list of `fused_preprocessing` is the same for all sources. This argument states where it is executed:
+
+| Value | Effect |
+|---|---|
+| `True`, the default | **each source** goes through the whole list by itself, and the results are placed side by side |
+| `False` | the list is applied to **all columns together**, as if they belonged to a single source |
+
+Suppose that the total variance of XRF is 900 and that of NIR is 100. With `FrobeniusScaler()`, the variances become:
+
+| `fused_per_source` | XRF | NIR | Share of each source |
+|---|---|---|---|
+| `True` | 900 / 900 = 1 | 100 / 100 = 1 | 50 % and 50 % |
+| `False` | 900 / 1000 = 0.9 | 100 / 1000 = 0.1 | 90 % and 10 %, as before |
+
+**When it matters.** Steps that use only the values of each column give the same result in both cases. Nothing changes for those who use the
+default `AutoScaler()`.
+
+| Steps | Does the value of `fused_per_source` change the result? |
+|---|---|
+| `AutoScaler`, `MeanCenter`, `ParetoScaler`, `PoissonScaler`, `MinMaxScaler` | no |
+| `FrobeniusScaler` | yes: only `True` balances the sources. With `False`, a warning is issued |
+| `SNV`, `MSC` | yes: with `False`, one mean, deviation or regression is calculated for the channels of all sources |
+| `SavitzkyGolay` and other filters | yes: with `False`, the last channels of one source are mixed with the first ones of the next |
+| PCA, selection of variables | yes: with `True`, the number of columns applies to **each** source. With `False`, all sources compete for them |
+
+**Which one to use.** `True` suits filters, scatter corrections and the balance between the sources. To reduce or select columns, both are
+reasonable: `True` ensures that every source is represented, and `False` may be better if one of them is useless
+([comparison](low_level_fusion.md#steps-that-combine-columns)). At the high level, each source has a single column, and
+[steps that need several columns require `False`](high_level_fusion.md#preprocessing-of-the-predictions).
+
+```python
+from auto_datafusion import FrobeniusScaler
+
+settings = {"fused_preprocessing": FrobeniusScaler(), "combinations": [("xrf", "nir", "vis")], "random_state": 0, "verbose": 0}
+each_source = LowLevelFusion(**settings).run(X_cal, y_cal)
+all_columns = LowLevelFusion(fused_per_source=False, **settings).run(X_cal, y_cal)          # causes a warning
+print(all_columns.ranking[["combination", "fused_preprocessing", "fused_per_source", "RMSE_cv"]])
+```
+
+- The argument is given **by its name**. `LowLevelFusion(model, None, None, None, "all", 5, 0, 1, 0, False)` is an error, because a `False`
+  without a name says nothing to the reader.
+- In both cases, everything is learned again within each fold, only from the training samples.
+- The [messages](preprocessing.md#messages-about-the-steps) before the training state `(each source separately)` or `(all columns together)` for
+  the steps in which it matters. The value is also registered in the ranking and in `metadata`.
+- To execute some steps in each source and others in all columns, see
+  [Steps that combine columns](low_level_fusion.md#steps-that-combine-columns).
 
 ### `extractor`: origin of the scores (mid level)
 
@@ -307,6 +357,7 @@ LowLevelFusion(
     model=PLSRegression(scale=False),
     preprocessing=None,
     fused_preprocessing=AutoScaler(),
+    fused_per_source=True,
     tuner=Tuner(),
     combinations="all",
     cv=5,
@@ -688,6 +739,7 @@ Every row can be understood on its own, even after the table is joined to others
 | `source_models` | mid and high levels: model of each source, with its values |
 | `source_preprocessing` | steps of each source in the order of execution, with their arguments |
 | `fused_preprocessing` | steps of the fused matrix; empty for the sources |
+| `fused_per_source` | whether these steps were executed in each source (`True`) or in all columns together (`False`); empty for the sources |
 | `oof` | high level: whether held-out predictions were fused |
 | `n_variables`, `n_fused_variables` | variables of the sources, and columns that the final model receives |
 | `n_cal`, `n_pred`, `n_folds`, `random_state` | samples of calibration and test, folds and seed |
@@ -715,7 +767,7 @@ It is the attribute `model` of a combination, and contains everything needed to 
 | `final_model_` | the same model as a fitted `Regressor`, which `vip_scores` accepts if it is PLS |
 | `source_models_["xrf"]` | fitted `Regressor` that provides the scores (mid) or the prediction (high) |
 | `source_preprocessing_`, `fused_preprocessing_` | fitted steps; `None` if there are none |
-| `features` | origin of each column of the final estimator: `column`, `source`, `variable` |
+| `features` | origin of each column of the final estimator: `column`, `source`, `variable`. Columns created by a step, such as a PCA, are numbered: `xrf:1`, `xrf:2`, `nir:1`, or `fused:1`, `fused:2` with `fused_per_source=False` |
 | `predict(X)`, `evaluate(X, y)` | for new data |
 | `join(X)` | dictionary converted into a single table |
 | `fused_matrix(X)` | data that reach the final estimator, after all steps |

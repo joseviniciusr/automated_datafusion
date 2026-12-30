@@ -13,7 +13,8 @@ nir (100 x 300) --PLS--> 1 prediction of y --+
 **On this page:** [held-out predictions, step by step](#held-out-predictions-step-by-step) ·
 [final models](#what-each-final-model-does) · [errors that are too good](#why-an-error-may-be-too-good-to-be-true) ·
 [why only this level has `oof`](#why-only-the-high-level-has-this-option) ·
-[the three forms of `source_models`](#the-three-forms-of-source_models) · [weights](#weights) ·
+[the three forms of `source_models`](#the-three-forms-of-source_models) ·
+[preprocessing of the predictions](#preprocessing-of-the-predictions) · [weights](#weights) ·
 [references](#references)
 
 ## Held-out predictions, step by step
@@ -265,6 +266,30 @@ other source better. If there is time, run the fusion with the different forms a
 It is only an example, not a rule: `Regressor(RandomForestRegressor(), AutoScaler())` is accepted. The SVM compares samples by
 adding all channels, so that those with large numbers dominate. The RF examines one channel at a time, and its divisions do not
 depend on the unit. See [Effect of scaling](models.md#effect-of-scaling).
+
+## Preprocessing of the predictions
+
+Each source delivers a **single column**, its prediction of `y`. Steps that treat each column by itself, such as the default `AutoScaler()`, do
+not depend on [`fused_per_source`](fusion.md#fused_per_source-each-source-or-all-columns-together). Those that need several columns, such as a PCA
+or `SNV()`, cannot be executed in one source, and an error is raised before any training. With `False`, they receive the predictions of all
+sources:
+
+```python
+from auto_datafusion import load_recipe
+from sklearn.decomposition import PCA
+
+three = load_recipe("reference_linear")                 # three sources
+settings = {"fused_preprocessing": PCA(2), "random_state": 0, "verbose": 0}
+try:
+    HighLevelFusion(**settings).run(three.X, three.y)
+except ValueError as error:
+    print(error)                                        # source 'source_1', with 1 of the 2 columns: ...
+summarized = HighLevelFusion(fused_per_source=False, **settings).run(three.X, three.y)
+print(summarized.ranking[["combination", "RMSE_cv"]])
+```
+
+A filter such as `SavitzkyGolay(3, 1)` also needs at least as many sources as the channels of its window: list the
+[combinations](fusion.md#combinations-what-to-fuse) of 3 or more sources.
 
 ## Weights
 
