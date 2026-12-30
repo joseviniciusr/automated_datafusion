@@ -198,7 +198,7 @@ print(mlr.estimator_.intercept_, mlr.estimator_.coef_)
 
 A regressor is accepted in every argument that receives a model if it has the methods `fit`, `predict`, `get_params` and `set_params`, as all
 those of scikit-learn, XGBoost and LightGBM do. With `transform` as well, it may be the
-[extractor](mid_level_fusion.md#other-extractors) of a mid-level fusion. `PLSExtractor` is not a model: it only contains the
+[extractor](mid_level_fusion.md#other-extractors) of a mid-level fusion. `PLSExtractor` and `PCRExtractor` are not models: they only contain the
 [settings of the extractor](mid_level_fusion.md#the-extractor).
 
 ```python

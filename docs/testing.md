@@ -31,7 +31,7 @@ Tests use synthetic data only.
 | `test_fusion_leakage.py` | held-out samples and the test set never influence the models |
 | `test_fusion_checks.py` | mistakes in a fusion are reported together, before the first fit; valid settings are accepted |
 | `test_fusion_tuner.py` | reach of each setting, number of optimizations, treatment of PLS, defaults |
-| `test_extractor.py` | each setting of `PLSExtractor` against calculations with scikit-learn and against the hierarchy extractor, tuner, default; the source on its own; replicates; mistakes before the first fit; the table of cases of [Mid-level fusion](mid_level_fusion.md#where-each-setting-comes-from) |
+| `test_extractor.py` | each setting of `PLSExtractor` and `PCRExtractor` against calculations with scikit-learn and NumPy and against the hierarchy extractor, tuner, default; the source on its own is the extractor; replicates; mistakes before the first fit; the table of cases of [Mid-level fusion](mid_level_fusion.md#where-each-setting-comes-from) |
 | `test_fusion_results.py` | tables, identification of the model of each row, new data, saving, interpretation, failures, comparison of levels |
 | `test_export.py` | identification of every joined row, comparable samples, files read back without differences |
 | `test_workflow.py` | complete workflows and recorded results |
@@ -48,7 +48,7 @@ Tests use synthetic data only.
 
 ## Recorded results
 
-`tests/golden/` contains the results of complete cases: four individual models in `reference_metrics.json` and six
+`tests/golden/` contains the results of complete cases: four individual models in `reference_metrics.json` and seven
 fusions in `reference_fusions.json`. If they change without a reason, a defect was introduced. After a **deliberate**
 change, record them again and review the differences:
 

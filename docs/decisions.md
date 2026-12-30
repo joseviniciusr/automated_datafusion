@@ -157,21 +157,34 @@ optimized. Search spaces are separated by model, since a hyperparameter of one m
 sufficient at the mid level, where the extractor and the final model are often both PLS and would share the same entry.
 
 **The extractor has a class for its settings, and they prevail over the tuner.** Extracting information from a source and predicting `y` are
-different tasks. An interval that suits the first may not suit the second. `PLSExtractor` gives the extractor its own latent variables, criterion
-and folds. Each setting is decided separately: extractor, then fusion, then default. The alternatives were:
+different tasks. An interval that suits the first may not suit the second. `PLSExtractor` and `PCRExtractor` give the extractor its own numbers of
+scores, criterion and folds. Each setting is decided separately: extractor, then fusion, then default. The alternatives were:
 
-- A dictionary in `extractor`, such as `{"n_components": (1, 15)}`. It could not be told apart from a dictionary of sources, and mistyped names
-  would only be found at run time.
+- A dictionary in `extractor`, such as `{"n_components": (1, 15)}`. Mistyped names would only be found at run time.
 - A `Tuner` in `extractor`. It has options that do not apply, such as `search` and `n_jobs`, and there would be two tuners in the same call.
-- One class per method. Future extractors, such as those that select variables, may follow the same pattern without a change in the others.
+- A single class with an argument for the method. Each method has settings of its own, such as `scale`, which only PLS has. With one class per
+  method, future extractors may follow the same pattern without a change in the others.
 
-**The defaults of the extractor are those of any other PLS**: 1 to 10 latent variables, RMSECV and the 5 folds of the fusion. In 600 synthetic
+**The defaults of the extractor are those of any other PLS**: 1 to 10 components, RMSECV and the 5 folds of the fusion. In 600 synthetic
 datasets, selecting by MAECV with 10 folds changed the number of latent variables, but not for the better: the average test error varied from
 -0.4 % to +2.4 %, according to the type of data.
 
-**The source on its own is a separate PLS if the extractor has settings of its own.** The improvement of a fusion is only meaningful in relation
-to a good individual model. If the extractor were always the reference, restricting it would seem to improve the fusion
+**One extractor serves all sources.** The scores of the fused matrix then have the same nature, and the comparison between the sources is not
+affected by different methods. Each source still selects its own number of scores and may have its own preprocessing.
+
+**The source on its own is the extractor.** At each level, a source is represented by the model that takes part in the analysis: a separate model,
+trained only for the comparison, would describe nothing that the fusion uses. The improvement hence states how much is gained by joining the
+sources with this extraction. It does not compare extractors, which is done with the RMSECV of the fusions
 ([measurements](mid_level_fusion.md#the-source-on-its-own)).
+
+**The principal components are selected by the error of a regression, and not by the variance that they explain.** The variance says nothing about
+`y`, and a limit depends mainly on the noise. In 60 synthetic sources with 6 components and little noise, a limit of 95 % selected 6. In 60 sources
+with 13 components and much noise, it selected 39 on average. With the regression, PLS and PCR follow the same rules, every source has an RMSECV,
+and a fixed number is accepted in both.
+
+**The principal components are computed with the complete decomposition.** The default algorithm of scikit-learn is random for more than 500
+variables. Components that the data do not have, whose variance is only a rounding error, give scores equal to zero, because an autoscaling would
+turn them into columns as large as the others.
 
 **An integer is refused as `cv` of the extractor if the fusion received its own folds.** They usually exist to keep replicates together. In
 simulations with replicates, 10 random folds in the extractor increased the average number of latent variables from 2.0 to 5.1, without any

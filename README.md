@@ -33,7 +33,7 @@ This repository adopts the following description of the three levels, whose term
 | Level | Description | In this library |
 |---|---|---|
 | **Low** | the data of all techniques are concatenated and used by a single model | concatenated spectra, then PLS, SVM or RF |
-| **Mid** | relevant features of each technique are extracted and used by a single model | scores of a PLS with the best number of latent variables, then MLR, PLS, SVM or RF |
+| **Mid** | relevant features of each technique are extracted and used by a single model | scores of a PLS or of a PCA, in the number that gives the smallest cross-validation error, then MLR, PLS, SVM or RF |
 | **High** | individual models are built for each technique, and their predictions are the explanatory variables of a fusion model | predictions of PLS, SVM or RF models, then MLR, PLS, SVM or RF |
 
 The MLR on the predictions of the individual models, which is the default of the high level, follows Granger and
