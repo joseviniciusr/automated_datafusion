@@ -1,56 +1,56 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/joseviniciusr/automated_datafusion/main/docs/autodatafusion-logo-principal-1200px.png" alt="AutoDataFusion" width="900">
+  <img src="https://raw.githubusercontent.com/joseviniciusr/automated_datafusion/main/docs/autodatafusion-logo-principal-1200px.png" alt="AutoDataFusion" width="700">
+</p>
+
+<p align="center">
+  <a href="https://pypi.org/project/auto-data-fusion/"><img src="https://img.shields.io/pypi/v/auto-data-fusion?label=PyPI&color=257de0" alt="Version on PyPI"></a>
+  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.13%2B-257de0" alt="Python 3.13 or later"></a>
+  <a href="https://github.com/joseviniciusr/automated_datafusion/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-257de0" alt="MIT license"></a>
 </p>
 
 # Machine learning data fusion made easy
 
-Python library to build, optimize and evaluate machine learning models for spectra and other
-multivariate measurements, focusing on automating their **data fusion**.
+AutoDataFusion is a Python library for those who measure the same samples with several techniques, such as XRF and NIR, and want to take advantage of the synergy of the sources. It builds, optimizes and compares regression models of each source and of their combinations, at the **low,
+mid and high levels** of data fusion, with a few lines of code.
 
-> **Status: under development.** Version 0.1 covers regression with individual models and with low-, mid- and high-level
-> fusion.
+Each level is a class, and a single call of `run` trains and compares all sources and combinations. The terminology of the levels is reviewed by
+Borràs et al. (2015):
 
-## What it offers
+| Level | Class | What it does | Default model |
+|---|---|---|---|
+| **Low** | `LowLevelFusion` | concatenates the data of all techniques, which are used by a single model | PLS |
+| **Mid** | `MidLevelFusion` | extracts the relevant features of each technique, the scores of a PLS or of a PCA, which are used by a single model | MLR |
+| **High** | `HighLevelFusion` | builds individual models for each technique, whose predictions are the explanatory variables of a fusion model | PLS for each technique, then MLR |
 
-- **Data fusion:** all combinations of sources at three levels, compared with each source alone.
-- **Models:** any regressor with the conventions of scikit-learn. Partial least squares (PLS), support vector machine (SVM) and
-  random forest (RF) have default intervals of optimization and are the most tested ones. Multiple linear regression (MLR)
-  combines the sources by default.
-- **Preprocessing:** mean centering, autoscaling, Pareto, Poisson, min-max and Frobenius scaling, MSC, SNV and Savitzky-Golay smoothing
-  and derivatives, learned from calibration samples only and propagated to new data. In a fusion, each source has its own steps.
-- **Hyperparameter optimization:** random, exhaustive and genetic search, all based on the cross-validation error (RMSECV or
-  MAECV).
-- **Explicit pipelines:** the preprocessing steps are listed in the order of execution before the training, with notes about those
-  that have no effect.
-- **Standardized results:** calibration, cross-validation and test metrics of every model in a single object.
-- **Verification first:** mistakes in arguments and data are reported before any model is trained.
-- **Synthetic data:** several sources with known ground truth, to test methods and to learn.
+These are only the defaults: **any regressor with the conventions of scikit-learn can be used** at the three levels, such as support vector machines
+(SVM), random forests (RF), Ridge, neural networks or XGBoost ([how to use other models](https://github.com/joseviniciusr/automated_datafusion/blob/main/docs/models.md#other-models)).
 
-## Levels of data fusion
+PLS: partial least squares; PCA: principal component analysis; MLR: multiple linear regression.
 
-This repository adopts the following description of the three levels, whose terminology is reviewed by Borràs et al. (2015):
+## Highlights
 
-| Level | Description | In this library |
-|---|---|---|
-| **Low** | the data of all techniques are concatenated and used by a single model | concatenated spectra, then PLS, SVM or RF |
-| **Mid** | relevant features of each technique are extracted and used by a single model | scores of a PLS or of a PCA, in the number that gives the smallest cross-validation error, then MLR, PLS, SVM or RF |
-| **High** | individual models are built for each technique, and their predictions are the explanatory variables of a fusion model | predictions of PLS, SVM or RF models, then MLR, PLS, SVM or RF |
-
-The MLR on the predictions of the individual models, which is the default of the high level, follows Granger and
-Ramanathan (1984): it has an intercept, and the weights do not have to add up to one.
+- **Automated data fusion:** all combinations of sources at three levels, compared with each source alone.
+- **Any regressor with the conventions of scikit-learn:** PLS, SVM and random forest are ready to be optimized, with default search spaces.
+- **Preprocessing for spectra:** scaling methods, SNV, MSC and Savitzky-Golay filters. Applied to each source or to the concatenated data, as chosen by the user.
+- **Hyperparameter optimization:** random, exhaustive and genetic search, based on the cross-validation error.
+- **Standardized results:** calibration, cross-validation and test metrics of every model, in tables ready to be exported.
 
 ## Installation
 
-Python 3.13 or later is required. The package is not on PyPI yet. From the root of the repository:
+```bash
+pip install auto-data-fusion
+```
+
+Python 3.13 or later is required. The package accepts `scikit-learn>=1.9,<1.10` ([why the range is short](https://github.com/joseviniciusr/automated_datafusion/blob/main/docs/models.md#version-of-scikit-learn)).
+
+To work on the code, install it from the root of the repository, with the exact versions used during the development:
 
 ```bash
 python -m venv .venv
 .venv\Scripts\activate              # Linux and macOS: source .venv/bin/activate
-pip install -r requirements.txt     # exact versions used during development
+pip install -r requirements.txt
 pip install --no-deps -e .
 ```
-
-The package accepts `scikit-learn>=1.9,<1.10` ([why the range is short](https://github.com/joseviniciusr/automated_datafusion/blob/main/docs/models.md#version-of-scikit-learn)).
 
 ## Example: data fusion
 
@@ -73,6 +73,22 @@ result.predict(X_test)           # best combination
 With the default settings, the number of latent variables of each PLS is selected by cross-validation, the final model learns
 from predictions of samples that the individual models have not seen, and the best combination is the one with the smallest
 RMSECV. The test set is used only for external validation. `LowLevelFusion` and `MidLevelFusion` are used in the same way.
+
+The default fusion model of the high level is an MLR on the predictions of the individual models, which follows
+Granger and Ramanathan (1984): it has an intercept, and the weights do not have to add up to one.
+
+At the mid level, `extractor` defines how each source is summarized: `PLSExtractor`, the default, uses the latent variables of a PLS, and
+`PCRExtractor`, the principal components. Each source selects its own number of scores by cross-validation:
+
+```python
+from auto_datafusion import MidLevelFusion, PLSExtractor
+
+mid = MidLevelFusion(extractor=PLSExtractor((1, 10)), random_state=42, verbose=0)   # from 1 to 10 latent variables
+mid_result = mid.run(X_cal, y_cal, X_test, y_test)
+
+print(mid_result)                # ranking of all sources and combinations
+print(mid_result.n_scores)       # number of latent variables selected for each source
+```
 
 The models and their optimization can be chosen freely. `Regressor` joins a model to its own preprocessing:
 
@@ -129,7 +145,7 @@ one minute each. All of them use synthetic data and explain how these are genera
 | [Refining a fusion](https://github.com/joseviniciusr/automated_datafusion/blob/main/examples/03_fusion_refinement.ipynb) | choice of the combinations of sensors, balance of the sources, extractors and a search strategy at each level |
 | [Other models](https://github.com/joseviniciusr/automated_datafusion/blob/main/examples/04_other_models.ipynb) | Ridge and a neural network, whose search space is written by the user |
 
-To execute them, install what is needed for notebooks as well:
+To execute them, install what is needed for notebooks as well, from the root of the repository:
 
 ```bash
 pip install -e ".[examples]"
