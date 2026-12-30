@@ -148,6 +148,10 @@ pip install -e ".[examples]"
 
 Every class and function also has detailed documentation, available through `help()`.
 
+## License
+
+The package is distributed under the [MIT license](https://github.com/joseviniciusr/automated_datafusion/blob/main/LICENSE).
+
 ## References
 
 - E. Borràs, J. Ferré, R. Boqué, M. Mestres, L. Aceña, O. Busto. Data fusion methodologies for food and beverage

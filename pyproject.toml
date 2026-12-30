@@ -8,7 +8,9 @@ version = "0.1.0"
 description = "Machine learning data fusion made easy"
 readme = "README.md"
 requires-python = ">=3.13"
-authors = [{ name = "Jose Vinicius Ribeiro" }]
+authors = [{ name = "José Vinícius Ribeiro" }]
+license = "MIT"
+license-files = ["LICENSE"]
 keywords = ["Machine learning", "chemometrics", "data fusion", "spectroscopy", "AI"]
 classifiers = [
     "Development Status :: 3 - Alpha",
