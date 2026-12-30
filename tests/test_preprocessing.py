@@ -403,3 +403,23 @@ def test_descriptions_never_contain_addresses():
         "Custom",
     ]
     assert describe_value(np.float64(0.5)) == "0.5" and describe_value((1,)) == "(1,)"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ([("a", "b")] * 6 + [("a", "b", "c")], "[" + "('a', 'b'), " * 6 + "('a', 'b', 'c')]"),
+        ([(5,)] * 6 + [(10, 5)], "[" + "(5,), " * 6 + "(10, 5)]"),
+        ([np.arange(2), np.arange(3)] * 4, "[" + ", ".join(["[0, 1]", "[0, 1, 2]"] * 4) + "]"),
+        ([[1], [2, [3]]] * 4, "[" + ", ".join(["[1]", "[2, [3]]"] * 4) + "]"),
+        ([("a", "b")] * 7, "[" + ", ".join(["('a', 'b')"] * 7) + "]"),
+        ([(1, 2)] * 7, "<7 x 2 values from 1 to 2>"),
+        (tuple(range(7)), "<7 values from 0 to 6>"),
+        (np.ones((8, 3)), "<8 x 3 values from 1 to 1>"),
+        ([1, "a", None, 2, 3, 4, 5], "[1, 'a', None, 2, 3, 4, 5]"),
+    ],
+    ids=["pairs-and-trio", "numbers", "matrices", "nested", "pairs", "table", "tuple", "matrix", "mixed-types"],
+)
+def test_long_lists_are_described(value, expected):
+    """Only numbers are summarized. Items of different sizes, which NumPy cannot join, are written one by one."""
+    assert describe_value(value) == expected

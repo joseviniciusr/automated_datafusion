@@ -1010,7 +1010,10 @@ def describe_value(value: Any) -> str:
     if isinstance(value, np.ndarray) and value.ndim == 0:
         return describe_value(value.item())
     if isinstance(value, (list, tuple, np.ndarray)) and len(value) > _LONG:
-        numbers = np.asarray(value) if np.ndim(value) else np.empty(0)
+        try:
+            numbers = np.asarray(value)
+        except ValueError:  # Items of different sizes, such as pairs and trios of sources.
+            numbers = np.empty(0, dtype=object)
         if numbers.dtype.kind in "iuf":
             shape = " x ".join(map(str, numbers.shape))
             return f"<{shape} values from {np.min(numbers):.6g} to {np.max(numbers):.6g}>"

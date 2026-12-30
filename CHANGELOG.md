@@ -49,3 +49,5 @@ First version of the package. It covers regression with individual models and wi
 ### Fixed
 
 - Transformers with an argument called `step`, such as `RFE` of scikit-learn, are described by their own name in the messages and tables.
+- Fusions accept long lists whose items have different sizes, such as seven or more pairs and trios of sources in `combinations`, or seven or more
+  architectures of a neural network in `space`. Previously, an obscure error interrupted them before the training.

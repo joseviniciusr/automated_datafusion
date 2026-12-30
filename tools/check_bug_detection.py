@@ -1123,6 +1123,13 @@ DEFECTS = [
         ("fusion_results::test_each_row_states_the_model_that_produced_it",),
     ),
     Defect(
+        "a long list with items of different sizes is refused",
+        "preprocessing.py",
+        "        except ValueError:  # Items of different sizes, such as pairs and trios of sources.\n",
+        "        except ZeroDivisionError:\n",
+        ("fusion_results::test_all_combinations_written_by_hand",),
+    ),
+    Defect(
         "steps are described without their arguments",
         "preprocessing.py",
         'arguments = dict(getattr(step, "kw_args", None) or {})',

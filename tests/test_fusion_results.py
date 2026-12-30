@@ -1,5 +1,6 @@
 """Fusion: tables, access to the models, new data, failures, files and comparison of levels."""
 
+import itertools
 import json
 import re
 import subprocess
@@ -110,6 +111,25 @@ def test_combination_that_was_not_requested(sources):
     assert list(result.fusions) == [("a", "c")] and len(result.sources) == 3
     with pytest.raises(KeyError, match=r"a\+b was not evaluated. Available: a, b, c, a\+c"):
         result["a", "b"]
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_all_combinations_written_by_hand(level, tmp_path):
+    """A long list with pairs, trios and more sources gives what "all" gives, and is registered."""
+    rng = np.random.RandomState(0)
+    X = {name: rng.normal(size=(40, 4)) for name in "abcd"}
+    y = sum(table[:, 0] for table in X.values()) + 0.1 * rng.normal(size=40)
+    written = [chosen for size in (2, 3, 4) for chosen in itertools.combinations("abcd", size)]
+    model = {"low": "model", "mid": "extractor", "high": "source_models"}[level]
+    every, listed = (
+        LEVELS[level](**{model: pls_model(3)}, tuner=None, combinations=value, **QUIET).run(X, y)
+        for value in ("all", written)
+    )
+    assert len(written) == 11 and list(listed.fusions) == written
+    pd.testing.assert_frame_equal(listed.ranking, every.ranking)
+    assert listed.metadata["arguments"]["combinations"] == str(written)
+    restored = load_result(listed.save(tmp_path / "fusion.joblib"))
+    pd.testing.assert_frame_equal(restored.ranking, listed.ranking)
 
 
 def test_features_describe_the_columns_of_the_estimator(sources, results):

@@ -9,6 +9,7 @@ import pytest
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.decomposition import PCA
 from sklearn.linear_model import LinearRegression
+from sklearn.neural_network import MLPRegressor
 from sklearn.pipeline import make_pipeline
 
 from auto_datafusion import (
@@ -264,6 +265,18 @@ def test_what_is_optimized_in_a_fusion(sources, case):
         expected = [*values_of_c, 7 if case == "fixed" else 20]
         assert [estimator.C for estimator in estimators] == expected
         assert {estimator.epsilon for estimator in estimators} == {epsilon}
+
+
+@pytest.mark.filterwarnings("ignore::sklearn.exceptions.ConvergenceWarning")
+def test_space_with_many_options_of_different_sizes(four):
+    """Networks with one and with two hidden layers in the same list, which NumPy cannot join."""
+    X, y = four
+    layers = [(2,), (3,), (4,), (2, 2), (3, 2), (3, 3), (4, 2)]
+    tuner = Tuner(search=GridSearch(), space={"MLPRegressor": {"hidden_layer_sizes": layers}})
+    network = MLPRegressor(solver="lbfgs", alpha=10, max_iter=50)
+    result = LowLevelFusion(network, tuner=tuner, combinations=[PAIR], **QUIET).run(X, y)
+    assert result[PAIR].search_history["hidden_layer_sizes"].tolist() == layers
+    assert str(layers) in result.metadata["arguments"]["tuner"]
 
 
 def test_fixing_one_model_does_not_affect_the_others(sources):

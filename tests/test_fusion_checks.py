@@ -17,6 +17,7 @@ from factories import mlr_model, pls_model, rf_model, svr_model
 LOW, MID, HIGH = LowLevelFusion, MidLevelFusion, HighLevelFusion
 LEVELS = [LOW, MID, HIGH]
 TINY = {"random_state": 0, "verbose": 0}
+PAIRS_AND_TRIO = [("a", "b"), ("a", "c"), ("b", "c"), ("a", "b", "c")]
 
 
 def space(**content):
@@ -76,6 +77,14 @@ COMMON = {
     "combinations-one": ({"combinations": [("a",)]}, "at least 2 different sources"),
     "combinations-same": ({"combinations": [("a", "a")]}, "at least 2 different sources"),
     "combinations-twice": ({"combinations": [("a", "b"), ("b", "a")]}, "is repeated"),
+    "combinations-long-name": (
+        {"combinations": [*PAIRS_AND_TRIO, ("a", "B"), ("b", "B"), ("c", "B")]},
+        "source 'B'.*Did you mean 'b'",
+    ),
+    "combinations-long-twice": (
+        {"combinations": [*PAIRS_AND_TRIO, ("b", "a"), ("c", "a"), ("c", "b")]},
+        r"\('a', 'b'\) is repeated",
+    ),
     "cv-none": ({"cv": None}, "cv must be an integer"),
     "cv-many": ({"cv": 51}, "between 2 and the number of samples"),
     "seed-false": ({"random_state": False}, "random_state must be an integer or None"),
