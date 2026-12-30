@@ -1,7 +1,9 @@
 """Data shared by the tests. Everything is synthetic."""
 
+import builtins
 import importlib
 import inspect
+import io
 import pkgutil
 import re
 
@@ -88,6 +90,36 @@ def readable():
 
     assert {"_Record", "SourceStage", "check_X"} <= unknown
     return verify
+
+
+@pytest.fixture
+def failing_writes(monkeypatch):
+    """Function that makes the writing of any binary file fail after 1000 bytes, with a given error.
+
+    The part already written remains in the file, as in a full disk or an interrupted kernel.
+    """
+    original = io.open
+
+    def prepare(error):
+        class Failing(io.FileIO):
+            written = 0
+
+            def write(self, content):
+                part = bytes(content)[: 1000 - self.written]
+                self.written += super().write(part)
+                if self.written >= 1000:
+                    raise error
+                return len(part)
+
+        def opened(file, mode="r", *args, **options):
+            if set(mode) == {"w", "b"}:
+                return Failing(file, "w")
+            return original(file, mode, *args, **options)
+
+        monkeypatch.setattr(io, "open", opened)
+        monkeypatch.setattr(builtins, "open", opened)
+
+    return prepare
 
 
 @pytest.fixture

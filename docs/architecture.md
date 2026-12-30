@@ -4,6 +4,7 @@
 src/auto_datafusion/
   _validation.py      checks of X and y
   _logging.py         messages
+  _files.py           files that replace previous ones only when they are complete
   preprocessing.py    transformers and PreprocessingChain
   metrics.py          figures of merit
   tasks.py            rules of each type of problem: folds, criteria, metrics
@@ -44,7 +45,7 @@ not part of the installed package.
 Each layer uses only the ones above it:
 
 ```text
-_validation, _logging
+_validation, _logging, _files
 preprocessing, metrics, datasets
 tasks, spaces
 models

@@ -49,6 +49,7 @@ from typing import Any
 
 import pandas as pd
 
+from ._files import complete_files
 from .fusion.results import FusionResult, describe_results, named_results
 from .results import ModelResult
 
@@ -99,7 +100,8 @@ class GatheredResults:
     ) -> Path:
         """Write ``ranking.csv`` and ``predictions.csv``, without rounding.
 
-        Both destinations are verified before the first file is written.
+        Both destinations are verified before the first file is written, and existing files are
+        replaced only when both new ones are complete.
 
         Parameters
         ----------
@@ -124,6 +126,8 @@ class GatheredResults:
             If a file exists and ``overwrite`` is false.
         PermissionError
             If an existing file cannot be replaced, for example because it is open in Excel.
+        IsADirectoryError
+            If there is a folder with the name of one of the files.
         ValueError
             If the separators are invalid.
         """
@@ -145,18 +149,11 @@ class GatheredResults:
             raise FileExistsError(
                 f"{names} already exist(s) in {folder}. Use overwrite=True to replace, or another folder."
             )
-        for path in existing:
-            try:
-                path.open("ab").close()  # Nothing is written; only the permission is verified.
-            except PermissionError as error:
-                raise PermissionError(
-                    f"{path} cannot be replaced. Close it in other programs, such as Excel, and try "
-                    "again. No file was changed."
-                ) from error
         folder.mkdir(parents=True, exist_ok=True)
-        for path, table in files.items():
-            # The signature at the beginning of the file makes Excel recognize accents.
-            table.to_csv(path, sep=sep, decimal=decimal, index=False, encoding="utf-8-sig")
+        with complete_files(*files) as temporary:
+            for path, table in zip(temporary, files.values(), strict=True):
+                # The signature at the beginning of the file makes Excel recognize accents.
+                table.to_csv(path, sep=sep, decimal=decimal, index=False, encoding="utf-8-sig")
         return folder
 
     def __repr__(self) -> str:

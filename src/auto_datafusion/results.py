@@ -89,6 +89,7 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 
+from ._files import complete_files
 from ._logging import PACKAGE_FOLDER, Reporter, format_params
 from ._notices import WHERE, explain_fixed_model
 from ._validation import check_ddof, check_test_set, check_X_y, located
@@ -147,19 +148,46 @@ class SavedResult:
     def save(self, path: str | Path) -> Path:
         """Save the result, fitted models included.
 
+        An existing file with the same name is replaced, with a warning, but only when the new one is
+        complete. If the result cannot be saved or the operation is interrupted, the previous file
+        remains as it was.
+
         Parameters
         ----------
         path : str or pathlib.Path
-            Destination, conventionally with the extension ``.joblib``. The folder must exist. An
-            existing file is overwritten.
+            Destination, conventionally with the extension ``.joblib``. The folder must exist.
 
         Returns
         -------
         pathlib.Path
             Path of the file.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the folder does not exist.
+        IsADirectoryError
+            If ``path`` is a folder.
+        PermissionError
+            If an existing file cannot be replaced: it is read-only or, on Windows, open in another
+            program.
+
+        Warns
+        -----
+        UserWarning
+            If a file with this name existed and was replaced.
         """
         destination = Path(path)
-        joblib.dump(self, destination, compress=3)
+        existed = destination.exists()
+        with complete_files(destination) as (temporary,):
+            joblib.dump(self, temporary, compress=3)
+        if existed:
+            warnings.warn(
+                f"{destination} already existed and was replaced. To keep both results, save each one "
+                "with its own name.",
+                UserWarning,
+                stacklevel=2,
+            )
         return destination
 
 

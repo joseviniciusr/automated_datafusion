@@ -421,6 +421,20 @@ def test_temporary_calculations_are_released(sources, tmp_path):
     assert load_result(result.save(tmp_path / "r.joblib"))["a+b"].model._stage.memory._open is False
 
 
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
+def test_an_interruption_preserves_the_previous_fusion(sources, results, tmp_path, failing_writes, monkeypatch):
+    path = results["low"].save(tmp_path / "fusion.joblib")
+    failing_writes(KeyboardInterrupt())
+    with pytest.raises(KeyboardInterrupt):
+        results["high"].save(path)
+    monkeypatch.undo()
+    assert [file.name for file in tmp_path.iterdir()] == ["fusion.joblib"]
+    np.testing.assert_array_equal(load_result(path).predict(sources[2]), results["low"].predict(sources[2]))
+    with pytest.warns(UserWarning, match="fusion.joblib already existed and was replaced"):
+        results["high"].save(path)
+    pd.testing.assert_frame_equal(load_result(path).ranking, results["high"].ranking)
+
+
 def test_content_can_be_written_as_json(result):
     content = json.loads(json.dumps(result.to_dict(), allow_nan=False))
     assert content["best_combination"] == list(result.best_combination)

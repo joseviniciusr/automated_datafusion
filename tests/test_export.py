@@ -1,5 +1,8 @@
 """Joined tables: identification of the rows, comparable samples and files."""
 
+import os
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -217,6 +220,57 @@ def test_nothing_changes_if_a_file_is_locked(tables, tmp_path, monkeypatch):
     with pytest.raises(PermissionError, match="Excel.*No file was changed"):
         tables.to_csv(tmp_path, overwrite=True)
     assert (tmp_path / "ranking.csv").read_bytes() == b"mine"
+
+
+@pytest.fixture
+def previous(tables, tmp_path):
+    """Folder in which both files exist, with a content of the user."""
+    tables.to_csv(tmp_path)
+    for path in tmp_path.iterdir():
+        path.write_text("mine")
+    return tmp_path
+
+
+def _contents(folder):
+    """Return the beginning of each file."""
+    return {path.name: path.read_text(encoding="utf-8-sig")[:4] for path in folder.iterdir()}
+
+
+def test_a_failure_in_the_second_file_preserves_both(tables, previous, monkeypatch):
+    original = pd.DataFrame.to_csv
+
+    def failing(self, path, **options):
+        original(self, path, **options)
+        if "predictions" in str(path):
+            raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(pd.DataFrame, "to_csv", failing)
+    with pytest.raises(OSError, match="No space left"):
+        tables.to_csv(previous, overwrite=True)
+    assert _contents(previous) == {"ranking.csv": "mine", "predictions.csv": "mine"}
+
+
+def test_a_file_already_replaced_is_stated(tables, previous, monkeypatch, readable):
+    original = os.replace
+
+    def refused(source, destination):
+        if "predictions" in str(destination):
+            raise PermissionError(13, "Access is denied")
+        original(source, destination)
+
+    monkeypatch.setattr(os, "replace", refused)
+    with pytest.raises(PermissionError, match="predictions.csv cannot.*ranking.csv had already been") as caught:
+        tables.to_csv(previous, overwrite=True)
+    assert "No file was changed" not in str(caught.value)
+    readable(caught.value)
+    assert _contents(previous) == {"ranking.csv": "run,", "predictions.csv": "mine"}
+
+
+def test_requested_replacement_causes_no_warning(tables, previous):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tables.to_csv(previous, overwrite=True)
+    assert _contents(previous) == {"ranking.csv": "run,", "predictions.csv": "run,"}
 
 
 def test_invalid_destinations_and_separators(tables, tmp_path):

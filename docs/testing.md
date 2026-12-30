@@ -23,7 +23,7 @@ Tests use synthetic data only.
 | `test_tuning.py` | absence of leakage, independence of units, hyperparameters outside the default space, treatment of PLS |
 | `test_notices.py` | every value that is not used as written is explained, for all models and levels; the advice given solves the problem |
 | `test_situations.py` | the cases of [Tuning](tuning.md#what-happens-in-each-situation) are read from the page, executed and compared with it |
-| `test_results.py` | consistency and identification of tables, saving and loading in another process |
+| `test_results.py` | consistency and identification of tables, saving and loading in another process; an interrupted `save` preserves the previous file, and a replaced file causes a warning |
 | `test_messages.py` | silence, content of the messages, logging |
 | `test_datasets.py` | statistical properties of the synthetic data, independence of the sources, recipes |
 | `test_known_bugs.py` | errors that are common in this type of analysis do not occur |
@@ -35,7 +35,7 @@ Tests use synthetic data only.
 | `test_fusion_tuner.py` | reach of each setting, number of optimizations, treatment of PLS, defaults |
 | `test_extractor.py` | each setting of `PLSExtractor` and `PCRExtractor` against calculations with scikit-learn and NumPy and against the hierarchy extractor, tuner, default; the source on its own is the extractor; replicates; mistakes before the first fit; the table of cases of [Mid-level fusion](mid_level_fusion.md#where-each-setting-comes-from) |
 | `test_fusion_results.py` | tables, identification of the model of each row, new data, saving, interpretation, failures, comparison of levels |
-| `test_export.py` | identification of every joined row, comparable samples, files read back without differences |
+| `test_export.py` | identification of every joined row, comparable samples, files read back without differences; both files are replaced only when they are complete |
 | `test_workflow.py` | complete workflows and recorded results |
 | `test_documentation.py` | complete docstrings; every example is executed, and the notebooks have no warnings; tables of defaults, of parameters, of versions and of the effects on the synthetic data are equal to the code; the citations and the changelog have the current version; links lead to existing files and sections, and those of the README are absolute, as PyPI requires |
 

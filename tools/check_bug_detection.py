@@ -1602,6 +1602,53 @@ DEFECTS = [
         'Reporter(1, "fit_report")',
         ("steps::test_individual_models",),
     ),
+    # Files that replace previous ones.
+    Defect(
+        "a saved file is written directly",
+        "results.py",
+        "        with complete_files(destination) as (temporary,):",
+        "        for temporary in [destination]:",
+        ("results::test_an_interruption_preserves_the_previous_file",),
+    ),
+    Defect(
+        "a saved file leaves the temporary one after an error",
+        "_files.py",
+        "                new.unlink(missing_ok=True)",
+        "                pass",
+        ("results::test_a_result_that_cannot_be_saved_leaves_no_file",),
+    ),
+    Defect(
+        "a saved file ignores the extension",
+        "_files.py",
+        ".tmp{target.suffix}",
+        ".tmp",
+        ("results::test_format_follows_the_extension",),
+    ),
+    Defect(
+        "a saved file replaces another one in silence",
+        "results.py",
+        "        if existed:",
+        "        if False:",
+        ("results::test_a_replaced_file_causes_a_warning",),
+    ),
+    Defect(
+        "a saved file is announced before it is complete",
+        "results.py",
+        "        with complete_files(destination) as (temporary,):",
+        "        if existed:\n"
+        '            warnings.warn("already existed and was replaced", UserWarning, stacklevel=2)\n'
+        "        with complete_files(destination) as (temporary,):",
+        ("results::test_a_result_that_cannot_be_saved_preserves_the_previous_file",),
+    ),
+    Defect(
+        "the saved tables are replaced one by one",
+        "export.py",
+        "        with complete_files(*files) as temporary:\n"
+        "            for path, table in zip(temporary, files.values(), strict=True):",
+        "        for destination, table in files.items():\n"
+        "            with complete_files(destination) as (path,):",
+        ("export::test_a_failure_in_the_second_file_preserves_both",),
+    ),
 ]
 
 

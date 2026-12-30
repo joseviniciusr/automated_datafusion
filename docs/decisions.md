@@ -287,6 +287,13 @@ saved result, from which it can be recovered without loss.
 **Tables distinguish `R2` and `r2_pearson`.** They answer different questions, and names that differ only by a
 capital letter, such as `R2` and `r2`, are easily confused.
 
+**An existing file is replaced only when the new one is complete.** Writing directly to it erases the previous result at once, and a `lambda` in a
+preprocessing step, which cannot be saved, was enough to lose it. The new content is written to a temporary file in the same folder, which
+then takes the place of the previous one. The additional time is a few milliseconds.
+
+**`save` replaces a file with a warning, while `to_csv` requires `overwrite=True`.** An error at the end of a long execution would lose a result
+that exists only in memory, whereas the tables can be written again from the results.
+
 ## Data
 
 **Tests and examples use only synthetic data.** Real data belong to their owners and are not distributed. Recipes

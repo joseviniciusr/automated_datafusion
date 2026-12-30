@@ -129,7 +129,7 @@ print(clay.pivot_table(index="combination", columns="run", values="RMSE_cv"))
 ### Options of `to_csv`
 
 - **Excel in Portuguese** and other languages with a decimal comma: `tables.to_csv("results", sep=";", decimal=",")`.
-- **Existing files are not replaced**, unless `overwrite=True` is given.
+- **Existing files are not replaced**, unless `overwrite=True` is given. In this case, they are replaced only when both new files are complete.
 - The values are not rounded, and accents are recognized by Excel.
 - `predictions.csv` contains the measured values of `y`. Consider this before sharing the file.
 
@@ -148,6 +148,14 @@ print(restored)
 
 > **Security.** The file format is based on `pickle`, which can execute code when it is opened. Load only
 > files from sources that you trust.
+
+**A file with the same name is replaced**, with a warning. To keep both results, save each one with its own name. The previous file is replaced only
+when the new one is complete: if the result cannot be saved, the disk is full or the execution is interrupted, it remains as it was.
+
+- On Windows, a file that is open in another program cannot be replaced, and an error states it. The result remains in memory and may be saved with
+  another name.
+- A power failure during the operation may still cause losses. If the process is terminated by the operating system, a file whose name contains
+  `.tmp` may remain in the folder, and can be deleted.
 
 `load_result` opens the files of both `ModelResult` and `FusionResult`. A warning is issued if the versions of the
 libraries differ from those used to save the file. For long-term storage, keep the original data and the settings in

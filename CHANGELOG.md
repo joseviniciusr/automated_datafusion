@@ -38,6 +38,7 @@ First version of the package. It covers regression with individual models and wi
 - Matplotlib as a dependency.
 - MIT license, and instructions to cite the package, in `CITATION.cff` and in the README.
 - Tests, documentation and a tool that verifies whether the tests detect known defects.
+- `save` and `to_csv` replace an existing file only when the new one is complete. `save` states with a warning that a file was replaced.
 
 ### Changed
 
