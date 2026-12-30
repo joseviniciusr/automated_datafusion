@@ -443,8 +443,8 @@ DEFECTS = [
     Defect(
         "the default limit of latent variables is 15",
         "models/profiles.py",
-        "Integer(1, 10)}",
-        "Integer(1, 15)}",
+        'Integer(1, 10)},\n        main=("n_components", "scale"),',
+        'Integer(1, 15)},\n        main=("n_components", "scale"),',
         ("spaces",),
     ),
     Defect(
@@ -497,7 +497,7 @@ DEFECTS = [
         "encoders = [clone(self._trained(name, run).model) for name in combination]",
         "from sklearn.frozen import FrozenEstimator\n"
         "        encoders = [FrozenEstimator(self._trained(name, run).model) for name in combination]",
-        ("fusion_leakage",),
+        ("fusion_leakage", "extractor::test_held_out_samples_do_not_influence_their_predictions"),
     ),
     Defect(
         "with oof=False the models of the sources are not fitted again in each fold",
@@ -647,8 +647,7 @@ DEFECTS = [
         "if name in given} | (own if entry is None else {})",
         (
             "extractor::test_tuner_does_not_change_what_is_declared",
-            "extractor::test_each_source_has_its_own_extractor",
-            "extractor::test_extractor_does_not_change_the_other_models",
+            "extractor::test_extractor_does_not_change_the_interval_of_the_final_model",
         ),
     ),
     Defect(
@@ -663,14 +662,14 @@ DEFECTS = [
         "fusion/_optimization.py",
         'criterion=declared.get("criterion", self.criterion)',
         "criterion=self.criterion",
-        ("extractor::test_each_source_has_its_own_extractor",),
+        ("extractor::test_criterion_and_folds_of_the_fusion_reach_the_extractor",),
     ),
     Defect(
         "the folds of the extractor are ignored",
         "fusion/_optimization.py",
         'cv=declared.get("cv", FixedFolds(settings.folds))',
         "cv=FixedFolds(settings.folds)",
-        ("extractor::test_each_source_has_its_own_extractor",),
+        ("extractor::test_criterion_and_folds_of_the_fusion_reach_the_extractor",),
     ),
     Defect(
         "the scaling of the extractor is replaced by that of the tuner",
@@ -680,35 +679,18 @@ DEFECTS = [
         ("extractor::test_scaling_follows_the_hierarchy",),
     ),
     Defect(
-        "the numbers of the extractor reach the source on its own",
-        "fusion/extractors.py",
-        "if name not in _SELECTION}",
-        'if name not in ("criterion", "cv")}',
-        ("extractor::test_extractor_does_not_change_the_other_models",),
-    ),
-    Defect(
-        "the fusion is compared with a restricted extractor",
-        "fusion/mid.py",
-        "                found[name] = reference\n",
-        "                pass\n",
-        ("extractor::test_source_on_its_own_is_the_best_pls_of_the_tuner",),
-    ),
-    Defect(
         "the ranking uses the folds of the extractor",
         "fusion/base.py",
         "training = dataclasses.replace(chosen, held_out=again.held_out, folds=again.folds)",
         "training = chosen",
-        (
-            "extractor::test_scaling_follows_the_hierarchy",
-            "extractor::test_each_setting_follows_the_hierarchy",
-        ),
+        ("extractor::test_source_on_its_own_is_always_the_extractor",),
     ),
     Defect(
-        "the results show the source on its own as the extractor",
+        "the results do not show the error that selected the number of scores",
         "fusion/mid.py",
         '"extractors": dict(run.chosen)',
         '"extractors": dict(run.sources)',
-        ("extractor::test_results_describe_the_extractor",),
+        ("extractor::test_criterion_and_folds_of_the_fusion_reach_the_extractor",),
     ),
     Defect(
         "folds of the extractor separate replicates",
@@ -718,7 +700,7 @@ DEFECTS = [
         ("extractor::test_integer_in_the_extractor_could_separate_replicates",),
     ),
     Defect(
-        "latent variables of the extractor exceed the folds of the fusion",
+        "the numbers of scores of the extractor exceed the folds of the fusion",
         "fusion/_optimization.py",
         "min(own.smallest, settings.smallest_fold)",
         "own.smallest",
@@ -732,18 +714,11 @@ DEFECTS = [
         ("extractor::test_saved_result_is_used_in_another_process",),
     ),
     Defect(
-        "the optimization of the sources on their own is not counted",
+        "a failure of the second evaluation of a source prevents the fusions",
         "fusion/base.py",
-        "        sources += sum(is_tuned(model) for model in run.references.values())\n",
-        "",
-        ("extractor::test_messages_state_where_each_model_comes_from",),
-    ),
-    Defect(
-        "a failure of a source on its own prevents the fusions",
-        "fusion/base.py",
-        '            run.fail((name,), "source", model, error, f"{_ALONE}: ")\n            return',
+        '            run.fail((name,), "source", model, error, "in the folds of the fusion: ")\n            return',
         "            raise",
-        ("extractor::test_failure_of_the_source_on_its_own_does_not_prevent_the_fusions",),
+        ("extractor::test_failure_of_the_second_evaluation_does_not_prevent_the_fusions",),
     ),
     Defect(
         "settings of the extractor without effect are not reported",
@@ -762,7 +737,7 @@ DEFECTS = [
     Defect(
         "the advice about the extractor changes its scaling",
         "fusion/extractors.py",
-        'written = {**({"scale": True} if self.scale else {}), **values}',
+        'written = {**({"scale": True} if self.hyperparameters().get("scale") else {}), **values}',
         "written = {**values}",
         ("extractor::test_advice_solves_the_problem",),
     ),
@@ -772,6 +747,91 @@ DEFECTS = [
         "    refuse_settings(model)\n    if isinstance(model, type):",
         "    if isinstance(model, type):",
         ("extractor::test_extractor_in_place_of_a_model_is_refused",),
+    ),
+    Defect(
+        "a separate model returns as the source on its own",
+        "fusion/base.py",
+        "run.sources[name] = run.chosen[name]\n",
+        "separate = Regressor(models[0].model, models[0].preprocessing)\n"
+        "                run.sources[name] = self._train_source(name, separate, run)[1]\n",
+        ("extractor::test_source_on_its_own_is_always_the_extractor",),
+    ),
+    Defect(
+        "one extractor per source is accepted",
+        "fusion/mid.py",
+        "isinstance(model, (list, tuple, Mapping))",
+        "isinstance(model, (list, tuple))",
+        ("extractor::test_mistakes_are_explained_before_the_first_fit",),
+    ),
+    Defect(
+        "a fixed number of the extractor is ignored",
+        "fusion/extractors.py",
+        'for name, item in given.items() if item is not None}',
+        'for name, item in given.items() if item is not None and (name == "cv" or type(item) is not int)}',
+        ("extractor::test_fixed_number_is_a_list_with_one_option",),
+    ),
+    Defect(
+        "PCRExtractor uses a PLS",
+        "fusion/extractors.py",
+        "return PCR()",
+        "return PLSRegression(scale=False)",
+        ("extractor::test_results_describe_the_extractor",),
+    ),
+    Defect(
+        "a proportion of explained variance is not explained",
+        "fusion/extractors.py",
+        "and 0 < number < 1:",
+        "and False:",
+        ("extractor::test_mistakes_are_explained_before_the_first_fit",),
+    ),
+    Defect(
+        "the advice for a small source suggests one number per source",
+        "fusion/_optimization.py",
+        "                if isinstance(model, Extractor):\n",
+        "                if False:\n",
+        ("extractor::test_interval_is_reduced_with_a_warning_and_fixed_numbers_are_refused",),
+    ),
+    Defect(
+        "the principal components depend on a seed",
+        "models/pcr.py",
+        'svd_solver="full"',
+        'svd_solver="auto"',
+        ("extractor::test_pcr_of_many_variables_does_not_depend_on_a_seed",),
+    ),
+    Defect(
+        "rounding errors reach the fused matrix as scores",
+        "models/pcr.py",
+        "        scores[:, self.rank_ :] = 0.0\n",
+        "",
+        ("extractor::test_components_that_the_data_do_not_have_add_nothing",),
+    ),
+    Defect(
+        "the regression of the PCR ignores the last component",
+        "models/pcr.py",
+        "self.rank_ = max(1, int(np.count_nonzero(values > negligible)))",
+        "self.rank_ = max(1, int(np.count_nonzero(values > negligible)) - 1)",
+        ("extractor::test_pcr_equals_the_two_steps_done_separately",),
+    ),
+    Defect(
+        "the default interval of the PCR is another one",
+        "models/profiles.py",
+        'Integer(1, 10)},\n        main=("n_components",),',
+        'Integer(1, 9)},\n        main=("n_components",),',
+        ("extractor::test_default_values_written_by_the_user_change_nothing",),
+    ),
+    Defect(
+        "the principal components are not all tried",
+        "models/profiles.py",
+        'exhaustive=True,\n        components="principal components"',
+        'components="principal components"',
+        ("extractor::test_one_standard_error_applies_to_the_extractor",),
+    ),
+    Defect(
+        "the columns of the principal components are named as latent variables",
+        "models/profiles.py",
+        '        components="principal components",\n',
+        '',
+        ("extractor::test_columns_of_the_fused_matrix_are_named_after_the_extractor",),
     ),
     # Fusion: verifications and outputs
     Defect(
